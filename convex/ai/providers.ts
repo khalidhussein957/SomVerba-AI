@@ -26,14 +26,15 @@ import OpenAI from "openai";
  *   npx convex env set OPENROUTER_API_KEY   sk-or-v1-...
  *
  * Optional deployment-wide default (used when a caller doesn't specify a
- * model AND no plan overrides). Defaults to gemini-2.5-flash so a
- * deployment with only GEMINI_API_KEY works out of the box.
- *   npx convex env set AI_DEFAULT_MODEL     gemini-2.5-flash
+ * model AND no plan overrides). Defaults to OpenRouter's cheapest Gemini
+ * tier so a deployment with only OPENROUTER_API_KEY set works out of the
+ * box. Free plan uses OpenRouter, Pro/Academic plans use Gemini direct.
+ *   npx convex env set AI_DEFAULT_MODEL     openrouter/google/gemini-2.5-flash-lite
  */
 
 type Provider = "anthropic" | "openai" | "gemini" | "openrouter";
 
-const HARDCODED_DEFAULT_MODEL = "gemini-2.5-flash";
+const HARDCODED_DEFAULT_MODEL = "openrouter/google/gemini-2.5-flash-lite";
 
 export type GenerateResult = {
   text: string;

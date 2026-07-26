@@ -11,8 +11,15 @@ import {
  * `plans` table on first run. Admins change plans by editing rows via
  * the /admin dashboard (or the Convex dashboard); this file is a fallback.
  *
- * Defaults use Google Gemini for both tiers so a deployment with only
- * GEMINI_API_KEY set works out of the box.
+ * Cost tiering:
+ *   Free      -> OpenRouter (cheapest small models, no premium tier)
+ *   Pro       -> Google Gemini direct (flash + pro)
+ *   Academic  -> Google Gemini direct (flash + pro)
+ *
+ * The rationale is that paying users get lower latency and slightly
+ * higher quality by hitting Google directly, while free users are routed
+ * through OpenRouter so we can pick the cheapest model available at any
+ * time without redeploying.
  */
 const SEED_PLANS = [
   {
@@ -22,8 +29,8 @@ const SEED_PLANS = [
     monthlyQuotaLarge: 0,
     maxInputChars: 1000,
     smallThresholdChars: 500,
-    smallModel: "gemini-2.5-flash",
-    largeModel: "gemini-2.5-pro",
+    smallModel: "openrouter/google/gemini-2.5-flash-lite",
+    largeModel: "openrouter/google/gemini-2.5-flash",
     allowedIntents: ["improve", "fix", "shorten", "tone"],
   },
   {
