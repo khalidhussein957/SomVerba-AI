@@ -16,24 +16,43 @@ export const signInSchema = z.object({
   password: loginPasswordSchema,
 });
 
-export const signUpSchema = z
-  .object({
-    name: z.string().trim().min(2, "Name must be at least 2 characters").max(80),
-    email: z.string().trim().email("Enter a valid email address"),
-    password: passwordSchema,
-    confirmPassword: z.string(),
-  })
-  .refine((values) => values.password === values.confirmPassword, {
-    message: "Passwords do not match",
-    path: ["confirmPassword"],
-  });
+export const signUpSchema = z.object({
+  name: z.string().trim().min(2, "Name must be at least 2 characters").max(80),
+  email: z.string().trim().email("Enter a valid email address"),
+  phoneCountry: z
+    .string()
+    .length(2, "Select your country")
+    .regex(/^[A-Z]{2}$/, "Invalid country"),
+  phoneNumber: z
+    .string()
+    .trim()
+    .min(4, "Phone number is too short")
+    .max(15, "Phone number is too long")
+    .regex(/^\d+$/, "Digits only"),
+  password: passwordSchema,
+});
 
 export const forgotPasswordSchema = z.object({
   email: z.string().trim().email("Enter a valid email address"),
 });
 
+export const verifyEmailSchema = z.object({
+  email: z.string().trim().email("Enter a valid email address"),
+  code: z
+    .string()
+    .trim()
+    .min(6, "Enter the 6-digit code from your email")
+    .max(12),
+});
+
 export const resetPasswordSchema = z
   .object({
+    email: z.string().trim().email("Enter a valid email address"),
+    code: z
+      .string()
+      .trim()
+      .min(6, "Enter the code from your email")
+      .max(12),
     password: passwordSchema,
     confirmPassword: z.string(),
   })
@@ -46,3 +65,4 @@ export type SignInValues = z.infer<typeof signInSchema>;
 export type SignUpValues = z.infer<typeof signUpSchema>;
 export type ForgotPasswordValues = z.infer<typeof forgotPasswordSchema>;
 export type ResetPasswordValues = z.infer<typeof resetPasswordSchema>;
+export type VerifyEmailValues = z.infer<typeof verifyEmailSchema>;

@@ -1,115 +1,61 @@
 @import "tailwindcss";
 @import "tw-animate-css";
-@import "shadcn/tailwind.css";
 
 @custom-variant dark (&:is(.dark *));
 
 :root {
-  --background: #e7e5e4;
-  --foreground: #1e293b;
-  --card: #f5f5f4;
-  --card-foreground: #1e293b;
-  --popover: #f5f5f4;
-  --popover-foreground: #1e293b;
-  --primary: #6366f1;
+  --background: #f0f8ff;
+  --foreground: #374151;
+  --card: #ffffff;
+  --card-foreground: #374151;
+  --popover: #ffffff;
+  --popover-foreground: #374151;
+  --primary: #22c55e;
   --primary-foreground: #ffffff;
-  --secondary: #d6d3d1;
+  --secondary: #e0f2fe;
   --secondary-foreground: #4b5563;
-  --muted: #e7e5e4;
+  --muted: #f3f4f6;
   --muted-foreground: #6b7280;
-  --accent: #f3e5f5;
+  --accent: #d1fae5;
   --accent-foreground: #374151;
   --destructive: #ef4444;
   --destructive-foreground: #ffffff;
-  --border: #d6d3d1;
-  --input: #d6d3d1;
-  --ring: #6366f1;
-  --chart-1: #6366f1;
-  --chart-2: #4f46e5;
-  --chart-3: #4338ca;
-  --chart-4: #3730a3;
-  --chart-5: #312e81;
-  --sidebar: #d6d3d1;
-  --sidebar-foreground: #1e293b;
-  --sidebar-primary: #6366f1;
+  --border: #e5e7eb;
+  --input: #e5e7eb;
+  --ring: #22c55e;
+  --chart-1: #22c55e;
+  --chart-2: #10b981;
+  --chart-3: #059669;
+  --chart-4: #047857;
+  --chart-5: #065f46;
+  --sidebar: #e0f2fe;
+  --sidebar-foreground: #374151;
+  --sidebar-primary: #22c55e;
   --sidebar-primary-foreground: #ffffff;
-  --sidebar-accent: #f3e5f5;
+  --sidebar-accent: #d1fae5;
   --sidebar-accent-foreground: #374151;
-  --sidebar-border: #d6d3d1;
-  --sidebar-ring: #6366f1;
-  --font-sans: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  --font-serif: Georgia, Cambria, "Times New Roman", serif;
-  --font-mono: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
-  --radius: 1.25rem;
-  --shadow-x: 2px;
-  --shadow-y: 2px;
-  --shadow-blur: 10px;
-  --shadow-spread: 4px;
-  --shadow-opacity: 0.18;
-  --shadow-color: hsl(240 4% 60%);
-  --shadow-2xs: 2px 2px 10px 4px hsl(240 4% 60% / 0.09);
-  --shadow-xs: 2px 2px 10px 4px hsl(240 4% 60% / 0.09);
-  --shadow-sm: 2px 2px 10px 4px hsl(240 4% 60% / 0.18), 2px 1px 2px 3px hsl(240 4% 60% / 0.18);
-  --shadow: 2px 2px 10px 4px hsl(240 4% 60% / 0.18), 2px 1px 2px 3px hsl(240 4% 60% / 0.18);
-  --shadow-md: 2px 2px 10px 4px hsl(240 4% 60% / 0.18), 2px 2px 4px 3px hsl(240 4% 60% / 0.18);
-  --shadow-lg: 2px 2px 10px 4px hsl(240 4% 60% / 0.18), 2px 4px 6px 3px hsl(240 4% 60% / 0.18);
-  --shadow-xl: 2px 2px 10px 4px hsl(240 4% 60% / 0.18), 2px 8px 10px 3px hsl(240 4% 60% / 0.18);
-  --shadow-2xl: 2px 2px 10px 4px hsl(240 4% 60% / 0.45);
+  --sidebar-border: #e5e7eb;
+  --sidebar-ring: #22c55e;
+  --font-sans: DM Sans, sans-serif;
+  --font-serif: Lora, serif;
+  --font-mono: IBM Plex Mono, monospace;
+  --radius: 0.5rem;
+  --shadow-x: 0px;
+  --shadow-y: 4px;
+  --shadow-blur: 8px;
+  --shadow-spread: -1px;
+  --shadow-opacity: 0.1;
+  --shadow-color: hsl(0 0% 0%);
+  --shadow-2xs: 0px 4px 8px -1px hsl(0 0% 0% / 0.05);
+  --shadow-xs: 0px 4px 8px -1px hsl(0 0% 0% / 0.05);
+  --shadow-sm: 0px 4px 8px -1px hsl(0 0% 0% / 0.10), 0px 1px 2px -2px hsl(0 0% 0% / 0.10);
+  --shadow: 0px 4px 8px -1px hsl(0 0% 0% / 0.10), 0px 1px 2px -2px hsl(0 0% 0% / 0.10);
+  --shadow-md: 0px 4px 8px -1px hsl(0 0% 0% / 0.10), 0px 2px 4px -2px hsl(0 0% 0% / 0.10);
+  --shadow-lg: 0px 4px 8px -1px hsl(0 0% 0% / 0.10), 0px 4px 6px -2px hsl(0 0% 0% / 0.10);
+  --shadow-xl: 0px 4px 8px -1px hsl(0 0% 0% / 0.10), 0px 8px 10px -2px hsl(0 0% 0% / 0.10);
+  --shadow-2xl: 0px 4px 8px -1px hsl(0 0% 0% / 0.25);
   --tracking-normal: 0em;
   --spacing: 0.25rem;
-}
-
-.dark {
-  --background: #1e1b18;
-  --foreground: #e2e8f0;
-  --card: #2c2825;
-  --card-foreground: #e2e8f0;
-  --popover: #2c2825;
-  --popover-foreground: #e2e8f0;
-  --primary: #818cf8;
-  --primary-foreground: #1e1b18;
-  --secondary: #3a3633;
-  --secondary-foreground: #d1d5db;
-  --muted: #1f1c19;
-  --muted-foreground: #9ca3af;
-  --accent: #484441;
-  --accent-foreground: #d1d5db;
-  --destructive: #ef4444;
-  --destructive-foreground: #1e1b18;
-  --border: #3a3633;
-  --input: #3a3633;
-  --ring: #818cf8;
-  --chart-1: #818cf8;
-  --chart-2: #6366f1;
-  --chart-3: #4f46e5;
-  --chart-4: #4338ca;
-  --chart-5: #3730a3;
-  --sidebar: #3a3633;
-  --sidebar-foreground: #e2e8f0;
-  --sidebar-primary: #818cf8;
-  --sidebar-primary-foreground: #1e1b18;
-  --sidebar-accent: #484441;
-  --sidebar-accent-foreground: #d1d5db;
-  --sidebar-border: #3a3633;
-  --sidebar-ring: #818cf8;
-  --font-sans: Plus Jakarta Sans, sans-serif;
-  --font-serif: Lora, serif;
-  --font-mono: Roboto Mono, monospace;
-  --radius: 1.25rem;
-  --shadow-x: 2px;
-  --shadow-y: 2px;
-  --shadow-blur: 10px;
-  --shadow-spread: 4px;
-  --shadow-opacity: 0.18;
-  --shadow-color: hsl(0 0% 0%);
-  --shadow-2xs: 2px 2px 10px 4px hsl(0 0% 0% / 0.09);
-  --shadow-xs: 2px 2px 10px 4px hsl(0 0% 0% / 0.09);
-  --shadow-sm: 2px 2px 10px 4px hsl(0 0% 0% / 0.18), 2px 1px 2px 3px hsl(0 0% 0% / 0.18);
-  --shadow: 2px 2px 10px 4px hsl(0 0% 0% / 0.18), 2px 1px 2px 3px hsl(0 0% 0% / 0.18);
-  --shadow-md: 2px 2px 10px 4px hsl(0 0% 0% / 0.18), 2px 2px 4px 3px hsl(0 0% 0% / 0.18);
-  --shadow-lg: 2px 2px 10px 4px hsl(0 0% 0% / 0.18), 2px 4px 6px 3px hsl(0 0% 0% / 0.18);
-  --shadow-xl: 2px 2px 10px 4px hsl(0 0% 0% / 0.18), 2px 8px 10px 3px hsl(0 0% 0% / 0.18);
-  --shadow-2xl: 2px 2px 10px 4px hsl(0 0% 0% / 0.45);
 }
 
 @theme inline {
@@ -169,133 +115,43 @@
   * {
     @apply border-border outline-ring/50;
   }
-  body {
-    @apply bg-background text-foreground;
-  }
   html {
     @apply font-sans;
+    /* Hide the vertical scrollbar sitewide (Firefox + WebKit). */
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+  html::-webkit-scrollbar,
+  body::-webkit-scrollbar {
+    display: none;
+    width: 0;
+    height: 0;
+  }
+  body {
+    @apply bg-background text-foreground;
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+    overflow-x: hidden;
   }
 }
 
-.landing-page > section:nth-of-type(2) {
-  display: none;
+/* Anchors like /#pricing scroll smoothly under the sticky header. */
+@media (prefers-reduced-motion: no-preference) {
+  html {
+    scroll-behavior: smooth;
+  }
 }
 
-.landing-page > header:not(.site-header) {
-  display: none;
-}
-
-.landing-page > section:first-of-type::after {
-  position: absolute;
-  inset: 0;
-  z-index: 0;
-  pointer-events: none;
-  background-image: linear-gradient(rgba(30, 41, 59, 0.08) 1px, transparent 1px), linear-gradient(90deg, rgba(30, 41, 59, 0.08) 1px, transparent 1px);
-  background-size: 48px 48px;
-  content: "";
-  opacity: 0.4;
-}
-
-.landing-page > section:first-of-type > .relative {
-  z-index: 1;
-}
-
-.landing-page section[id] {
+section[id] {
   scroll-margin-top: 4.5rem;
 }
 
-html:has(.landing-page),
-body:has(.landing-page) {
-  scrollbar-width: none;
-}
-
-html:has(.landing-page)::-webkit-scrollbar,
-body:has(.landing-page)::-webkit-scrollbar {
-  display: none;
-}
-
-html:has(.marketing-header),
-body:has(.marketing-header) {
-  scrollbar-width: none;
-}
-
-html:has(.marketing-header)::-webkit-scrollbar,
-body:has(.marketing-header)::-webkit-scrollbar {
-  display: none;
-}
-
-.dark .landing-page {
-  background: #0f172a !important;
-  color: #e2e8f0 !important;
-}
-
-.dark .landing-page > section:first-of-type {
-  background-color: #0f172a !important;
-}
-
-.dark .landing-page > section:first-of-type > div:first-child {
-  opacity: 0.18;
-}
-
-.dark .landing-page > header {
-  border-color: #334155 !important;
-  background: rgba(15, 23, 42, 0.94) !important;
-}
-
-.dark .landing-page > section:not(:first-of-type),
-.dark .landing-page > footer {
-  border-color: #334155 !important;
-  background-color: #111827 !important;
-}
-
-.dark .landing-page h1,
-.dark .landing-page h2,
-.dark .landing-page h3,
-.dark .landing-page p,
-.dark .landing-page a,
-.dark .landing-page button {
-  color: #e2e8f0;
-}
-
-.dark .landing-page .bg-white,
-.dark .landing-page .bg-\[\#f5f5f4\],
-.dark .landing-page .bg-\[\#fafaf9\] {
-  background-color: #1e293b !important;
-}
-
-.dark .landing-page .border-\[\#d6d3d1\],
-.dark .landing-page .border-\[\#e7e5e4\],
-.dark .landing-page .border-\[\#c9c6c3\] {
-  border-color: #334155 !important;
-}
-
-.dark .landing-page .text-\[\#6366f1\],
-.dark .landing-page .text-indigo-600 {
-  color: #a5b4fc !important;
-}
-
-.dark .landing-page .bg-\[\#6366f1\] {
-  background-color: #4f46e5 !important;
-}
-
-.dark .auth-text-panel {
-  background: #1e1b18 !important;
-  color: #e2e8f0 !important;
-}
-
-.dark .auth-text-panel .auth-text-gradient {
-  background: radial-gradient(circle at 30% 20%, rgba(129, 140, 248, 0.24), transparent 34%), linear-gradient(145deg, #1e1b18, #2c2825) !important;
-}
-
-.dark .auth-text-panel .auth-text-grid {
-  background-image: linear-gradient(rgba(226, 232, 240, 0.08) 1px, transparent 1px), linear-gradient(90deg, rgba(226, 232, 240, 0.08) 1px, transparent 1px) !important;
-}
-
-.dark .auth-text-panel p,
-.dark .auth-text-panel a {
-  color: #cbd5e1 !important;
-}
-
-.dark .auth-text-panel .text-\[\#6366f1\] {
-  color: #818cf8 !important;
+/* Any input inside a container marked `data-invalid="true"` picks up the
+   destructive border + ring. Lets us surface field errors visually without
+   rendering an inline error message (which would grow the form vertically). */
+[data-invalid="true"] input,
+[data-invalid="true"] textarea,
+[data-invalid="true"] button[type="button"][aria-haspopup="listbox"] {
+  border-color: var(--destructive) !important;
+  box-shadow: 0 0 0 2px color-mix(in oklab, var(--destructive) 30%, transparent);
 }

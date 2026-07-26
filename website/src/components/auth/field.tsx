@@ -1,7 +1,8 @@
 import type { ReactNode } from "react";
 import { Label } from "@/components/ui/label";
 
-export const authInputClass = "h-10 w-full rounded-md border-input bg-background";
+export const authInputClass =
+  "h-10 w-full rounded-md border-input bg-background aria-[invalid=true]:border-destructive aria-[invalid=true]:ring-2 aria-[invalid=true]:ring-destructive/30";
 
 export function PasswordStrength({ value }: { value: string }) {
   if (!value) return null;
@@ -20,24 +21,54 @@ export function PasswordStrength({ value }: { value: string }) {
     medium: "bg-yellow-500",
     strong: "bg-green-500",
   } as const;
-  const labels = { weak: "Weak password", medium: "Good password", strong: "Strong password" } as const;
+  const labels = {
+    weak: "Weak password",
+    medium: "Good password",
+    strong: "Strong password",
+  } as const;
 
   return (
     <div className="mt-2 space-y-1.5" aria-live="polite">
       <div className="flex gap-1" aria-hidden="true">
-        {[0, 1, 2].map((segment) => <span key={segment} className={`h-1 flex-1 rounded-full ${segment < (level === "weak" ? 1 : level === "medium" ? 2 : 3) ? colors[level] : "bg-muted"}`} />)}
+        {[0, 1, 2].map((segment) => (
+          <span
+            key={segment}
+            className={`h-1 flex-1 rounded-full ${segment < (level === "weak" ? 1 : level === "medium" ? 2 : 3) ? colors[level] : "bg-muted"}`}
+          />
+        ))}
       </div>
-      <p className="text-[11px] text-muted-foreground">{labels[level]}. Use 8+ characters, upper- and lowercase letters, a number, and a symbol.</p>
+      <p className="text-[11px] text-muted-foreground">
+        {labels[level]}. Use 8+ characters, upper- and lowercase letters, a
+        number, and a symbol.
+      </p>
     </div>
   );
 }
 
-export function AuthField({ label, error, children }: { label: string; error?: string; children: ReactNode }) {
+/**
+ * A labeled field that flags itself as invalid (red border + ring) when
+ * `error` is set, but does not render inline error text. Errors are surfaced
+ * via toast on submit, so the form never grows when validation fails.
+ * The message is still announced to screen readers via `sr-only`.
+ */
+export function AuthField({
+  label,
+  error,
+  children,
+}: {
+  label: string;
+  error?: string;
+  children: ReactNode;
+}) {
   return (
-    <div className="grid gap-2">
-      <Label>{label}</Label>
+    <div className="grid gap-2" data-invalid={error ? "true" : undefined}>
+      <Label className={error ? "text-destructive" : undefined}>{label}</Label>
       {children}
-      {error ? <p className="text-xs font-normal text-destructive">{error}</p> : null}
+      {error ? (
+        <p className="sr-only" role="alert">
+          {error}
+        </p>
+      ) : null}
     </div>
   );
 }
