@@ -3,21 +3,24 @@
 import { api } from "@convex/_generated/api";
 import { useAuthActions } from "@convex-dev/auth/react";
 import { useMutation, useQuery } from "convex/react";
-import { LogOut } from "lucide-react";
+import { LogOut, ShieldCheck } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 
 export function DashboardHeader() {
   const router = useRouter();
+  const pathname = usePathname();
   const { signOut } = useAuthActions();
   const user = useQuery(api.users.currentUser);
+  const isAdmin = useQuery(api.admin.isCurrentUserAdmin);
   const revokeAllExtensionTokens = useMutation(
     api.extension.revokeAllForCurrentUser,
   );
   const [signingOut, setSigningOut] = useState(false);
+  const onAdminPage = pathname?.startsWith("/admin");
 
   const onSignOut = async () => {
     setSigningOut(true);
@@ -59,6 +62,15 @@ export function DashboardHeader() {
             <span className="hidden text-xs text-muted-foreground sm:inline">
               {user.email}
             </span>
+          )}
+          {isAdmin && (
+            <Link
+              href={onAdminPage ? "/dashboard" : "/admin"}
+              className="inline-flex h-8 items-center gap-1.5 rounded-md border border-primary/30 bg-primary/10 px-3 text-xs font-semibold text-primary hover:bg-primary/15"
+            >
+              <ShieldCheck className="size-3.5" />
+              {onAdminPage ? "Dashboard" : "Admin"}
+            </Link>
           )}
           <Button
             variant="outline"

@@ -183,18 +183,40 @@ export function AuthForm({ mode }: AuthFormProps) {
         params.phone = phone;
       }
 
-      await signIn("password", params);
-      if (isSignUp) {
-        toast.success(
-          "Almost there. Check your email for a verification code.",
-        );
+      const result = await signIn("password", params);
+
+      // If Convex Auth couldn't immediately sign the user in, they need
+      // to complete a verification step (the Password provider sends an
+      // OTP email whenever the account isn't verified yet — same code
+      // path for a fresh signup AND for a signin with an unverified
+      // account).
+      if (!result.signingIn && !result.redirect) {
         const q = new URLSearchParams({
           email: values.email,
           redirect: redirectTo,
         });
+        toast.info(
+          isSignUp
+            ? "Check your email for the verification code to finish signing up."
+            : "Your email isn't verified yet. Check your inbox for the code.",
+        );
         router.replace(`/auth/verify-email?${q.toString()}`);
+        return;
+      }
+
+      if (isSignUp) {
+        toast.success("Welcome to SomVerba!");
       } else {
         toast.success("Signed in.");
+      }
+
+      // If the user is an admin, land them on /admin instead of the
+      // generic dashboard so they don't have to fish for the link.
+      // Query runs against the freshly authenticated Convex client.
+      try {
+        const isAdmin = await convex.query(api.admin.isCurrentUserAdmin);
+        router.replace(isAdmin ? "/admin" : redirectTo);
+      } catch {
         router.replace(redirectTo);
       }
     } catch (err) {

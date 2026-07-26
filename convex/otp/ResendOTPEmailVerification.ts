@@ -27,7 +27,7 @@ export const ResendOTPEmailVerification = Resend({
         Authorization: `Bearer ${apiKey}`,
       },
       body: JSON.stringify({
-        from: "SomVerba <onboarding@resend.dev>",
+        from: "SomVerba <no-reply@updates.impetik.com>",
         to: [email],
         subject: "Verify your SomVerba email",
         text:
