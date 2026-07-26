@@ -145,13 +145,37 @@ export function ResetPasswordForm() {
           label="Reset code"
           error={form.formState.errors.code?.message}
         >
-          <Input
-            inputMode="numeric"
-            autoComplete="one-time-code"
-            placeholder="8-digit code from your email"
-            className={authInputClass}
-            {...form.register("code")}
-          />
+          {(() => {
+            const reg = form.register("code");
+            return (
+              <Input
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                placeholder="8-digit code from your email"
+                className={authInputClass}
+                maxLength={8}
+                pattern="[0-9]*"
+                {...reg}
+                onChange={(e) => {
+                  const clean = e.target.value.replace(/\D/g, "").slice(0, 8);
+                  if (clean !== e.target.value) {
+                    e.target.value = clean;
+                  }
+                  void reg.onChange(e);
+                }}
+                onKeyDown={(e) => {
+                  if (
+                    e.key.length === 1 &&
+                    !/\d/.test(e.key) &&
+                    !e.ctrlKey &&
+                    !e.metaKey
+                  ) {
+                    e.preventDefault();
+                  }
+                }}
+              />
+            );
+          })()}
         </AuthField>
         <AuthField
           label="New password"

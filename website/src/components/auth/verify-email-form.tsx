@@ -136,13 +136,39 @@ export function VerifyEmailForm() {
           label="Verification code"
           error={form.formState.errors.code?.message}
         >
-          <Input
-            inputMode="numeric"
-            autoComplete="one-time-code"
-            placeholder="6-digit code from your email"
-            className={authInputClass}
-            {...form.register("code")}
-          />
+          {(() => {
+            const reg = form.register("code");
+            return (
+              <Input
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                placeholder="6-digit code from your email"
+                className={authInputClass}
+                maxLength={6}
+                pattern="[0-9]*"
+                {...reg}
+                onChange={(e) => {
+                  const clean = e.target.value.replace(/\D/g, "").slice(0, 6);
+                  if (clean !== e.target.value) {
+                    e.target.value = clean;
+                  }
+                  void reg.onChange(e);
+                }}
+                onKeyDown={(e) => {
+                  // Block letter shortcuts (a-z, punctuation) that the
+                  // filter would swallow anyway; keeps the caret happy.
+                  if (
+                    e.key.length === 1 &&
+                    !/\d/.test(e.key) &&
+                    !e.ctrlKey &&
+                    !e.metaKey
+                  ) {
+                    e.preventDefault();
+                  }
+                }}
+              />
+            );
+          })()}
         </AuthField>
 
         <Button type="submit" className="w-full" disabled={isLoading}>

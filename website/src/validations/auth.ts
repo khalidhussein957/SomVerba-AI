@@ -41,8 +41,8 @@ export const verifyEmailSchema = z.object({
   code: z
     .string()
     .trim()
-    .min(6, "Enter the 6-digit code from your email")
-    .max(12),
+    .length(6, "Enter the 6-digit code from your email")
+    .regex(/^\d{6}$/, "Code must be 6 digits"),
 });
 
 export const resetPasswordSchema = z
@@ -51,8 +51,8 @@ export const resetPasswordSchema = z
     code: z
       .string()
       .trim()
-      .min(6, "Enter the code from your email")
-      .max(12),
+      .length(8, "Enter the 8-digit code from your email")
+      .regex(/^\d{8}$/, "Code must be 8 digits"),
     password: passwordSchema,
     confirmPassword: z.string(),
   })
