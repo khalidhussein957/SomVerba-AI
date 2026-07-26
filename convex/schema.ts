@@ -4,6 +4,7 @@ import { v } from "convex/values";
 
 export default defineSchema({
   ...authTables,
+
   extensionTokens: defineTable({
     userId: v.id("users"),
     tokenHash: v.string(),
@@ -16,12 +17,43 @@ export default defineSchema({
   // latency dashboards later without instrumenting each call site.
   aiRequests: defineTable({
     userId: v.id("users"),
-    feature: v.string(), // "improve" | "rewrite" | "fix" | "shorten" | ...
+    feature: v.string(),
     model: v.string(),
+    tier: v.optional(v.union(v.literal("small"), v.literal("large"))),
     inputTokens: v.number(),
     outputTokens: v.number(),
     latencyMs: v.number(),
     status: v.union(v.literal("success"), v.literal("error")),
     errorMessage: v.optional(v.string()),
   }).index("by_user", ["userId"]),
+
+  // Admin-editable plan configuration. Nothing about pricing/quotas/models
+  // is hard-coded in application source — seed defaults land in this
+  // table on first run and admins edit rows via /admin.
+  plans: defineTable({
+    key: v.string(), // "free" | "pro" | "academic"
+    displayName: v.string(),
+    monthlyQuotaSmall: v.number(), // fast/cheap actions per month
+    monthlyQuotaLarge: v.number(), // premium actions per month (0 = disabled)
+    maxInputChars: v.number(), // largest single request allowed
+    smallThresholdChars: v.number(), // <= this length → small tier
+    smallModel: v.string(), // e.g. "gemini-2.5-flash"
+    largeModel: v.string(), // e.g. "gemini-2.5-pro"
+    allowedIntents: v.array(v.string()),
+  }).index("by_key", ["key"]),
+
+  // Which plan a user is on. Absence of a row = "free".
+  userSubscriptions: defineTable({
+    userId: v.id("users"),
+    planKey: v.string(),
+    since: v.number(),
+  }).index("by_user", ["userId"]),
+
+  // Monthly usage counters per user, per tier. O(1) lookup by (user, month).
+  usage: defineTable({
+    userId: v.id("users"),
+    monthYear: v.string(), // "2026-07"
+    smallCount: v.number(),
+    largeCount: v.number(),
+  }).index("by_user_and_month", ["userId", "monthYear"]),
 });

@@ -7,22 +7,33 @@ import OpenAI from "openai";
 /**
  * Provider-neutral text-generation shim.
  *
- * Supports three providers today (Anthropic, OpenAI, Google Gemini),
- * selected by inspecting the model name. Callers just pass a model
- * string; we route to the right SDK. Set the corresponding env var on
- * the Convex deployment:
+ * Model name routes to the backend:
  *
- *   npx convex env set ANTHROPIC_API_KEY  sk-ant-...
- *   npx convex env set OPENAI_API_KEY     sk-...
- *   npx convex env set GEMINI_API_KEY     AIza...
+ *   claude-*                                -> Anthropic
+ *   gpt-*, o1-*, o3-*, o4-*, chatgpt-*      -> OpenAI
+ *   gemini-*                                -> Google Gemini
+ *   openrouter/<vendor>/<model>             -> OpenRouter (proxy for many)
  *
- * Optional deployment-wide default:
- *   npx convex env set AI_DEFAULT_MODEL   claude-haiku-4-5-20251001
+ * OpenRouter uses OpenAI's SDK with a different base URL, so the same
+ * request shape works. The `openrouter/` prefix is stripped before it's
+ * sent upstream — the real model name is what OpenRouter expects, e.g.
+ * `anthropic/claude-3.5-sonnet` or `google/gemini-2.0-flash`.
+ *
+ * Set the corresponding key on the Convex deployment:
+ *   npx convex env set ANTHROPIC_API_KEY    sk-ant-...
+ *   npx convex env set OPENAI_API_KEY       sk-...
+ *   npx convex env set GEMINI_API_KEY       AIza...
+ *   npx convex env set OPENROUTER_API_KEY   sk-or-v1-...
+ *
+ * Optional deployment-wide default (used when a caller doesn't specify a
+ * model AND no plan overrides). Defaults to gemini-2.5-flash so a
+ * deployment with only GEMINI_API_KEY works out of the box.
+ *   npx convex env set AI_DEFAULT_MODEL     gemini-2.5-flash
  */
 
-type Provider = "anthropic" | "openai" | "gemini";
+type Provider = "anthropic" | "openai" | "gemini" | "openrouter";
 
-const HARDCODED_DEFAULT_MODEL = "claude-haiku-4-5-20251001";
+const HARDCODED_DEFAULT_MODEL = "gemini-2.5-flash";
 
 export type GenerateResult = {
   text: string;
@@ -32,8 +43,8 @@ export type GenerateResult = {
   provider: Provider;
 };
 
-/** Pick a provider from a model name. Prefix-based, purely local. */
 function providerForModel(model: string): Provider {
+  if (model.startsWith("openrouter/")) return "openrouter";
   const m = model.toLowerCase();
   if (m.startsWith("claude")) return "anthropic";
   if (m.startsWith("gemini")) return "gemini";
@@ -47,7 +58,7 @@ function providerForModel(model: string): Provider {
     return "openai";
   }
   throw new Error(
-    `Unknown model prefix: "${model}". Use a claude-*, gpt-*/o*, or gemini-* model.`,
+    `Unknown model prefix: "${model}". Use claude-*, gpt-*/o*, gemini-*, or openrouter/<vendor>/<model>.`,
   );
 }
 
@@ -56,6 +67,7 @@ function requireKey(provider: Provider): string {
     anthropic: "ANTHROPIC_API_KEY",
     openai: "OPENAI_API_KEY",
     gemini: "GEMINI_API_KEY",
+    openrouter: "OPENROUTER_API_KEY",
   };
   const envName = map[provider];
   const value = process.env[envName];
@@ -102,10 +114,25 @@ export async function generateText(args: {
     };
   }
 
-  if (provider === "openai") {
-    const client = new OpenAI({ apiKey });
+  if (provider === "openai" || provider === "openrouter") {
+    const client = new OpenAI(
+      provider === "openrouter"
+        ? {
+            apiKey,
+            baseURL: "https://openrouter.ai/api/v1",
+            defaultHeaders: {
+              "HTTP-Referer": "https://somverba.ai",
+              "X-Title": "SomVerba AI",
+            },
+          }
+        : { apiKey },
+    );
+    const upstreamModel =
+      provider === "openrouter"
+        ? model.slice("openrouter/".length)
+        : model;
     const response = await client.chat.completions.create({
-      model,
+      model: upstreamModel,
       max_completion_tokens: maxTokens,
       messages: [
         { role: "system", content: args.system },

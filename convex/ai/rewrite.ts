@@ -7,9 +7,6 @@ import type { Id } from "../_generated/dataModel";
 import { action } from "../_generated/server";
 import { generateText } from "./providers";
 
-/** Hard cap on how much text we'll send to the model in one call. */
-const MAX_INPUT_CHARS = 8000;
-
 const intentLiteral = v.union(
   v.literal("improve"),
   v.literal("rewrite"),
@@ -69,16 +66,11 @@ const PROMPTS: Record<
   },
 };
 
-/**
- * Single entry point for every AI writing action. Accepts either a Convex
- * Auth session (web) or an extension token (browser extension).
- */
 export const run = action({
   args: {
     text: v.string(),
     intent: intentLiteral,
     hint: v.optional(v.string()),
-    /** Extension token if the caller is the popup, else omit. */
     extensionToken: v.optional(v.string()),
   },
   returns: v.object({
@@ -86,9 +78,12 @@ export const run = action({
     inputTokens: v.number(),
     outputTokens: v.number(),
     model: v.string(),
+    tier: v.union(v.literal("small"), v.literal("large")),
+    planKey: v.string(),
     latencyMs: v.number(),
   }),
   handler: async (ctx, args) => {
+    // Resolve caller: session or extension token.
     let userId: Id<"users"> | null = null;
     if (args.extensionToken) {
       userId = await ctx.runQuery(internal.extension.getUserIdByToken, {
@@ -100,19 +95,31 @@ export const run = action({
     }
     if (userId === null) throw new Error("Not authenticated");
 
-    await ctx.runMutation(internal.ai.log.checkLimit, { userId });
-
-    const text = args.text.slice(0, MAX_INPUT_CHARS);
+    const text = args.text;
     if (text.trim().length === 0) {
       throw new Error("Selected text is empty");
     }
-    const prompt = PROMPTS[args.intent];
 
+    // Quota check reserves a slot and picks a model in one transaction.
+    // Annotated to break a TS circularity through `internal.*`.
+    const gate: {
+      model: string;
+      tier: "small" | "large";
+      planKey: string;
+    } = await ctx.runMutation(internal.ai.quota.checkAndConsume, {
+      userId,
+      textLength: text.length,
+      intent: args.intent,
+    });
+    const { model, tier, planKey } = gate;
+
+    const prompt = PROMPTS[args.intent];
     const start = Date.now();
     try {
       const result = await generateText({
         system: prompt.system,
         prompt: prompt.user(text, args.hint),
+        model,
         maxTokens: args.intent === "expand" ? 1500 : 1024,
       });
       const latencyMs = Date.now() - start;
@@ -121,6 +128,7 @@ export const run = action({
         userId,
         feature: args.intent,
         model: result.model,
+        tier,
         inputTokens: result.inputTokens,
         outputTokens: result.outputTokens,
         latencyMs,
@@ -132,15 +140,20 @@ export const run = action({
         inputTokens: result.inputTokens,
         outputTokens: result.outputTokens,
         model: result.model,
+        tier,
+        planKey,
         latencyMs,
       };
     } catch (err) {
       const latencyMs = Date.now() - start;
       const message = err instanceof Error ? err.message : String(err);
+      // Refund the reserved counter so a provider error doesn't burn quota.
+      await ctx.runMutation(internal.ai.quota.refund, { userId, tier });
       await ctx.runMutation(internal.ai.log.logRequest, {
         userId,
         feature: args.intent,
-        model: "unknown",
+        model,
+        tier,
         inputTokens: 0,
         outputTokens: 0,
         latencyMs,

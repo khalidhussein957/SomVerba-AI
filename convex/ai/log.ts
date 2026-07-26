@@ -14,6 +14,7 @@ export const logRequest = internalMutation({
     userId: v.id("users"),
     feature: v.string(),
     model: v.string(),
+    tier: v.optional(v.union(v.literal("small"), v.literal("large"))),
     inputTokens: v.number(),
     outputTokens: v.number(),
     latencyMs: v.number(),

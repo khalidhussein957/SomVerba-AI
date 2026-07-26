@@ -8,14 +8,17 @@
  * @module
  */
 
+import type * as admin from "../admin.js";
 import type * as ai_log from "../ai/log.js";
 import type * as ai_providers from "../ai/providers.js";
+import type * as ai_quota from "../ai/quota.js";
 import type * as ai_rewrite from "../ai/rewrite.js";
 import type * as auth from "../auth.js";
 import type * as extension from "../extension.js";
 import type * as http from "../http.js";
 import type * as otp_ResendOTPEmailVerification from "../otp/ResendOTPEmailVerification.js";
 import type * as otp_ResendOTPPasswordReset from "../otp/ResendOTPPasswordReset.js";
+import type * as plans from "../plans.js";
 import type * as rateLimiter from "../rateLimiter.js";
 import type * as users from "../users.js";
 
@@ -26,14 +29,17 @@ import type {
 } from "convex/server";
 
 declare const fullApi: ApiFromModules<{
+  admin: typeof admin;
   "ai/log": typeof ai_log;
   "ai/providers": typeof ai_providers;
+  "ai/quota": typeof ai_quota;
   "ai/rewrite": typeof ai_rewrite;
   auth: typeof auth;
   extension: typeof extension;
   http: typeof http;
   "otp/ResendOTPEmailVerification": typeof otp_ResendOTPEmailVerification;
   "otp/ResendOTPPasswordReset": typeof otp_ResendOTPPasswordReset;
+  plans: typeof plans;
   rateLimiter: typeof rateLimiter;
   users: typeof users;
 }>;
