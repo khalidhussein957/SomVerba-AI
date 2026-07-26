@@ -65,7 +65,7 @@ export function DashboardHeader() {
           )}
           {isAdmin && (
             <Link
-              href={onAdminPage ? "/dashboard" : "/admin"}
+              href={onAdminPage ? "/dashboard?stay=1" : "/admin"}
               className="inline-flex h-8 items-center gap-1.5 rounded-md border border-primary/30 bg-primary/10 px-3 text-xs font-semibold text-primary hover:bg-primary/15"
             >
               <ShieldCheck className="size-3.5" />

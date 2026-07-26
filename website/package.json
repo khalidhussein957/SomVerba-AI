@@ -13,6 +13,7 @@
     "@base-ui/react": "^1.6.0",
     "@convex-dev/auth": "^0.0.94",
     "@hookform/resolvers": "^5.4.0",
+    "@tailwindcss/typography": "^0.5.20",
     "@tiptap/extension-bubble-menu": "^3.29.0",
     "@tiptap/extension-placeholder": "^3.29.0",
     "@tiptap/pm": "^3.29.0",

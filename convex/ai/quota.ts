@@ -46,6 +46,82 @@ async function loadPlan(
     .unique();
 }
 
+/**
+ * Fallback plan defaults, mirrored from convex/plans.ts. Used only when
+ * the plans table is completely empty on a fresh deployment (auto-seed
+ * path). Editing values here has no effect if the plan already exists —
+ * admins should edit rows via /admin.
+ */
+const AUTO_SEED_PLANS = [
+  {
+    key: "free",
+    displayName: "Free",
+    monthlyQuotaSmall: 50,
+    monthlyQuotaLarge: 0,
+    maxInputChars: 1000,
+    smallThresholdChars: 500,
+    smallModel: "openrouter/google/gemini-2.5-flash-lite",
+    largeModel: "openrouter/google/gemini-2.5-flash",
+    allowedIntents: ["improve", "fix", "shorten", "tone"],
+  },
+  {
+    key: "pro",
+    displayName: "Pro",
+    monthlyQuotaSmall: 500,
+    monthlyQuotaLarge: 200,
+    maxInputChars: 4000,
+    smallThresholdChars: 500,
+    smallModel: "gemini-2.5-flash",
+    largeModel: "gemini-2.5-pro",
+    allowedIntents: [
+      "improve",
+      "fix",
+      "shorten",
+      "expand",
+      "tone",
+      "rewrite",
+      "ask",
+    ],
+  },
+  {
+    key: "academic",
+    displayName: "Academic",
+    monthlyQuotaSmall: 2000,
+    monthlyQuotaLarge: 800,
+    maxInputChars: 8000,
+    smallThresholdChars: 700,
+    smallModel: "gemini-2.5-flash",
+    largeModel: "gemini-2.5-pro",
+    allowedIntents: [
+      "improve",
+      "fix",
+      "shorten",
+      "expand",
+      "tone",
+      "rewrite",
+      "ask",
+    ],
+  },
+];
+
+// The DatabaseWriter type is generated per-schema and pretty verbose; we
+// only need query + insert here, so accept a minimal-shape ctx and cast
+// at the insert site. Callers pass the real mutation ctx.
+type MinimalWriter = {
+  db: {
+    query: (t: "plans") => { take: (n: number) => Promise<Doc<"plans">[]> };
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    insert: (t: "plans", data: any) => Promise<unknown>;
+  };
+};
+async function seedPlansInline(ctx: MinimalWriter): Promise<void> {
+  const existing = await ctx.db.query("plans").take(1);
+  if (existing.length > 0) return;
+  for (const plan of AUTO_SEED_PLANS) {
+    await ctx.db.insert("plans", { ...plan });
+  }
+}
+
 async function loadUserPlanKey(
   ctx: { db: { query: (t: "userSubscriptions") => any } },
   userId: Id<"users">,
@@ -72,19 +148,24 @@ export const checkAndConsume = internalMutation({
     // Burst gate. Cheap sanity check against abuse loops.
     await rateLimiter.limit(ctx, "aiAction", { key: userId, throws: true });
 
-    // Resolve plan (or default to free). If the free plan itself hasn't
-    // been seeded yet, fall through with a hard-coded emergency default so
-    // the very first user's first call doesn't 500.
+    // Resolve plan (or default to free). If plans have never been seeded,
+    // seed them right here so the very first user's very first AI call
+    // succeeds instead of throwing "not seeded".
     const planKey = await loadUserPlanKey(ctx, userId);
     let plan = await loadPlan(ctx, planKey);
     if (plan === null && planKey !== FREE_PLAN_KEY) {
-      // Unknown plan key on the user row — treat as free.
       plan = await loadPlan(ctx, FREE_PLAN_KEY);
     }
     if (plan === null) {
+      await seedPlansInline(ctx);
+      plan =
+        (await loadPlan(ctx, planKey)) ??
+        (await loadPlan(ctx, FREE_PLAN_KEY));
+    }
+    if (plan === null) {
+      // Shouldn't happen — auto-seed populates the free plan — but stay safe.
       throw new Error(
-        "Plans are not seeded yet. An admin needs to run `plans.seedDefaults` " +
-          "or seed the `plans` table from the Convex dashboard.",
+        "Plans are not seeded and auto-seed failed. Seed manually from /admin.",
       );
     }
 

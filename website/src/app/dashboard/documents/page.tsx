@@ -1,0 +1,113 @@
+"use client";
+
+import { api } from "@convex/_generated/api";
+import { useMutation, useQuery } from "convex/react";
+import { FileText, Loader2, Plus } from "lucide-react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useState } from "react";
+import { toast } from "sonner";
+import { Button } from "@/components/ui/button";
+
+export default function DocumentsPage() {
+  const router = useRouter();
+  const documents = useQuery(api.documents.list);
+  const createDoc = useMutation(api.documents.create);
+  const [creating, setCreating] = useState(false);
+
+  const onCreate = async () => {
+    setCreating(true);
+    try {
+      const id = await createDoc({});
+      router.push(`/dashboard/documents/${id}`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not create.");
+      setCreating(false);
+    }
+  };
+
+  return (
+    <div className="space-y-8">
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <p className="text-xs font-semibold uppercase tracking-[0.24em] text-primary">
+            Documents
+          </p>
+          <h1 className="mt-3 text-3xl font-semibold tracking-tight sm:text-4xl">
+            All your drafts
+          </h1>
+          <p className="mt-2 text-sm text-muted-foreground">
+            Every document you&apos;ve created, newest first.
+          </p>
+        </div>
+        <Button onClick={onCreate} disabled={creating}>
+          {creating ? (
+            <Loader2 className="size-4 animate-spin" />
+          ) : (
+            <Plus className="size-4" />
+          )}
+          New document
+        </Button>
+      </div>
+
+      {documents === undefined && (
+        <div className="rounded-2xl border border-border bg-card p-8 text-center text-sm text-muted-foreground">
+          Loading documents…
+        </div>
+      )}
+
+      {documents && documents.length === 0 && (
+        <div className="rounded-2xl border border-dashed border-border bg-muted/40 p-10 text-center">
+          <FileText className="mx-auto size-8 text-muted-foreground" />
+          <p className="mt-4 font-semibold">No documents yet</p>
+          <p className="mt-2 text-sm text-muted-foreground">
+            Create your first draft and SomVerba will help you shape it.
+          </p>
+          <Button className="mt-6" onClick={onCreate} disabled={creating}>
+            <Plus className="size-4" /> Create a document
+          </Button>
+        </div>
+      )}
+
+      {documents && documents.length > 0 && (
+        <ul className="divide-y divide-border overflow-hidden rounded-2xl border border-border bg-card">
+          {documents.map((doc) => (
+            <li key={doc._id}>
+              <Link
+                href={`/dashboard/documents/${doc._id}`}
+                className="flex items-center justify-between px-5 py-4 transition hover:bg-muted"
+              >
+                <div className="flex items-center gap-3">
+                  <span className="grid size-9 place-items-center rounded-lg bg-accent text-accent-foreground">
+                    <FileText className="size-4" />
+                  </span>
+                  <div>
+                    <p className="font-medium text-foreground">
+                      {doc.title || "Untitled"}
+                    </p>
+                    <p className="text-xs text-muted-foreground">
+                      Updated {relativeTime(doc.updatedAt)}
+                    </p>
+                  </div>
+                </div>
+                <span className="text-xs text-muted-foreground">Open →</span>
+              </Link>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+function relativeTime(ts: number): string {
+  const diff = Date.now() - ts;
+  const mins = Math.round(diff / 60_000);
+  if (mins < 1) return "just now";
+  if (mins < 60) return `${mins} min ago`;
+  const hrs = Math.round(mins / 60);
+  if (hrs < 24) return `${hrs} hr ago`;
+  const days = Math.round(hrs / 24);
+  if (days < 30) return `${days} day${days === 1 ? "" : "s"} ago`;
+  return new Date(ts).toLocaleDateString();
+}

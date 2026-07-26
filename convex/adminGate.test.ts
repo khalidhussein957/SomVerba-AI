@@ -1,0 +1,105 @@
+/// <reference types="vite/client" />
+import { convexTest } from "convex-test";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import rateLimiterSchema from "../node_modules/@convex-dev/rate-limiter/src/component/schema";
+import { api } from "./_generated/api";
+import schema from "./schema";
+
+const appModules = import.meta.glob("./**/*.ts");
+const rateLimiterModules = import.meta.glob(
+  "../node_modules/@convex-dev/rate-limiter/src/component/**/*.ts",
+);
+
+function setupTest() {
+  const t = convexTest(schema, appModules);
+  t.registerComponent("rateLimiter", rateLimiterSchema, rateLimiterModules);
+  return t;
+}
+
+// ADMIN_EMAILS is read from process.env inside the mutation/query, so we
+// stub it in these tests. Reset between tests so no bleed.
+beforeEach(() => {
+  vi.stubEnv("ADMIN_EMAILS", "boss@example.com,cofounder@example.com");
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
+
+describe("admin.isCurrentUserAdmin", () => {
+  test("returns false when signed out", async () => {
+    const t = setupTest();
+    const result = await t.query(api.admin.isCurrentUserAdmin, {});
+    expect(result).toBe(false);
+  });
+
+  test("returns true for a user whose email is in ADMIN_EMAILS", async () => {
+    const t = setupTest();
+    const userId = await t.run(async (ctx) =>
+      ctx.db.insert("users", { email: "boss@example.com" }),
+    );
+    const asBoss = t.withIdentity({ subject: userId, issuer: "test" });
+    const result = await asBoss.query(api.admin.isCurrentUserAdmin, {});
+    expect(result).toBe(true);
+  });
+
+  test("email match is case-insensitive", async () => {
+    const t = setupTest();
+    const userId = await t.run(async (ctx) =>
+      ctx.db.insert("users", { email: "BOSS@Example.COM" }),
+    );
+    const asBoss = t.withIdentity({ subject: userId, issuer: "test" });
+    expect(await asBoss.query(api.admin.isCurrentUserAdmin, {})).toBe(true);
+  });
+
+  test("returns false for a non-admin user", async () => {
+    const t = setupTest();
+    const userId = await t.run(async (ctx) =>
+      ctx.db.insert("users", { email: "random@example.com" }),
+    );
+    const asUser = t.withIdentity({ subject: userId, issuer: "test" });
+    expect(await asUser.query(api.admin.isCurrentUserAdmin, {})).toBe(false);
+  });
+});
+
+describe("admin gate on privileged endpoints", () => {
+  test("listPlans rejects non-admin", async () => {
+    const t = setupTest();
+    const userId = await t.run(async (ctx) =>
+      ctx.db.insert("users", { email: "random2@example.com" }),
+    );
+    const asUser = t.withIdentity({ subject: userId, issuer: "test" });
+    await expect(asUser.query(api.admin.listPlans, {})).rejects.toThrow(
+      /Not authorized/,
+    );
+  });
+
+  test("listPlans works for admin", async () => {
+    const t = setupTest();
+    const userId = await t.run(async (ctx) =>
+      ctx.db.insert("users", { email: "boss@example.com" }),
+    );
+    const asBoss = t.withIdentity({ subject: userId, issuer: "test" });
+    const plans = await asBoss.query(api.admin.listPlans, {});
+    expect(Array.isArray(plans)).toBe(true);
+  });
+
+  test("setUserPlan rejects non-admin", async () => {
+    const t = setupTest();
+    const boss = await t.run(async (ctx) =>
+      ctx.db.insert("users", { email: "boss@example.com" }),
+    );
+    const random = await t.run(async (ctx) =>
+      ctx.db.insert("users", { email: "random3@example.com" }),
+    );
+    const asBoss = t.withIdentity({ subject: boss, issuer: "test" });
+    // Seed a plan so the mutation body reaches the auth check first.
+    await asBoss.mutation(api.plans.seedDefaults, {});
+    const asRandom = t.withIdentity({ subject: random, issuer: "test" });
+    await expect(
+      asRandom.mutation(api.admin.setUserPlan, {
+        userId: random,
+        planKey: "pro",
+      }),
+    ).rejects.toThrow(/Not authorized/);
+  });
+});

@@ -4,24 +4,42 @@ import { api } from "@convex/_generated/api";
 import { useMutation, useQuery } from "convex/react";
 import { FileText, Loader2, Plus } from "lucide-react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { UsageCard } from "@/components/dashboard/usage-card";
 import { Button } from "@/components/ui/button";
 
 export default function DashboardPage() {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const user = useQuery(api.users.currentUser);
+  const isAdmin = useQuery(api.admin.isCurrentUserAdmin);
   const documents = useQuery(api.documents.list);
   const createDoc = useMutation(api.documents.create);
   const [creating, setCreating] = useState(false);
+  const redirectedRef = useRef(false);
+
+  // Admins arriving here via OAuth (or bookmarks) get pushed to /admin
+  // once, matching the password sign-in flow. The `stay=1` param on the
+  // "Dashboard" pill in /admin's header suppresses the redirect so admins
+  // can look at the writer dashboard without being bounced back.
+  useEffect(() => {
+    if (
+      isAdmin === true &&
+      !redirectedRef.current &&
+      searchParams.get("stay") !== "1"
+    ) {
+      redirectedRef.current = true;
+      router.replace("/admin");
+    }
+  }, [isAdmin, router, searchParams]);
 
   const onCreate = async () => {
     setCreating(true);
     try {
       const id = await createDoc({});
-      router.push(`/dashboard/${id}`);
+      router.push(`/dashboard/documents/${id}`);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Could not create.");
       setCreating(false);
@@ -85,7 +103,7 @@ export default function DashboardPage() {
               {documents.map((doc) => (
                 <li key={doc._id}>
                   <Link
-                    href={`/dashboard/${doc._id}`}
+                    href={`/dashboard/documents/${doc._id}`}
                     className="flex items-center justify-between px-5 py-4 transition hover:bg-muted"
                   >
                     <div className="flex items-center gap-3">

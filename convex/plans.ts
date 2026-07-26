@@ -1,10 +1,6 @@
 import { v } from "convex/values";
 import type { Doc } from "./_generated/dataModel";
-import {
-  internalMutation,
-  mutation,
-  query,
-} from "./_generated/server";
+import { mutation, query } from "./_generated/server";
 
 /**
  * Plan definitions. Nothing here is authoritative — it just seeds the
@@ -145,18 +141,6 @@ export async function getPlanByKey(
   return row;
 }
 
-export const bootstrapIfEmpty = internalMutation({
-  args: {},
-  returns: v.null(),
-  handler: async (ctx) => {
-    const anyRow = await ctx.db.query("plans").take(1);
-    if (anyRow.length > 0) return null;
-    for (const plan of SEED_PLANS) {
-      await ctx.db.insert("plans", {
-        ...plan,
-        allowedIntents: [...plan.allowedIntents],
-      });
-    }
-    return null;
-  },
-});
+// bootstrapIfEmpty was removed once auto-seed landed in ai/quota.ts —
+// public `seedDefaults` above is still available for the admin dashboard
+// "Seed defaults" button.

@@ -240,3 +240,48 @@ export const getDashboardStats = query({
     };
   },
 });
+
+/**
+ * Recent AI errors surfaced to admins so upstream provider failures
+ * (OpenRouter 402, rate limits, timeouts, etc.) are visible without
+ * digging into the Convex logs. Ordered newest-first.
+ */
+export const recentAiErrors = query({
+  args: { limit: v.optional(v.number()) },
+  returns: v.array(
+    v.object({
+      _id: v.id("aiRequests"),
+      _creationTime: v.number(),
+      feature: v.string(),
+      model: v.string(),
+      tier: v.optional(v.union(v.literal("small"), v.literal("large"))),
+      errorMessage: v.optional(v.string()),
+      userEmail: v.union(v.string(), v.null()),
+    }),
+  ),
+  handler: async (ctx, { limit }) => {
+    await requireAdmin(ctx);
+    const cap = Math.min(Math.max(limit ?? 50, 1), 200);
+    // Scan the most recent aiRequests and filter for errors. Index is
+    // by_creation_time so newest come first.
+    const rows = await ctx.db
+      .query("aiRequests")
+      .order("desc")
+      .take(cap * 4);
+    const errors = rows.filter((r) => r.status === "error").slice(0, cap);
+    const results = [];
+    for (const r of errors) {
+      const user = await ctx.db.get(r.userId);
+      results.push({
+        _id: r._id,
+        _creationTime: r._creationTime,
+        feature: r.feature,
+        model: r.model,
+        tier: r.tier,
+        errorMessage: r.errorMessage,
+        userEmail: user?.email ?? null,
+      });
+    }
+    return results;
+  },
+});

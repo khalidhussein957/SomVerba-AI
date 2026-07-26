@@ -5,7 +5,12 @@ import { v } from "convex/values";
 import { internal } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
 import { action } from "../_generated/server";
-import { generateText } from "./providers";
+import {
+  classifyProviderError,
+  friendlyErrorMessage,
+  generateTextWithFallback,
+  type FallbackAttempt,
+} from "./providers";
 
 const intentLiteral = v.union(
   v.literal("improve"),
@@ -116,13 +121,29 @@ export const run = action({
     const prompt = PROMPTS[args.intent];
     const start = Date.now();
     try {
-      const result = await generateText({
+      const result = await generateTextWithFallback({
         system: prompt.system,
         prompt: prompt.user(text, args.hint),
         model,
         maxTokens: args.intent === "expand" ? 1500 : 1024,
       });
       const latencyMs = Date.now() - start;
+
+      // Log any failed primaries so admin sees the raw upstream error
+      // (e.g. OpenRouter 402) even when the request ultimately succeeded.
+      for (const attempt of result.attempts) {
+        await ctx.runMutation(internal.ai.log.logRequest, {
+          userId,
+          feature: args.intent,
+          model: attempt.model,
+          tier,
+          inputTokens: 0,
+          outputTokens: 0,
+          latencyMs: 0,
+          status: "error",
+          errorMessage: `${attempt.kind}: ${attempt.message}`.slice(0, 500),
+        });
+      }
 
       await ctx.runMutation(internal.ai.log.logRequest, {
         userId,
@@ -146,21 +167,40 @@ export const run = action({
       };
     } catch (err) {
       const latencyMs = Date.now() - start;
-      const message = err instanceof Error ? err.message : String(err);
+      const attempts =
+        (err as { attempts?: FallbackAttempt[] }).attempts ?? [];
+      const primaryKind = classifyProviderError(err);
       // Refund the reserved counter so a provider error doesn't burn quota.
       await ctx.runMutation(internal.ai.quota.refund, { userId, tier });
-      await ctx.runMutation(internal.ai.log.logRequest, {
-        userId,
-        feature: args.intent,
-        model,
-        tier,
-        inputTokens: 0,
-        outputTokens: 0,
-        latencyMs,
-        status: "error",
-        errorMessage: message.slice(0, 500),
-      });
-      throw err;
+      if (attempts.length > 0) {
+        for (const attempt of attempts) {
+          await ctx.runMutation(internal.ai.log.logRequest, {
+            userId,
+            feature: args.intent,
+            model: attempt.model,
+            tier,
+            inputTokens: 0,
+            outputTokens: 0,
+            latencyMs: 0,
+            status: "error",
+            errorMessage: `${attempt.kind}: ${attempt.message}`.slice(0, 500),
+          });
+        }
+      } else {
+        const raw = err instanceof Error ? err.message : String(err);
+        await ctx.runMutation(internal.ai.log.logRequest, {
+          userId,
+          feature: args.intent,
+          model,
+          tier,
+          inputTokens: 0,
+          outputTokens: 0,
+          latencyMs,
+          status: "error",
+          errorMessage: raw.slice(0, 500),
+        });
+      }
+      throw new Error(friendlyErrorMessage(primaryKind));
     }
   },
 });

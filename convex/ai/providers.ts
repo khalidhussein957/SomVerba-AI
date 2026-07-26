@@ -81,6 +81,181 @@ function requireKey(provider: Provider): string {
   return value;
 }
 
+/**
+ * Classify a provider error so we know whether it's worth retrying and
+ * whether to skip the same provider on fallback.
+ *
+ *   credit     -> OpenRouter 402 or similar; same account is broke, skip provider
+ *   auth       -> 401/403; misconfigured key on our side, skip provider
+ *   rate       -> 429; ok to jump to a different provider immediately
+ *   context    -> input too long for the model; retrying same size elsewhere may still fail
+ *   upstream   -> 5xx / network / timeout; retryable anywhere
+ *   unknown    -> everything else
+ */
+export type ProviderFailureKind =
+  | "credit"
+  | "auth"
+  | "rate"
+  | "context"
+  | "upstream"
+  | "unknown";
+
+export function classifyProviderError(err: unknown): ProviderFailureKind {
+  const status =
+    (typeof err === "object" && err && "status" in err
+      ? Number((err as { status?: unknown }).status)
+      : NaN) || 0;
+  const msg = (err instanceof Error ? err.message : String(err)).toLowerCase();
+  if (
+    status === 402 ||
+    msg.includes("insufficient") ||
+    msg.includes("more credits") ||
+    msg.includes("payment required") ||
+    msg.includes("balance")
+  )
+    return "credit";
+  if (status === 401 || status === 403 || msg.includes("api key"))
+    return "auth";
+  if (status === 429 || msg.includes("rate limit") || msg.includes("too many"))
+    return "rate";
+  if (msg.includes("context length") || msg.includes("too long"))
+    return "context";
+  if (status >= 500 || msg.includes("timeout") || msg.includes("fetch failed"))
+    return "upstream";
+  return "unknown";
+}
+
+/**
+ * User-safe message. NEVER expose upstream provider details (billing,
+ * account balance, key hints, model names) to end users — send them a
+ * short, friendly note instead. The raw error still lands in the
+ * aiRequests log so admins can diagnose from /admin.
+ */
+export function friendlyErrorMessage(kind: ProviderFailureKind): string {
+  switch (kind) {
+    case "credit":
+    case "auth":
+    case "upstream":
+      return "The AI service is temporarily unavailable. Please try again in a moment.";
+    case "rate":
+      return "You're going a bit fast. Try that again in a few seconds.";
+    case "context":
+      return "That text is too long for the current model. Try selecting a shorter passage.";
+    default:
+      return "AI action failed. Please try again.";
+  }
+}
+
+/**
+ * Build an ordered list of fallback models to try when the requested
+ * one fails. Only includes providers with an API key configured, skips
+ * the primary provider on `credit`/`auth` failures (same account won't
+ * suddenly succeed on a different model), and dedupes against the
+ * primary. Order is roughly cheap→premium so we don't burn budget.
+ */
+function fallbackChain(
+  primary: string,
+  skipProvider: Provider | null,
+): string[] {
+  const candidates: string[] = [
+    "gemini-2.5-flash-lite",
+    "gemini-2.5-flash",
+    "openrouter/google/gemini-2.5-flash-lite",
+    "openrouter/meta-llama/llama-3.3-8b-instruct:free",
+    "gpt-4o-mini",
+    "claude-haiku-4-5-20251001",
+  ];
+  const seen = new Set<string>([primary]);
+  const out: string[] = [];
+  for (const c of candidates) {
+    if (seen.has(c)) continue;
+    const p = safeProviderForModel(c);
+    if (!p) continue;
+    if (skipProvider && p === skipProvider) continue;
+    if (!process.env[envNameFor(p)]) continue;
+    seen.add(c);
+    out.push(c);
+  }
+  return out;
+}
+
+function safeProviderForModel(model: string): Provider | null {
+  try {
+    return providerForModel(model);
+  } catch {
+    return null;
+  }
+}
+
+function envNameFor(p: Provider): string {
+  return p === "anthropic"
+    ? "ANTHROPIC_API_KEY"
+    : p === "openai"
+      ? "OPENAI_API_KEY"
+      : p === "gemini"
+        ? "GEMINI_API_KEY"
+        : "OPENROUTER_API_KEY";
+}
+
+export type FallbackAttempt = {
+  model: string;
+  kind: ProviderFailureKind;
+  message: string;
+};
+
+/**
+ * Same signature as generateText but transparently falls through to
+ * other providers on failure. `attempts` is populated with each failed
+ * try so the caller can log the whole chain for admin visibility.
+ */
+export async function generateTextWithFallback(args: {
+  system: string;
+  prompt: string;
+  maxTokens?: number;
+  model?: string;
+}): Promise<GenerateResult & { attempts: FallbackAttempt[] }> {
+  const primary =
+    args.model ?? process.env.AI_DEFAULT_MODEL ?? HARDCODED_DEFAULT_MODEL;
+  const attempts: FallbackAttempt[] = [];
+  try {
+    const res = await generateText({ ...args, model: primary });
+    return { ...res, attempts };
+  } catch (err) {
+    const kind = classifyProviderError(err);
+    const message = err instanceof Error ? err.message : String(err);
+    attempts.push({ model: primary, kind, message });
+    // On credit/auth failures the same provider will keep failing until
+    // the human ops fixes it, so skip that provider entirely.
+    const skipProvider =
+      kind === "credit" || kind === "auth"
+        ? safeProviderForModel(primary)
+        : null;
+    const chain = fallbackChain(primary, skipProvider);
+    for (const fallbackModel of chain) {
+      try {
+        const res = await generateText({ ...args, model: fallbackModel });
+        return { ...res, attempts };
+      } catch (err2) {
+        const k2 = classifyProviderError(err2);
+        attempts.push({
+          model: fallbackModel,
+          kind: k2,
+          message: err2 instanceof Error ? err2.message : String(err2),
+        });
+      }
+    }
+    // Exhausted fallbacks — throw a *friendly* error, with the original
+    // chain attached for the caller to log.
+    const wrapper = new Error(friendlyErrorMessage(kind)) as Error & {
+      attempts: FallbackAttempt[];
+      kind: ProviderFailureKind;
+    };
+    wrapper.attempts = attempts;
+    wrapper.kind = kind;
+    throw wrapper;
+  }
+}
+
 export async function generateText(args: {
   system: string;
   prompt: string;

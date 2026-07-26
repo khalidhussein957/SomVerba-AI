@@ -4,6 +4,7 @@ import { api } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
 import { useAction, useMutation, useQuery } from "convex/react";
 import {
+  BookOpen,
   Check,
   Loader2,
   RefreshCw,
@@ -13,7 +14,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -24,7 +25,14 @@ import { EditorContent, useEditor } from "@tiptap/react";
 import { BubbleMenu } from "@tiptap/react/menus";
 import StarterKit from "@tiptap/starter-kit";
 
-type SaveStatus = "idle" | "saving" | "saved" | "error";
+type SaveStatus = "idle" | "saving" | "retrying" | "saved" | "error";
+type GrammarCategory = "grammar" | "spelling" | "clarity" | "style" | "other";
+type GrammarIssue = {
+  original: string;
+  suggestion: string;
+  explanation: string;
+  category: GrammarCategory;
+};
 
 type RewriteIntent =
   | "improve"
@@ -60,12 +68,19 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
   const updateContent = useMutation(api.documents.updateContent);
   const remove = useMutation(api.documents.remove);
   const rewrite = useAction(api.ai.rewrite.run);
+  const checkGrammar = useAction(api.ai.grammar.check);
 
   const [title, setTitle] = useState("");
   const [saveStatus, setSaveStatus] = useState<SaveStatus>("idle");
   const [suggestion, setSuggestion] = useState<Suggestion>(null);
   const [aiLoading, setAiLoading] = useState<RewriteIntent | null>(null);
+  const [grammarLoading, setGrammarLoading] = useState(false);
+  const [grammarIssues, setGrammarIssues] = useState<GrammarIssue[] | null>(
+    null,
+  );
   const initialized = useRef(false);
+  const lastCheckedTextRef = useRef<string>("");
+  const grammarLoadingRef = useRef(false);
 
   const editor = useEditor({
     extensions: [
@@ -85,32 +100,32 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
     },
   });
 
-  // Load document content into the editor once.
-  useEffect(() => {
-    if (!editor || !doc || initialized.current) return;
-    initialized.current = true;
-    setTitle(doc.title);
-    try {
-      const content = JSON.parse(doc.contentJson);
-      editor.commands.setContent(content, { emitUpdate: false });
-    } catch {
-      editor.commands.setContent(
-        { type: "doc", content: [{ type: "paragraph" }] },
-        { emitUpdate: false },
-      );
-    }
-  }, [editor, doc]);
-
   const persist = useCallback(
     async (patch: { title?: string; contentJson?: string }) => {
-      try {
-        setSaveStatus("saving");
-        await updateContent({ id: docId, ...patch });
-        setSaveStatus("saved");
-      } catch (err) {
-        setSaveStatus("error");
-        toast.error(err instanceof Error ? err.message : "Save failed.");
+      // 3-attempt retry with 500ms / 1s / 2s backoff. Only surface a
+      // toast after all attempts have failed so a flakey network doesn't
+      // spam the user.
+      const backoffMs = [500, 1000, 2000];
+      let lastError: unknown = null;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          setSaveStatus(attempt === 0 ? "saving" : "retrying");
+          await updateContent({ id: docId, ...patch });
+          setSaveStatus("saved");
+          return;
+        } catch (err) {
+          lastError = err;
+          if (attempt < 2) {
+            await new Promise((r) => setTimeout(r, backoffMs[attempt]));
+          }
+        }
       }
+      setSaveStatus("error");
+      toast.error(
+        lastError instanceof Error
+          ? `Save failed after 3 attempts: ${lastError.message}`
+          : "Save failed after 3 attempts.",
+      );
     },
     [docId, updateContent],
   );
@@ -140,7 +155,7 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
     if (!window.confirm("Delete this document? This can't be undone.")) return;
     try {
       await remove({ id: docId });
-      router.replace("/dashboard");
+      router.replace("/dashboard/documents");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Delete failed.");
     }
@@ -186,6 +201,122 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
     setSuggestion(null);
   };
 
+  const runGrammarCheck = useCallback(
+    async (opts: { silent?: boolean } = {}) => {
+      if (!editor) return;
+      if (grammarLoadingRef.current) return;
+      const text = editor.state.doc.textBetween(
+        0,
+        editor.state.doc.content.size,
+        "\n\n",
+      );
+      if (text.trim().length < 5) {
+        if (!opts.silent) {
+          toast.error("Write a bit more before checking grammar.");
+        }
+        return;
+      }
+      if (text === lastCheckedTextRef.current) {
+        if (!opts.silent) toast.success("Nothing new to check.");
+        return;
+      }
+      grammarLoadingRef.current = true;
+      setGrammarLoading(true);
+      try {
+        const res = await checkGrammar({ text });
+        lastCheckedTextRef.current = text;
+        setGrammarIssues(res.issues);
+        if (!opts.silent) {
+          if (res.issues.length === 0) {
+            toast.success("Looks clean. No issues found.");
+          } else {
+            toast.success(
+              `Found ${res.issues.length} issue${res.issues.length === 1 ? "" : "s"}.`,
+            );
+          }
+        }
+      } catch (err) {
+        if (!opts.silent) {
+          toast.error(
+            err instanceof Error ? err.message : "Grammar check failed.",
+          );
+        }
+      } finally {
+        grammarLoadingRef.current = false;
+        setGrammarLoading(false);
+      }
+    },
+    [editor, checkGrammar],
+  );
+
+  // Real-time suggestions: fires 1.2s after the user stops typing,
+  // covers grammar + spelling + clarity + style in a single pass.
+  // Identical-text cache means a stalled cursor doesn't re-hit the API.
+  const debouncedAutoCheck = useDebouncedCallback(
+    () => void runGrammarCheck({ silent: true }),
+    1200,
+  );
+
+  // Load document content into the editor once, then kick off the
+  // first suggestion pass so the panel populates without waiting for
+  // the first keystroke.
+  useEffect(() => {
+    if (!editor || !doc || initialized.current) return;
+    initialized.current = true;
+    setTitle(doc.title);
+    try {
+      const content = JSON.parse(doc.contentJson);
+      editor.commands.setContent(content, { emitUpdate: false });
+    } catch {
+      editor.commands.setContent(
+        { type: "doc", content: [{ type: "paragraph" }] },
+        { emitUpdate: false },
+      );
+    }
+    debouncedAutoCheck();
+  }, [editor, doc, debouncedAutoCheck]);
+  useEffect(() => {
+    if (!editor) return;
+    const handler = () => debouncedAutoCheck();
+    editor.on("update", handler);
+    return () => {
+      editor.off("update", handler);
+    };
+  }, [editor, debouncedAutoCheck]);
+
+
+  const applyIssue = (issue: GrammarIssue) => {
+    if (!editor) return;
+    const text = editor.state.doc.textBetween(
+      0,
+      editor.state.doc.content.size,
+      "\n\n",
+    );
+    const idx = text.indexOf(issue.original);
+    if (idx < 0) {
+      toast.error("Can't locate that text anymore. It may have been edited.");
+      setGrammarIssues((prev) =>
+        prev ? prev.filter((i) => i !== issue) : prev,
+      );
+      return;
+    }
+    // Text offsets map roughly to ProseMirror positions +1 for the doc
+    // node; walk the doc to find the actual node range for accuracy.
+    const from = findPositionForTextOffset(editor.state.doc, idx);
+    const to = from + issue.original.length;
+    editor
+      .chain()
+      .focus()
+      .setTextSelection({ from, to })
+      .insertContent(issue.suggestion)
+      .run();
+    setGrammarIssues((prev) => (prev ? prev.filter((i) => i !== issue) : prev));
+  };
+
+  const dismissIssue = (issue: GrammarIssue) => {
+    setGrammarIssues((prev) => (prev ? prev.filter((i) => i !== issue) : prev));
+  };
+
   if (doc === undefined) {
     return (
       <div className="flex items-center gap-2 text-sm text-muted-foreground">
@@ -201,10 +332,10 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
           It may have been deleted, or it belongs to another account.
         </p>
         <Link
-          href="/dashboard"
+          href="/dashboard/documents"
           className="mt-6 inline-flex text-sm font-semibold text-primary hover:underline"
         >
-          Back to dashboard
+          Back to documents
         </Link>
       </div>
     );
@@ -214,13 +345,26 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
     <div className="grid gap-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <Link
-          href="/dashboard"
+          href="/dashboard/documents"
           className="text-xs font-semibold text-muted-foreground hover:text-foreground"
         >
           ← All documents
         </Link>
         <div className="flex items-center gap-3 text-xs text-muted-foreground">
           <SaveIndicator status={saveStatus} />
+          <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+            {grammarLoading ? (
+              <>
+                <Loader2 className="size-3 animate-spin text-primary" />
+                Suggesting…
+              </>
+            ) : (
+              <>
+                <BookOpen className="size-3 text-primary" />
+                Live suggestions on
+              </>
+            )}
+          </span>
           <Button variant="outline" size="sm" onClick={onDelete}>
             Delete
           </Button>
@@ -271,27 +415,154 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
           onReject={() => setSuggestion(null)}
         />
       )}
+
+      {grammarIssues && (
+        <GrammarIssuesPanel
+          issues={grammarIssues}
+          onApply={applyIssue}
+          onDismiss={dismissIssue}
+          onClose={() => setGrammarIssues(null)}
+        />
+      )}
     </div>
   );
+}
+
+/**
+ * Best-effort mapping from a raw text offset (returned by
+ * doc.textBetween) to a ProseMirror position. Walks the doc's text
+ * nodes and accumulates length. Not perfect for docs with hard breaks
+ * that use "\n\n" as separator, but good enough for the common case.
+ */
+function findPositionForTextOffset(
+  doc: import("@tiptap/pm/model").Node,
+  targetOffset: number,
+): number {
+  let pos = 0;
+  let running = 0;
+  let found = -1;
+  doc.descendants((node, nodePos) => {
+    if (found >= 0) return false;
+    if (node.isText) {
+      const text = node.text ?? "";
+      if (running + text.length >= targetOffset) {
+        found = nodePos + (targetOffset - running);
+        return false;
+      }
+      running += text.length;
+    } else if (node.isBlock && running > 0 && nodePos > pos) {
+      // Approximate block separator that textBetween joined with "\n\n"
+      running += 2;
+    }
+    pos = nodePos;
+    return true;
+  });
+  return found >= 0 ? found : 0;
 }
 
 function SaveIndicator({ status }: { status: SaveStatus }) {
   const map = {
     idle: { label: "Ready", tone: "text-muted-foreground" },
     saving: { label: "Saving…", tone: "text-muted-foreground" },
+    retrying: { label: "Retrying…", tone: "text-muted-foreground" },
     saved: { label: "Saved", tone: "text-primary" },
     error: { label: "Save failed", tone: "text-destructive" },
   }[status];
+  const spinning = status === "saving" || status === "retrying";
   return (
     <span className={`font-medium ${map.tone}`}>
-      {status === "saving" ? (
+      {spinning ? (
         <span className="inline-flex items-center gap-1.5">
-          <Loader2 className="size-3 animate-spin" /> Saving…
+          <Loader2 className="size-3 animate-spin" /> {map.label}
         </span>
       ) : (
         map.label
       )}
     </span>
+  );
+}
+
+function GrammarIssuesPanel({
+  issues,
+  onApply,
+  onDismiss,
+  onClose,
+}: {
+  issues: GrammarIssue[];
+  onApply: (i: GrammarIssue) => void;
+  onDismiss: (i: GrammarIssue) => void;
+  onClose: () => void;
+}) {
+  const categoryTone: Record<GrammarCategory, string> = useMemo(
+    () => ({
+      grammar: "text-primary",
+      spelling: "text-destructive",
+      clarity: "text-primary",
+      style: "text-muted-foreground",
+      other: "text-muted-foreground",
+    }),
+    [],
+  );
+
+  if (issues.length === 0) {
+    return (
+      <div className="flex items-center justify-between rounded-2xl border border-primary/20 bg-primary/5 p-4">
+        <div className="flex items-center gap-3 text-sm">
+          <Check className="size-4 text-primary" />
+          Looks clean. Live suggestions will appear here as you write.
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="rounded-2xl border border-border bg-card">
+      <div className="flex items-center justify-between border-b border-border px-5 py-3">
+        <div className="flex items-center gap-2 text-sm font-semibold">
+          <BookOpen className="size-4 text-primary" />
+          {issues.length} live suggestion{issues.length === 1 ? "" : "s"}
+        </div>
+        <Button size="sm" variant="outline" onClick={onClose}>
+          <X className="size-3.5" /> Hide
+        </Button>
+      </div>
+      <ul className="divide-y divide-border">
+        {issues.map((issue, i) => (
+          <li key={i} className="grid gap-2 px-5 py-4">
+            <div className="flex items-center gap-2">
+              <span
+                className={`text-[10px] font-semibold uppercase tracking-[0.16em] ${categoryTone[issue.category]}`}
+              >
+                {issue.category}
+              </span>
+              <span className="text-xs text-muted-foreground">
+                {issue.explanation}
+              </span>
+            </div>
+            <div className="grid gap-1 text-sm sm:grid-cols-2">
+              <p className="whitespace-pre-wrap rounded-md bg-muted p-2 text-secondary-foreground line-through">
+                {issue.original}
+              </p>
+              <p className="whitespace-pre-wrap rounded-md bg-primary/10 p-2 font-medium text-foreground">
+                {issue.suggestion}
+              </p>
+            </div>
+            <div className="flex gap-2">
+              <Button size="sm" onClick={() => onApply(issue)}>
+                <Check className="size-3.5" /> Apply
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => onDismiss(issue)}
+              >
+                Dismiss
+              </Button>
+            </div>
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 

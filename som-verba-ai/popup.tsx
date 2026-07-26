@@ -264,6 +264,15 @@ function ConnectGate({
   )
 }
 
+const TONE_OPTIONS = [
+  "Professional",
+  "Casual",
+  "Academic",
+  "Friendly",
+  "Confident",
+  "Concise"
+] as const
+
 // ─── Home view ─────────────────────────────────────────────
 function HomeView({ user, token }: { user: ExtensionUser; token: string }) {
   const [selectedText, setSelectedText] = useState("")
@@ -271,6 +280,7 @@ function HomeView({ user, token }: { user: ExtensionUser; token: string }) {
   const [processing, setProcessing] = useState<Action | "Ask" | null>(null)
   const [result, setResult] = useState("")
   const [error, setError] = useState<string | null>(null)
+  const [showTonePicker, setShowTonePicker] = useState(false)
 
   useEffect(() => {
     const readSelection = async () => {
@@ -290,7 +300,7 @@ function HomeView({ user, token }: { user: ExtensionUser; token: string }) {
     void readSelection()
   }, [])
 
-  const runAction = async (action: Action | "Ask") => {
+  const runAction = async (action: Action | "Ask", hintOverride?: string) => {
     setError(null)
     setResult("")
 
@@ -304,9 +314,10 @@ function HomeView({ user, token }: { user: ExtensionUser; token: string }) {
     }
 
     setProcessing(action)
+    setShowTonePicker(false)
     try {
       const intent = action === "Ask" ? "ask" : actionIntents[action]
-      const hint = action === "Ask" ? query.trim() : undefined
+      const hint = action === "Ask" ? query.trim() : hintOverride
       const res = await runRewrite({
         token,
         text: selectedText,
@@ -317,13 +328,36 @@ function HomeView({ user, token }: { user: ExtensionUser; token: string }) {
     } catch (err) {
       const raw = err instanceof Error ? err.message : "Unknown error."
       const lower = raw.toLowerCase()
-      if (lower.includes("rate limit")) {
-        setError("You've hit the AI rate limit. Try again in a few minutes.")
-      } else if (lower.includes("not authenticated") || lower.includes("token")) {
-        setError("Your extension session has expired. Reconnect from Settings.")
-      } else if (lower.includes("anthropic_api_key")) {
+      if (
+        lower.includes("monthly quota") ||
+        lower.includes("quota reached") ||
+        lower.includes("upgrade to use")
+      ) {
         setError(
-          "The AI backend is missing its API key. Ask an admin to set ANTHROPIC_API_KEY on Convex."
+          "You've reached your monthly AI limit on the current plan. Upgrade or wait until the 1st."
+        )
+      } else if (
+        lower.includes("isn't on your") ||
+        lower.includes("doesn't include")
+      ) {
+        setError(
+          "This action isn't included in your current plan. Upgrade to unlock it."
+        )
+      } else if (lower.includes("plan allows up to")) {
+        setError(raw)
+      } else if (lower.includes("rate limit")) {
+        setError("You've hit the AI rate limit. Try again in a few minutes.")
+      } else if (
+        lower.includes("not authenticated") ||
+        lower.includes("token")
+      ) {
+        setError("Your extension session has expired. Reconnect from Settings.")
+      } else if (
+        lower.includes("api_key is not set") ||
+        lower.includes("api key is not set")
+      ) {
+        setError(
+          "The AI backend is missing its API key. Ask an admin to set the provider key on Convex."
         )
       } else {
         setError(`AI action failed: ${raw.slice(0, 200)}`)
@@ -427,13 +461,32 @@ function HomeView({ user, token }: { user: ExtensionUser; token: string }) {
               key={action}
               type="button"
               className="action-button"
-              onClick={() => runAction(action)}
+              onClick={() => {
+                if (action === "Change Tone") {
+                  setShowTonePicker((v) => !v)
+                } else {
+                  void runAction(action)
+                }
+              }}
               disabled={!selectedText || processing !== null}>
               <span className="glyph">{actionGlyphs[action]}</span>
               {action}
             </button>
           ))}
         </div>
+        {showTonePicker && (
+          <div className="suggestions" style={{ marginTop: 8 }}>
+            {TONE_OPTIONS.map((tone) => (
+              <button
+                key={tone}
+                type="button"
+                disabled={!selectedText || processing !== null}
+                onClick={() => void runAction("Change Tone", tone.toLowerCase())}>
+                {tone}
+              </button>
+            ))}
+          </div>
+        )}
       </section>
 
       {error && (

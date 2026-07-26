@@ -5,7 +5,12 @@ import { v } from "convex/values";
 import { internal } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
 import { action } from "../_generated/server";
-import { generateText } from "./providers";
+import {
+  classifyProviderError,
+  friendlyErrorMessage,
+  generateTextWithFallback,
+  type FallbackAttempt,
+} from "./providers";
 
 /**
  * Grammar & clarity checker. Same auth surface as ai/rewrite.run.
@@ -29,18 +34,27 @@ const issueSchema = v.object({
   ),
 });
 
-const SYSTEM = `You are a careful copy editor. Given a passage, return a JSON object with an "issues" array. Each issue has:
-  - original: the exact text substring that has a problem (must appear verbatim in the input)
-  - suggestion: the corrected replacement
-  - explanation: one short sentence explaining the fix
+const SYSTEM = `You are a real-time writing assistant. Given a passage, return a JSON object with an "issues" array covering BOTH errors and improvements. Each issue has:
+  - original: the exact text substring to change (must appear verbatim in the input)
+  - suggestion: the improved replacement
+  - explanation: one short sentence explaining the change
   - category: one of "grammar" | "spelling" | "clarity" | "style" | "other"
+
+Cover all of these categories in a single pass:
+- grammar: subject-verb agreement, tense, article use, pronoun mismatches
+- spelling: misspelled words, typos
+- clarity: awkward or unclear phrasing that a reader would stumble on
+- style: wordy, weak, or passive constructions that can be tightened or strengthened
+- other: anything else worth improving
 
 Rules:
 - Return ONLY valid JSON, no preamble, no code fences.
 - If the text has no issues, return {"issues": []}.
-- Keep suggestions minimal — do not paraphrase or rewrite unrelated parts.
+- Keep each suggestion focused on the smallest span that needs to change.
 - Do not fabricate issues; only include real ones.
-- Each "original" must exist byte-for-byte in the input text.`;
+- Each "original" must exist byte-for-byte in the input text (case-sensitive).
+- Order issues by their position in the passage (earliest first).
+- Limit to at most 20 issues per pass to keep responses fast.`;
 
 function safeParseIssues(raw: string): Array<{
   original: string;
@@ -130,14 +144,30 @@ export const check = action({
 
     const start = Date.now();
     try {
-      const result = await generateText({
+      const result = await generateTextWithFallback({
         system: SYSTEM,
         prompt: `Passage to check:\n\n${args.text}`,
         model: gate.model,
-        maxTokens: 2048,
+        maxTokens: 1024,
       });
       const latencyMs = Date.now() - start;
       const issues = safeParseIssues(result.text);
+
+      // If we fell back, log the failed primaries so admin sees the
+      // upstream error (e.g. OpenRouter 402) in /admin/ai-usage.
+      for (const attempt of result.attempts) {
+        await ctx.runMutation(internal.ai.log.logRequest, {
+          userId,
+          feature: "grammar",
+          model: attempt.model,
+          tier: gate.tier,
+          inputTokens: 0,
+          outputTokens: 0,
+          latencyMs: 0,
+          status: "error",
+          errorMessage: `${attempt.kind}: ${attempt.message}`.slice(0, 500),
+        });
+      }
 
       await ctx.runMutation(internal.ai.log.logRequest, {
         userId,
@@ -161,23 +191,44 @@ export const check = action({
       };
     } catch (err) {
       const latencyMs = Date.now() - start;
-      const message = err instanceof Error ? err.message : String(err);
+      const attempts =
+        (err as { attempts?: FallbackAttempt[] }).attempts ?? [];
+      const primaryKind = classifyProviderError(err);
       await ctx.runMutation(internal.ai.quota.refund, {
         userId,
         tier: gate.tier,
       });
-      await ctx.runMutation(internal.ai.log.logRequest, {
-        userId,
-        feature: "grammar",
-        model: gate.model,
-        tier: gate.tier,
-        inputTokens: 0,
-        outputTokens: 0,
-        latencyMs,
-        status: "error",
-        errorMessage: message.slice(0, 500),
-      });
-      throw err;
+      if (attempts.length > 0) {
+        for (const attempt of attempts) {
+          await ctx.runMutation(internal.ai.log.logRequest, {
+            userId,
+            feature: "grammar",
+            model: attempt.model,
+            tier: gate.tier,
+            inputTokens: 0,
+            outputTokens: 0,
+            latencyMs: 0,
+            status: "error",
+            errorMessage: `${attempt.kind}: ${attempt.message}`.slice(0, 500),
+          });
+        }
+      } else {
+        const raw = err instanceof Error ? err.message : String(err);
+        await ctx.runMutation(internal.ai.log.logRequest, {
+          userId,
+          feature: "grammar",
+          model: gate.model,
+          tier: gate.tier,
+          inputTokens: 0,
+          outputTokens: 0,
+          latencyMs,
+          status: "error",
+          errorMessage: raw.slice(0, 500),
+        });
+      }
+      // Always throw a friendly, sanitized message. Raw provider errors
+      // (credit balances, key hints, model names) never reach the user.
+      throw new Error(friendlyErrorMessage(primaryKind));
     }
   },
 });
