@@ -1,0 +1,130 @@
+import { getAuthUserId } from "@convex-dev/auth/server";
+import { v } from "convex/values";
+import { internal } from "./_generated/api";
+import type { Doc } from "./_generated/dataModel";
+import {
+  internalMutation,
+  mutation,
+  query,
+} from "./_generated/server";
+import { rateLimiter } from "./rateLimiter";
+
+const TOKEN_TTL_MS = 1000 * 60 * 60 * 24 * 30;
+
+function randomToken(): string {
+  const bytes = new Uint8Array(32);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+async function hashToken(token: string): Promise<string> {
+  const bytes = new TextEncoder().encode(token);
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return Array.from(new Uint8Array(digest), (b) =>
+    b.toString(16).padStart(2, "0"),
+  ).join("");
+}
+
+export const mintForCurrentUser = mutation({
+  args: {},
+  returns: v.object({ token: v.string(), expiresAt: v.number() }),
+  handler: async (ctx) => {
+    const userId = await getAuthUserId(ctx);
+    if (userId === null) throw new Error("Not authenticated");
+    await rateLimiter.limit(ctx, "mintExtensionToken", {
+      key: userId,
+      throws: true,
+    });
+    const token = randomToken();
+    const tokenHash = await hashToken(token);
+    const expiresAt = Date.now() + TOKEN_TTL_MS;
+    await ctx.db.insert("extensionTokens", { userId, tokenHash, expiresAt });
+    return { token, expiresAt };
+  },
+});
+
+export const userForExtensionToken = query({
+  args: { token: v.string(), now: v.number() },
+  returns: v.union(
+    v.null(),
+    v.object({
+      _id: v.id("users"),
+      name: v.union(v.string(), v.null()),
+      email: v.union(v.string(), v.null()),
+    }),
+  ),
+  handler: async (ctx, { token, now }) => {
+    const tokenHash = await hashToken(token);
+    const row = await ctx.db
+      .query("extensionTokens")
+      .withIndex("by_hash", (q) => q.eq("tokenHash", tokenHash))
+      .unique();
+    if (row === null || row.expiresAt < now) return null;
+    const user = (await ctx.db.get(row.userId)) as Doc<"users"> | null;
+    if (user === null) return null;
+    return {
+      _id: user._id,
+      name: user.name ?? null,
+      email: user.email ?? null,
+    };
+  },
+});
+
+export const revokeToken = mutation({
+  args: { token: v.string() },
+  returns: v.null(),
+  handler: async (ctx, { token }) => {
+    const tokenHash = await hashToken(token);
+    const row = await ctx.db
+      .query("extensionTokens")
+      .withIndex("by_hash", (q) => q.eq("tokenHash", tokenHash))
+      .unique();
+    if (row !== null) {
+      await ctx.db.delete(row._id);
+    }
+    return null;
+  },
+});
+
+export const revokeAllForCurrentUser = mutation({
+  args: {},
+  returns: v.object({ revoked: v.number() }),
+  handler: async (ctx) => {
+    const userId = await getAuthUserId(ctx);
+    if (userId === null) return { revoked: 0 };
+    const rows = await ctx.db
+      .query("extensionTokens")
+      .withIndex("by_user", (q) => q.eq("userId", userId))
+      .take(200);
+    for (const row of rows) {
+      await ctx.db.delete(row._id);
+    }
+    if (rows.length === 200) {
+      await ctx.scheduler.runAfter(0, internal.extension.deleteMoreForUser, {
+        userId,
+      });
+    }
+    return { revoked: rows.length };
+  },
+});
+
+export const deleteMoreForUser = internalMutation({
+  args: { userId: v.id("users") },
+  returns: v.null(),
+  handler: async (ctx, { userId }) => {
+    const rows = await ctx.db
+      .query("extensionTokens")
+      .withIndex("by_user", (q) => q.eq("userId", userId))
+      .take(200);
+    for (const row of rows) {
+      await ctx.db.delete(row._id);
+    }
+    if (rows.length === 200) {
+      await ctx.scheduler.runAfter(0, internal.extension.deleteMoreForUser, {
+        userId,
+      });
+    }
+    return null;
+  },
+});
+

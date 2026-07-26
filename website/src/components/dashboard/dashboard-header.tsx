@@ -1,0 +1,75 @@
+"use client";
+
+import { api } from "@convex/_generated/api";
+import { useAuthActions } from "@convex-dev/auth/react";
+import { useMutation, useQuery } from "convex/react";
+import { LogOut } from "lucide-react";
+import Image from "next/image";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useState } from "react";
+import { Button } from "@/components/ui/button";
+
+export function DashboardHeader() {
+  const router = useRouter();
+  const { signOut } = useAuthActions();
+  const user = useQuery(api.users.currentUser);
+  const revokeAllExtensionTokens = useMutation(
+    api.extension.revokeAllForCurrentUser,
+  );
+  const [signingOut, setSigningOut] = useState(false);
+
+  const onSignOut = async () => {
+    setSigningOut(true);
+    try {
+      // Revoke extension tokens first. The mutation needs the user to still
+      // be authenticated. If revoke fails (e.g. offline) we still sign out.
+      try {
+        await revokeAllExtensionTokens();
+      } catch {
+        /* best-effort */
+      }
+      await signOut();
+      router.replace("/");
+    } finally {
+      setSigningOut(false);
+    }
+  };
+
+  return (
+    <header className="sticky top-0 z-40 w-full border-b border-border bg-background/85 backdrop-blur-xl">
+      <div className="mx-auto flex h-16 max-w-6xl items-center gap-4 px-5 sm:px-8">
+        <Link
+          href="/dashboard"
+          className="flex items-center gap-2 text-sm font-semibold tracking-tight text-foreground"
+        >
+          <Image
+            src="/logo.png"
+            alt="SomVerba"
+            width={52}
+            height={52}
+            className="size-12 rounded-xl object-cover"
+          />
+          <span className="text-base">
+            SomVerba <span className="font-normal text-primary">AI</span>
+          </span>
+        </Link>
+        <div className="ms-auto flex items-center gap-3">
+          {user?.email && (
+            <span className="hidden text-xs text-muted-foreground sm:inline">
+              {user.email}
+            </span>
+          )}
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={onSignOut}
+            disabled={signingOut}
+          >
+            <LogOut className="size-4" /> Sign out
+          </Button>
+        </div>
+      </div>
+    </header>
+  );
+}

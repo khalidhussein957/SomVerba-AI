@@ -1,0 +1,173 @@
+"use client";
+
+import { api } from "@convex/_generated/api";
+import { useConvexAuth, useMutation } from "convex/react";
+import { CheckCircle2, Copy, LoaderCircle, Puzzle } from "lucide-react";
+import Link from "next/link";
+import { useSearchParams } from "next/navigation";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { toast } from "sonner";
+import { Button } from "@/components/ui/button";
+
+type ChromeRuntime = {
+  sendMessage?: (
+    id: string,
+    message: unknown,
+    responseCallback?: (response: unknown) => void,
+  ) => void;
+};
+
+function getChromeRuntime(): ChromeRuntime | null {
+  if (typeof window === "undefined") return null;
+  const anyWindow = window as unknown as { chrome?: { runtime?: ChromeRuntime } };
+  return anyWindow.chrome?.runtime ?? null;
+}
+
+export default function ExtensionConnectPage() {
+  const searchParams = useSearchParams();
+  const extensionId = searchParams.get("ext");
+  const returnTo = searchParams.get("returnTo");
+  const { isAuthenticated, isLoading } = useConvexAuth();
+  const mintToken = useMutation(api.extension.mintForCurrentUser);
+  const [state, setState] = useState<
+    | { kind: "idle" }
+    | { kind: "minting" }
+    | { kind: "handoff-sent" }
+    | { kind: "copy-only"; token: string }
+  >({ kind: "idle" });
+
+  const startHandoff = useCallback(async () => {
+    setState({ kind: "minting" });
+    try {
+      const { token } = await mintToken();
+      const runtime = getChromeRuntime();
+      if (extensionId && runtime?.sendMessage) {
+        try {
+          await new Promise<void>((resolve, reject) => {
+            const timeout = window.setTimeout(
+              () => reject(new Error("Extension did not respond")),
+              4000,
+            );
+            runtime.sendMessage!(
+              extensionId,
+              { type: "somverba/set-token", token },
+              (response: unknown) => {
+                window.clearTimeout(timeout);
+                if (response && (response as { ok?: boolean }).ok) resolve();
+                else reject(new Error("Extension rejected the handoff"));
+              },
+            );
+          });
+          setState({ kind: "handoff-sent" });
+          toast.success("Extension connected.");
+          return;
+        } catch {
+          // fall through to copy-only
+        }
+      }
+      setState({ kind: "copy-only", token });
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : "Could not create token.",
+      );
+      setState({ kind: "idle" });
+    }
+  }, [extensionId, mintToken]);
+
+  const startedRef = useRef(false);
+  useEffect(() => {
+    if (!isAuthenticated || startedRef.current) return;
+    startedRef.current = true;
+    void startHandoff();
+  }, [isAuthenticated, startHandoff]);
+
+  if (isLoading) {
+    return (
+      <Shell>
+        <LoaderCircle className="mx-auto size-8 animate-spin text-primary" />
+      </Shell>
+    );
+  }
+
+  if (!isAuthenticated) {
+    const next = encodeURIComponent(
+      `/extension/connect?ext=${extensionId ?? ""}&returnTo=${returnTo ?? ""}`,
+    );
+    return (
+      <Shell>
+        <Puzzle className="mx-auto size-10 text-primary" />
+        <h1 className="mt-6 text-2xl font-semibold">
+          Connect the SomVerba extension
+        </h1>
+        <p className="mt-3 text-sm text-muted-foreground">
+          Sign in to link the browser extension to your account.
+        </p>
+        <Link
+          href={`/auth/sign-in?redirect=${next}`}
+          className="mt-6 inline-flex h-10 items-center rounded-lg bg-primary px-5 text-sm font-semibold text-primary-foreground hover:opacity-90"
+        >
+          Sign in
+        </Link>
+      </Shell>
+    );
+  }
+
+  if (state.kind === "minting" || state.kind === "idle") {
+    return (
+      <Shell>
+        <LoaderCircle className="mx-auto size-8 animate-spin text-primary" />
+        <p className="mt-4 text-sm text-muted-foreground">
+          Creating a secure link to the extension…
+        </p>
+      </Shell>
+    );
+  }
+
+  if (state.kind === "handoff-sent") {
+    return (
+      <Shell>
+        <CheckCircle2 className="mx-auto size-10 text-primary" />
+        <h1 className="mt-4 text-xl font-semibold">Extension connected</h1>
+        <p className="mt-3 text-sm text-muted-foreground">
+          Return to the SomVerba popup. You&apos;re signed in.
+        </p>
+      </Shell>
+    );
+  }
+
+  return (
+    <Shell>
+      <CheckCircle2 className="mx-auto size-10 text-primary" />
+      <h1 className="mt-4 text-xl font-semibold">One more step</h1>
+      <p className="mt-3 text-sm text-muted-foreground">
+        Copy this code, open the SomVerba extension, and paste it in the
+        &ldquo;Paste connection code&rdquo; field.
+      </p>
+      <div className="mt-6 flex items-center gap-2 rounded-lg border border-border bg-card p-2">
+        <code className="flex-1 truncate rounded bg-muted px-3 py-2 font-mono text-xs">
+          {state.token}
+        </code>
+        <Button
+          type="button"
+          size="sm"
+          onClick={() => {
+            void navigator.clipboard?.writeText(state.token);
+            toast.success("Code copied to clipboard.");
+          }}
+        >
+          <Copy className="size-3.5" /> Copy
+        </Button>
+      </div>
+    </Shell>
+  );
+}
+
+function Shell({ children }: { children: React.ReactNode }) {
+  return (
+    <main className="grid min-h-svh place-items-center bg-background px-6 text-foreground">
+      <div className="w-full max-w-md rounded-2xl border border-border bg-card p-8 text-center shadow-xl shadow-foreground/5">
+        {children}
+      </div>
+    </main>
+  );
+}

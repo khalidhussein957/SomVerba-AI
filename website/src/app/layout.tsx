@@ -1,4 +1,9 @@
+import { ConvexAuthNextjsServerProvider } from "@convex-dev/auth/nextjs/server";
 import type { Metadata } from "next";
+import { Suspense } from "react";
+import { ConvexClientProvider } from "@/components/convex-client-provider";
+import { HashScroller } from "@/components/hash-scroller";
+import { Toaster } from "@/components/ui/sonner";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -12,20 +17,18 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html
-      lang="en"
-      suppressHydrationWarning
-      className="h-full antialiased"
-    >
-      <head>
-        <script
-          id="theme-init"
-          dangerouslySetInnerHTML={{
-            __html: `(() => { try { const saved = localStorage.getItem("somverba-theme"); const dark = saved ? saved === "dark" : matchMedia("(prefers-color-scheme: dark)").matches; document.documentElement.classList.toggle("dark", dark); } catch {} })();`,
-          }}
-        />
-      </head>
-      <body className="min-h-full flex flex-col">{children}</body>
-    </html>
+    <ConvexAuthNextjsServerProvider>
+      <html lang="en" className="h-full antialiased">
+        <body className="min-h-full flex flex-col">
+          <ConvexClientProvider>
+            <Suspense fallback={null}>
+              <HashScroller />
+            </Suspense>
+            {children}
+            <Toaster />
+          </ConvexClientProvider>
+        </body>
+      </html>
+    </ConvexAuthNextjsServerProvider>
   );
 }

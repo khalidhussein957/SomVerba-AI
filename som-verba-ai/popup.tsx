@@ -1,0 +1,629 @@
+import { useCallback, useEffect, useMemo, useState } from "react"
+
+import iconUrl from "data-base64:~assets/icon.png"
+
+import { WEB_URL } from "./lib/config"
+import {
+  fetchUserForToken,
+  revokeExtensionToken,
+  type ExtensionUser
+} from "./lib/convex"
+import {
+  clearStoredToken,
+  getStoredToken,
+  setStoredToken,
+  watchStoredToken
+} from "./lib/session"
+
+import "./popup.css"
+
+type Action = "Improve" | "Rewrite" | "Fix Grammar" | "Change Tone" | "Shorten" | "Expand"
+type Tab = "home" | "research" | "settings"
+
+const quickActions: Action[] = [
+  "Improve",
+  "Rewrite",
+  "Fix Grammar",
+  "Change Tone",
+  "Shorten",
+  "Expand"
+]
+
+const actionGlyphs: Record<Action, string> = {
+  Improve: "✦",
+  Rewrite: "↻",
+  "Fix Grammar": "✓",
+  "Change Tone": "◉",
+  Shorten: "≡",
+  Expand: "↗"
+}
+
+const askSuggestions = [
+  "Make this more professional",
+  "Summarize this in one sentence",
+  "Explain this simply"
+]
+
+// ─── Brand ─────────────────────────────────────────────────
+function Brand({ onClick }: { onClick?: () => void }) {
+  return (
+    <button className="brand" type="button" onClick={onClick}>
+      <img className="brand-mark" src={iconUrl} alt="SomVerba" />
+      <span>
+        SomVerba <em>AI</em>
+      </span>
+    </button>
+  )
+}
+
+// ─── Header ────────────────────────────────────────────────
+function Header({
+  online,
+  onSettings,
+  onHome
+}: {
+  online: boolean
+  onSettings: () => void
+  onHome: () => void
+}) {
+  return (
+    <header className="header">
+      <Brand onClick={onHome} />
+      <div className="header-actions">
+        <span className={`status ${online ? "" : "offline"}`}>
+          <span className="dot" />
+          {online ? "Signed in" : "Offline"}
+        </span>
+        {online && (
+          <button
+            className="icon-button"
+            type="button"
+            aria-label="Open settings"
+            onClick={onSettings}>
+            ⚙
+          </button>
+        )}
+      </div>
+    </header>
+  )
+}
+
+// ─── Footer tabs ───────────────────────────────────────────
+function Footer({
+  active,
+  onNavigate
+}: {
+  active: Tab
+  onNavigate: (tab: Tab) => void
+}) {
+  const items: { key: Tab; label: string; glyph: string }[] = [
+    { key: "home", label: "Home", glyph: "⌂" },
+    { key: "research", label: "Research", glyph: "⌕" },
+    { key: "settings", label: "Settings", glyph: "⚙" }
+  ]
+  return (
+    <footer className="footer">
+      {items.map(({ key, label, glyph }) => (
+        <button
+          key={key}
+          type="button"
+          className={active === key ? "active" : ""}
+          onClick={() => onNavigate(key)}>
+          <span aria-hidden>{glyph}</span> {label}
+        </button>
+      ))}
+    </footer>
+  )
+}
+
+// ─── Connect gate ──────────────────────────────────────────
+function ConnectGate({
+  onConnected
+}: {
+  onConnected: (token: string) => void
+}) {
+  const [pending, setPending] = useState(false)
+  const [pasted, setPasted] = useState("")
+  const [error, setError] = useState<string | null>(null)
+
+  const openConnect = () => {
+    setPending(true)
+    const extId = chrome.runtime.id
+    chrome.tabs.create({
+      url: `${WEB_URL}/extension/connect?ext=${extId}`
+    })
+  }
+
+  const submitPaste = async () => {
+    setError(null)
+    const trimmed = pasted.trim()
+    if (!trimmed) return
+    setPending(true)
+    try {
+      const user = await fetchUserForToken(trimmed)
+      if (!user) throw new Error("This code is invalid or expired.")
+      await setStoredToken(trimmed)
+      onConnected(trimmed)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not connect.")
+      setPending(false)
+    }
+  }
+
+  return (
+    <main className="main connect">
+      <span className="badge">✦ Connect your account</span>
+      <h1>Sign in to unlock your writing assistant.</h1>
+      <p className="muted">
+        Open SomVerba in a tab, sign in, and confirm the connection. You can
+        also paste a connection code below.
+      </p>
+      <button
+        type="button"
+        className="button primary wide"
+        onClick={openConnect}
+        disabled={pending}>
+        Open SomVerba to sign in ↗
+      </button>
+
+      <div className="divider">or paste a code</div>
+
+      <div className="paste">
+        <label htmlFor="paste-code">Connection code</label>
+        <input
+          id="paste-code"
+          type="text"
+          placeholder="Paste the code from your web tab"
+          value={pasted}
+          onChange={(e) => setPasted(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") void submitPaste()
+          }}
+        />
+        <button
+          type="button"
+          className="button secondary wide"
+          onClick={submitPaste}
+          disabled={pending || pasted.trim().length === 0}>
+          Connect with code
+        </button>
+      </div>
+      {error && <p className="error">{error}</p>}
+    </main>
+  )
+}
+
+// ─── Home view ─────────────────────────────────────────────
+function HomeView({ user }: { user: ExtensionUser }) {
+  const [selectedText, setSelectedText] = useState("")
+  const [query, setQuery] = useState("")
+  const [processing, setProcessing] = useState<Action | "Ask" | null>(null)
+  const [result, setResult] = useState("")
+
+  useEffect(() => {
+    const readSelection = async () => {
+      try {
+        const tabs = await chrome.tabs.query({ active: true, currentWindow: true })
+        const tabId = tabs[0]?.id
+        if (!tabId) return
+        const response = await chrome.scripting.executeScript({
+          target: { tabId },
+          func: () => window.getSelection()?.toString() ?? ""
+        })
+        setSelectedText(response[0]?.result?.trim() ?? "")
+      } catch {
+        setSelectedText("")
+      }
+    }
+    void readSelection()
+  }, [])
+
+  const runAction = (action: Action | "Ask") => {
+    setProcessing(action)
+    setResult("")
+    window.setTimeout(() => {
+      setProcessing(null)
+      setResult(
+        action === "Improve"
+          ? "The results were meaningful and revealed several important findings."
+          : action === "Fix Grammar"
+            ? "The results were meaningful."
+            : "Here is a clearer alternative that keeps your meaning intact."
+      )
+    }, 650)
+  }
+
+  const firstName = useMemo(() => user.name?.split(" ")[0] ?? "there", [user])
+  const timeGreeting = useMemo(() => {
+    const h = new Date().getHours()
+    if (h < 5) return "Good night"
+    if (h < 12) return "Good morning"
+    if (h < 18) return "Good afternoon"
+    return "Good evening"
+  }, [])
+
+  return (
+    <main className="main">
+      <section className="greeting">
+        <p className="eyebrow">
+          {timeGreeting}, {firstName}
+        </p>
+        <h1>
+          Ready to sharpen
+          <br />
+          your writing?
+        </h1>
+      </section>
+
+      {selectedText ? (
+        <section className="card">
+          <div className="section-heading">
+            <span className="dot" style={{ background: "var(--primary)" }} />
+            Selected text detected
+          </div>
+          <p className="selection">
+            &ldquo;{selectedText.slice(0, 130)}
+            {selectedText.length > 130 ? "…" : ""}&rdquo;
+          </p>
+        </section>
+      ) : (
+        <section className="card empty-selection">
+          <span className="icon-tile">✦</span>
+          <div>
+            <strong>Select text anywhere to start</strong>
+            <p>SomVerba will understand the context automatically.</p>
+          </div>
+        </section>
+      )}
+
+      <section className="card accent">
+        <div className="section-heading">
+          <span className="icon-tile small">✦</span>
+          Ask SomVerba
+        </div>
+        <div className="ask-row">
+          <input
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="What would you like to do?"
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && query.trim()) runAction("Ask")
+            }}
+          />
+          <button
+            type="button"
+            className="send"
+            aria-label="Send prompt"
+            disabled={!query.trim()}
+            onClick={() => query.trim() && runAction("Ask")}>
+            ↑
+          </button>
+        </div>
+        <div className="suggestions">
+          {askSuggestions.map((s) => (
+            <button key={s} type="button" onClick={() => setQuery(s)}>
+              {s}
+            </button>
+          ))}
+        </div>
+      </section>
+
+      <section>
+        <div className="section-title">Quick actions</div>
+        <div className="actions-grid">
+          {quickActions.map((action) => (
+            <button
+              key={action}
+              type="button"
+              className="action-button"
+              onClick={() => runAction(action)}
+              disabled={!selectedText && action !== "Change Tone"}>
+              <span className="glyph">{actionGlyphs[action]}</span>
+              {action}
+            </button>
+          ))}
+        </div>
+      </section>
+
+      {processing && (
+        <section className="card processing">
+          <span className="loader" />
+          <div>
+            <strong>
+              {processing === "Ask"
+                ? "Thinking about your request"
+                : `Applying ${processing.toLowerCase()}`}
+            </strong>
+            <p className="muted">Understanding your writing.</p>
+          </div>
+        </section>
+      )}
+
+      {result && !processing && (
+        <section className="card success">
+          <div className="section-heading">
+            <span className="icon-tile small">✓</span>
+            Suggested rewrite
+          </div>
+          <p className="muted" style={{ marginTop: 8 }}>
+            {result}
+          </p>
+          <div className="result-actions">
+            <button className="button primary" type="button">
+              Replace
+            </button>
+            <button
+              className="button secondary"
+              type="button"
+              onClick={() => navigator.clipboard?.writeText(result)}>
+              Copy
+            </button>
+            <button
+              className="button secondary"
+              type="button"
+              onClick={() => setResult("")}>
+              Retry
+            </button>
+          </div>
+        </section>
+      )}
+
+      <button
+        className="workspace-button"
+        type="button"
+        onClick={() => chrome.tabs.create({ url: WEB_URL + "/dashboard" })}>
+        Open SomVerba workspace <span>↗</span>
+      </button>
+    </main>
+  )
+}
+
+// ─── Research view ─────────────────────────────────────────
+function ResearchView() {
+  return (
+    <main className="main">
+      <section className="greeting">
+        <p className="eyebrow">Research</p>
+        <h1>
+          Sources for your
+          <br />
+          next idea.
+        </h1>
+      </section>
+
+      <section className="card empty-selection">
+        <span className="icon-tile">⌕</span>
+        <div>
+          <strong>Academic research is coming soon</strong>
+          <p>
+            Search academic papers, filter by date and author, and drop verified
+            citations into your draft.
+          </p>
+        </div>
+      </section>
+
+      <section className="card accent">
+        <div className="section-heading">
+          <span className="icon-tile small">✦</span>
+          What you&apos;ll be able to do
+        </div>
+        <ul style={{ margin: "10px 0 0 18px", padding: 0, color: "var(--ink-soft)", fontSize: 12, lineHeight: 1.7 }}>
+          <li>Find real academic sources by keyword and date</li>
+          <li>Summarize a PDF or abstract in one click</li>
+          <li>Insert APA / MLA / Chicago citations inline</li>
+          <li>Organize sources into research collections</li>
+        </ul>
+      </section>
+
+      <button
+        className="workspace-button"
+        type="button"
+        onClick={() => chrome.tabs.create({ url: WEB_URL + "/#research" })}>
+        Learn more on the web <span>↗</span>
+      </button>
+    </main>
+  )
+}
+
+// ─── Settings view ─────────────────────────────────────────
+function SettingsView({
+  user,
+  onDisconnect
+}: {
+  user: ExtensionUser
+  onDisconnect: () => Promise<void>
+}) {
+  const [signingOut, setSigningOut] = useState(false)
+  const displayName = user.name ?? user.email ?? "Signed in"
+
+  const handleDisconnect = async () => {
+    setSigningOut(true)
+    try {
+      await onDisconnect()
+    } finally {
+      setSigningOut(false)
+    }
+  }
+
+  return (
+    <main className="main">
+      <section className="greeting">
+        <p className="eyebrow">Settings</p>
+        <h1>
+          Manage your
+          <br />
+          SomVerba account.
+        </h1>
+      </section>
+
+      <section className="card">
+        <div className="section-title">Signed in as</div>
+        <div style={{ display: "flex", alignItems: "center", gap: 12, marginTop: 8 }}>
+          <span
+            style={{
+              display: "grid",
+              width: 40,
+              height: 40,
+              placeItems: "center",
+              borderRadius: 10,
+              background: "var(--primary)",
+              color: "white",
+              fontWeight: 800,
+              fontSize: 15
+            }}>
+            {(displayName[0] ?? "S").toUpperCase()}
+          </span>
+          <div style={{ minWidth: 0 }}>
+            <strong style={{ display: "block", color: "var(--ink-strong)", fontSize: 13 }}>
+              {user.name ?? "Your account"}
+            </strong>
+            <p
+              className="muted"
+              style={{
+                margin: "2px 0 0",
+                fontSize: 11,
+                overflow: "hidden",
+                textOverflow: "ellipsis",
+                whiteSpace: "nowrap"
+              }}>
+              {user.email ?? "No email on file"}
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <section className="card">
+        <div className="section-title">Plan</div>
+        <div className="metric" style={{ marginTop: 10 }}>
+          <span>Current plan</span>
+          <strong>SomVerba Free</strong>
+        </div>
+        <div className="metric">
+          <span>AI usage this month</span>
+          <strong>1,240 / 2,000</strong>
+        </div>
+        <div className="progress" style={{ marginTop: 10 }}>
+          <span style={{ width: "62%" }} />
+        </div>
+        <button
+          className="button secondary wide"
+          type="button"
+          style={{ marginTop: 12 }}
+          onClick={() => chrome.tabs.create({ url: WEB_URL + "/#pricing" })}>
+          Manage plan ↗
+        </button>
+      </section>
+
+      <section className="card">
+        <div className="section-title">Preferences</div>
+        <div className="context-line" style={{ marginTop: 10 }}>
+          <span>Language</span>
+          <strong>English</strong>
+        </div>
+        <div className="context-line">
+          <span>Theme</span>
+          <strong>System</strong>
+        </div>
+        <button
+          className="text-button"
+          type="button"
+          style={{ marginTop: 12 }}
+          onClick={() => chrome.tabs.create({ url: WEB_URL + "/dashboard" })}>
+          Open web workspace →
+        </button>
+      </section>
+
+      <button
+        className="button secondary wide"
+        type="button"
+        onClick={handleDisconnect}
+        disabled={signingOut}>
+        {signingOut ? "Disconnecting…" : "Disconnect this extension"}
+      </button>
+    </main>
+  )
+}
+
+// ─── Root ──────────────────────────────────────────────────
+function Popup() {
+  const [token, setToken] = useState<string | null | undefined>(undefined)
+  const [user, setUser] = useState<ExtensionUser | null | undefined>(undefined)
+  const [tab, setTab] = useState<Tab>("home")
+
+  useEffect(() => {
+    void getStoredToken().then((t) => setToken(t))
+    return watchStoredToken((t) => setToken(t))
+  }, [])
+
+  useEffect(() => {
+    if (token === undefined) return
+    if (token === null) {
+      setUser(null)
+      return
+    }
+    let cancelled = false
+    void fetchUserForToken(token).then((u) => {
+      if (cancelled) return
+      setUser(u)
+      if (u === null) {
+        void clearStoredToken()
+      }
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [token])
+
+  const disconnect = useCallback(async () => {
+    if (token) {
+      try {
+        await revokeExtensionToken(token)
+      } catch {
+        /* ignore network errors during revoke */
+      }
+    }
+    await clearStoredToken()
+    setTab("home")
+  }, [token])
+
+  const loading = token === undefined || (token !== null && user === undefined)
+
+  const renderBody = () => {
+    if (loading) {
+      return (
+        <main className="main">
+          <div className="card processing">
+            <span className="loader" />
+            <div>
+              <strong>Loading your workspace</strong>
+              <p className="muted">Reading your connection.</p>
+            </div>
+          </div>
+        </main>
+      )
+    }
+    if (!user) {
+      return <ConnectGate onConnected={() => {}} />
+    }
+    if (tab === "research") return <ResearchView />
+    if (tab === "settings")
+      return <SettingsView user={user} onDisconnect={disconnect} />
+    return <HomeView user={user} />
+  }
+
+  return (
+    <div className="shell">
+      <Header
+        online={!!user}
+        onHome={() => setTab("home")}
+        onSettings={() => setTab("settings")}
+      />
+      {renderBody()}
+      {/* Only show tab navigation when the user is signed in. The connect
+          gate has no other views to switch between. */}
+      {user && <Footer active={tab} onNavigate={setTab} />}
+    </div>
+  )
+}
+
+export default Popup

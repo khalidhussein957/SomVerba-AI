@@ -1,15 +1,46 @@
 "use client";
 
+import { api } from "@convex/_generated/api";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { Eye, EyeOff, Globe, LoaderCircle } from "lucide-react";
+import { useAuthActions } from "@convex-dev/auth/react";
+import { useConvex } from "convex/react";
+import { Eye, EyeOff, LoaderCircle } from "lucide-react";
 import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useState } from "react";
-import { useForm, useWatch, type FieldErrors, type UseFormRegister } from "react-hook-form";
-import { signInSchema, signUpSchema, type SignInValues, type SignUpValues } from "@/validations/auth";
+import {
+  Controller,
+  useForm,
+  useWatch,
+  type FieldErrors,
+  type UseFormRegister,
+} from "react-hook-form";
+import { toast } from "sonner";
+import {
+  AuthField,
+  authInputClass,
+  PasswordStrength,
+} from "@/components/auth/field";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { PhoneInput } from "@/components/ui/phone-input";
 import { Separator } from "@/components/ui/separator";
-import { AuthField, authInputClass, PasswordStrength } from "@/components/auth/field";
+import { getCountry } from "@/lib/countries";
+import { toastFirstError } from "@/lib/form";
+import {
+  signInSchema,
+  signUpSchema,
+  type SignInValues,
+  type SignUpValues,
+} from "@/validations/auth";
+
+const DEFAULT_REDIRECT = "/dashboard";
+function safeRedirect(value: string | null): string {
+  if (!value || !value.startsWith("/") || value.startsWith("//")) {
+    return DEFAULT_REDIRECT;
+  }
+  return value;
+}
 
 type AuthMode = "sign-in" | "sign-up";
 type FormValues = SignInValues | SignUpValues;
@@ -22,38 +53,69 @@ function Field({
   label,
   name,
   type = "text",
+  autoComplete,
   register,
   errors,
 }: {
   label: string;
   name: string;
   type?: string;
+  autoComplete?: string;
   register: UseFormRegister<FormValues>;
   errors: FieldErrors<FormValues>;
 }) {
   const error = errors[name as keyof FormValues]?.message;
-
   return (
     <AuthField label={label} error={error ? String(error) : undefined}>
       <Input
         id={name}
         type={type}
+        autoComplete={autoComplete}
         {...register(name as keyof FormValues)}
       />
     </AuthField>
   );
 }
 
-function PasswordField({ label, name, register, errors, value, showStrength = false }: { label: string; name: string; register: UseFormRegister<FormValues>; errors: FieldErrors<FormValues>; value?: string; showStrength?: boolean }) {
+function PasswordField({
+  label,
+  name,
+  register,
+  errors,
+  value,
+  showStrength = false,
+  autoComplete,
+}: {
+  label: string;
+  name: string;
+  register: UseFormRegister<FormValues>;
+  errors: FieldErrors<FormValues>;
+  value?: string;
+  showStrength?: boolean;
+  autoComplete?: string;
+}) {
   const [showPassword, setShowPassword] = useState(false);
   const error = errors[name as keyof FormValues]?.message;
-
   return (
     <AuthField label={label} error={error ? String(error) : undefined}>
       <div className="relative">
-        <Input type={showPassword ? "text" : "password"} autoComplete="new-password" {...register(name as keyof FormValues)} className={`${authInputClass} pe-10`} />
-        <button type="button" onClick={() => setShowPassword((visible) => !visible)} aria-label={showPassword ? "Hide password" : "Show password"} className="absolute inset-y-0 end-0 flex items-center px-3 text-muted-foreground hover:text-foreground">
-          {showPassword ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+        <Input
+          type={showPassword ? "text" : "password"}
+          autoComplete={autoComplete}
+          {...register(name as keyof FormValues)}
+          className={`${authInputClass} pe-10`}
+        />
+        <button
+          type="button"
+          onClick={() => setShowPassword((v) => !v)}
+          aria-label={showPassword ? "Hide password" : "Show password"}
+          className="absolute inset-y-0 end-0 flex items-center px-3 text-muted-foreground hover:text-foreground"
+        >
+          {showPassword ? (
+            <EyeOff className="size-4" />
+          ) : (
+            <Eye className="size-4" />
+          )}
         </button>
       </div>
       {showStrength && <PasswordStrength value={value ?? ""} />}
@@ -62,63 +124,254 @@ function PasswordField({ label, name, register, errors, value, showStrength = fa
 }
 
 export function AuthForm({ mode }: AuthFormProps) {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const redirectTo = safeRedirect(searchParams.get("redirect"));
+  const { signIn } = useAuthActions();
+  const convex = useConvex();
   const isSignUp = mode === "sign-up";
-  const [message, setMessage] = useState("");
   const [isLoading, setIsLoading] = useState(false);
+  const [oauthLoading, setOauthLoading] = useState<"google" | "github" | null>(
+    null,
+  );
   const schema = isSignUp ? signUpSchema : signInSchema;
   const form = useForm<FormValues>({
     resolver: zodResolver(schema),
-    defaultValues: isSignUp ? { name: "", email: "", password: "", confirmPassword: "" } : { email: "", password: "" },
+    defaultValues: isSignUp
+      ? {
+          name: "",
+          email: "",
+          phoneCountry: "SO",
+          phoneNumber: "",
+          password: "",
+        }
+      : { email: "", password: "" },
   });
   const passwordValue = useWatch({ control: form.control, name: "password" });
 
-  const onSubmit = async () => {
-    setMessage("");
+  const onSubmit = form.handleSubmit(async (values) => {
     setIsLoading(true);
-    await new Promise((resolve) => setTimeout(resolve, 500));
-    setIsLoading(false);
-    setMessage("Authentication is ready for provider configuration. Your form passed validation.");
-  };
+    try {
+      const params: Record<string, string> = {
+        email: values.email,
+        password: values.password,
+        flow: isSignUp ? "signUp" : "signIn",
+      };
+      if (isSignUp && "name" in values) {
+        params.name = values.name;
+      }
 
-  const onSocialLogin = (provider: "Google" | "GitHub") => {
-    setMessage(`${provider} sign-in will connect after the Convex OAuth providers are configured.`);
+      if (isSignUp && "phoneNumber" in values && "phoneCountry" in values) {
+        const country = getCountry(values.phoneCountry);
+        if (!country) {
+          toast.error("Select a valid country.");
+          setIsLoading(false);
+          return;
+        }
+        const phone = `${country.dial}${values.phoneNumber}`;
+        const available = await convex.query(api.users.isPhoneAvailable, {
+          phone,
+        });
+        if (!available) {
+          form.setError("phoneNumber", {
+            message: "This phone number is already in use.",
+          });
+          toast.error("That phone number is already in use.");
+          setIsLoading(false);
+          return;
+        }
+        params.phone = phone;
+      }
+
+      await signIn("password", params);
+      if (isSignUp) {
+        toast.success(
+          "Almost there. Check your email for a verification code.",
+        );
+        const q = new URLSearchParams({
+          email: values.email,
+          redirect: redirectTo,
+        });
+        router.replace(`/auth/verify-email?${q.toString()}`);
+      } else {
+        toast.success("Signed in.");
+        router.replace(redirectTo);
+      }
+    } catch (err) {
+      const raw =
+        err instanceof Error ? err.message : "Unknown error, please try again.";
+      const message = raw.toLowerCase();
+      let friendly: string;
+      if (message.includes("already") || message.includes("account exists")) {
+        friendly = "An account with that email already exists. Try signing in.";
+      } else if (
+        !isSignUp &&
+        (message.includes("invalid") || message.includes("credentials"))
+      ) {
+        friendly = "Wrong email or password.";
+      } else if (isSignUp) {
+        friendly = `Could not create your account: ${raw}`;
+      } else {
+        friendly = `Could not sign in: ${raw}`;
+      }
+      console.error("auth error:", err);
+      toast.error(friendly);
+    } finally {
+      setIsLoading(false);
+    }
+  }, toastFirstError);
+
+  const onSocialLogin = async (provider: "google" | "github") => {
+    setOauthLoading(provider);
+    try {
+      await signIn(provider, { redirectTo });
+    } catch {
+      toast.error(`Could not start ${provider} sign-in.`);
+      setOauthLoading(null);
+    }
   };
 
   return (
     <div className="space-y-6">
       <div className="grid grid-cols-2 gap-3">
-        <Button type="button" variant="outline" className="h-10" onClick={() => onSocialLogin("Google")}>
-          <Globe className="size-4" /> Google
+        <Button
+          type="button"
+          variant="outline"
+          className="h-10"
+          onClick={() => onSocialLogin("google")}
+          disabled={oauthLoading !== null || isLoading}
+        >
+          {oauthLoading === "google" ? (
+            <LoaderCircle className="size-4 animate-spin" />
+          ) : (
+            <GoogleIcon />
+          )}
+          Google
         </Button>
-        <Button type="button" variant="outline" className="h-10" onClick={() => onSocialLogin("GitHub")}>
-          <span className="grid size-4 place-items-center text-xs font-bold">GH</span> GitHub
+        <Button
+          type="button"
+          variant="outline"
+          className="h-10"
+          onClick={() => onSocialLogin("github")}
+          disabled={oauthLoading !== null || isLoading}
+        >
+          {oauthLoading === "github" ? (
+            <LoaderCircle className="size-4 animate-spin" />
+          ) : (
+            <GitHubIcon />
+          )}
+          GitHub
         </Button>
       </div>
 
       <div className="flex items-center gap-3 text-xs text-muted-foreground">
-        <Separator className="flex-1" /> or continue with email <Separator className="flex-1" />
+        <Separator className="flex-1" /> or continue with email
+        <Separator className="flex-1" />
       </div>
 
-      <form className="space-y-4" onSubmit={form.handleSubmit(onSubmit)} noValidate>
-        {isSignUp && <Field label="Full name" name="name" register={form.register as UseFormRegister<FormValues>} errors={form.formState.errors} />}
-        <Field label="Email address" name="email" type="email" register={form.register as UseFormRegister<FormValues>} errors={form.formState.errors} />
-        <PasswordField label="Password" name="password" register={form.register as UseFormRegister<FormValues>} errors={form.formState.errors} value={passwordValue} showStrength={isSignUp} />
+      <form className="space-y-4" onSubmit={onSubmit} noValidate>
+        {isSignUp && (
+          <Field
+            label="Full name"
+            name="name"
+            autoComplete="name"
+            register={form.register as UseFormRegister<FormValues>}
+            errors={form.formState.errors}
+          />
+        )}
+        <Field
+          label="Email address"
+          name="email"
+          type="email"
+          autoComplete="email"
+          register={form.register as UseFormRegister<FormValues>}
+          errors={form.formState.errors}
+        />
+
+        {isSignUp && (
+          <Controller
+            control={form.control}
+            name={"phoneCountry" as keyof FormValues}
+            render={({ field: countryField }) => (
+              <Controller
+                control={form.control}
+                name={"phoneNumber" as keyof FormValues}
+                render={({ field: numberField }) => {
+                  const errors = form.formState.errors as FieldErrors<SignUpValues>;
+                  const err =
+                    errors.phoneNumber?.message ??
+                    errors.phoneCountry?.message;
+                  return (
+                    <AuthField
+                      label="Phone number"
+                      error={err ? String(err) : undefined}
+                    >
+                      <PhoneInput
+                        country={(countryField.value as string) ?? "SO"}
+                        onCountryChange={(iso) => countryField.onChange(iso)}
+                        number={(numberField.value as string) ?? ""}
+                        onNumberChange={(digits) => numberField.onChange(digits)}
+                        onBlur={numberField.onBlur}
+                        invalid={!!err}
+                      />
+                    </AuthField>
+                  );
+                }}
+              />
+            )}
+          />
+        )}
+
+        <PasswordField
+          label="Password"
+          name="password"
+          autoComplete={isSignUp ? "new-password" : "current-password"}
+          register={form.register as UseFormRegister<FormValues>}
+          errors={form.formState.errors}
+          value={passwordValue}
+          showStrength={isSignUp}
+        />
         {!isSignUp && (
           <div className="-mt-1 text-right">
-            <Link href="/auth/forgot-password" className="text-xs font-semibold text-[#80966f] hover:text-[#21382c] hover:underline">
+            <Link
+              href="/auth/forgot-password"
+              className="text-xs font-semibold text-primary hover:underline"
+            >
               Forgot password?
             </Link>
           </div>
         )}
-        {isSignUp && <PasswordField label="Confirm password" name="confirmPassword" register={form.register as UseFormRegister<FormValues>} errors={form.formState.errors} />}
         <Button type="submit" className="w-full" disabled={isLoading}>
           {isLoading && <LoaderCircle className="size-4 animate-spin" />}
           {isSignUp ? "Create account" : "Sign in"}
         </Button>
       </form>
 
-      {message && <p role="status" className="rounded-xl bg-[#eef4e8] px-4 py-3 text-center text-sm text-[#426044]">{message}</p>}
-      <p className="text-center text-xs leading-5 text-[#9a9e98]">By continuing, you agree to our Terms of Service and Privacy Policy.</p>
+      <p className="text-center text-xs leading-5 text-muted-foreground">
+        By continuing, you agree to our Terms of Service and Privacy Policy.
+      </p>
     </div>
+  );
+}
+
+function GoogleIcon() {
+  return (
+    <svg viewBox="0 0 24 24" className="size-4" aria-hidden="true">
+      <path
+        fill="#EA4335"
+        d="M12 10.2v3.9h5.5c-.24 1.3-1.7 3.8-5.5 3.8a6 6 0 1 1 0-12c1.9 0 3.2.8 3.9 1.5l2.6-2.6C16.9 3.2 14.7 2.2 12 2.2A9.8 9.8 0 1 0 21.8 12c0-.7-.1-1.2-.2-1.8H12z"
+      />
+    </svg>
+  );
+}
+
+function GitHubIcon() {
+  return (
+    <svg viewBox="0 0 24 24" className="size-4" aria-hidden="true">
+      <path
+        fill="currentColor"
+        d="M12 .3a12 12 0 0 0-3.8 23.4c.6.1.8-.3.8-.6v-2c-3.3.7-4-1.6-4-1.6-.6-1.4-1.4-1.8-1.4-1.8-1.1-.8.1-.8.1-.8 1.2.1 1.9 1.2 1.9 1.2 1 1.8 2.8 1.3 3.5 1 .1-.8.4-1.3.8-1.6-2.7-.3-5.5-1.3-5.5-6 0-1.3.5-2.4 1.2-3.2-.1-.3-.5-1.5.1-3.2 0 0 1-.3 3.3 1.2a11.5 11.5 0 0 1 6 0c2.3-1.5 3.3-1.2 3.3-1.2.6 1.7.2 2.9.1 3.2.7.8 1.2 1.9 1.2 3.2 0 4.7-2.8 5.7-5.5 6 .4.4.8 1.1.8 2.2v3.3c0 .3.2.7.8.6A12 12 0 0 0 12 .3z"
+      />
+    </svg>
   );
 }

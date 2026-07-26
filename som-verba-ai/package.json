@@ -1,15 +1,16 @@
 {
   "name": "som-verba-ai",
-  "displayName": "Som verba ai",
-  "version": "0.0.1",
-  "description": "SomVerba AI Extension is an intelligent writing assistant that works wherever you write online. It provides real-time grammar and spelling correction, tone and style analysis, AI-powered rewriting, contextual suggestions, summarization, and writing improvement across websites, emails, documents, and online platforms.",
-  "author": "Khalid Hussein. <khalidhusseinsayid@gmail.com>",
+  "displayName": "SomVerba AI",
+  "version": "0.1.0",
+  "description": "SomVerba AI is an intelligent writing assistant that helps you write clearer, faster, and with more confidence wherever you write online.",
+  "author": "Khalid Hussein <khalidhusseinsayid@gmail.com>",
   "scripts": {
     "dev": "plasmo dev",
     "build": "plasmo build",
     "package": "plasmo package"
   },
   "dependencies": {
+    "convex": "^1.42.3",
     "plasmo": "0.90.5",
     "react": "18.2.0",
     "react-dom": "18.2.0"
@@ -24,8 +25,13 @@
     "typescript": "5.3.3"
   },
   "manifest": {
+    "permissions": ["activeTab", "scripting", "storage"],
     "host_permissions": [
-      "https://*/*"
-    ]
+      "$PLASMO_PUBLIC_WEB_URL/*",
+      "$PLASMO_PUBLIC_CONVEX_URL/*"
+    ],
+    "externally_connectable": {
+      "matches": ["$PLASMO_PUBLIC_WEB_URL/*"]
+    }
   }
 }

@@ -1,7 +1,18 @@
 {
   "dependencies": {
-    "@auth/core": "0.37.0",
+    "@auth/core": "^0.41.1",
     "@convex-dev/auth": "^0.0.94",
+    "@convex-dev/rate-limiter": "^0.3.2",
     "convex": "^1.42.3"
+  },
+  "scripts": {
+    "dev:convex": "convex dev",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "devDependencies": {
+    "@edge-runtime/vm": "^5.0.0",
+    "convex-test": "^0.0.54",
+    "vitest": "^4.1.10"
   }
 }

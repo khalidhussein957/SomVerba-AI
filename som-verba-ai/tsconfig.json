@@ -1,18 +1,17 @@
 {
   "extends": "plasmo/templates/tsconfig.base",
-  "exclude": [
-    "node_modules"
-  ],
+  "exclude": ["node_modules"],
   "include": [
     ".plasmo/index.d.ts",
     "./**/*.ts",
     "./**/*.tsx"
   ],
   "compilerOptions": {
+    "jsx": "react-jsx",
+    "strict": true,
+    "ignoreDeprecations": "5.0",
     "paths": {
-      "~*": [
-        "./*"
-      ]
+      "~*": ["./*"]
     },
     "baseUrl": "."
   }

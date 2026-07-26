@@ -5,10 +5,10 @@ export default function ResetPasswordPage() {
   return (
     <AuthShell
       title="Set a new password"
-      description="Choose a strong password to secure your SomVerba account."
-      alternateText="Need a new reset link?"
-      alternateLabel="Recover your account"
-      alternateHref="/auth/forgot-password"
+      description="Enter the code we emailed you and choose a strong password."
+      alternateText="Remembered your password?"
+      alternateLabel="Sign in"
+      alternateHref="/auth/sign-in"
     >
       <ResetPasswordForm />
     </AuthShell>

@@ -1,0 +1,670 @@
+:root {
+  /* Palette matches the SomVerba web app */
+  --bg: #f0f8ff;
+  --bg-elev: #ffffff;
+  --surface: rgba(255, 255, 255, 0.72);
+  --border: #e5e7eb;
+  --border-strong: #d1d5db;
+  --ink-strong: #111827;
+  --ink: #374151;
+  --ink-soft: #4b5563;
+  --ink-mute: #6b7280;
+  --primary: #22c55e;
+  --primary-hover: #16a34a;
+  --primary-soft: #d1fae5;
+  --primary-softer: #dcfce7;
+  --primary-ring: rgba(34, 197, 94, 0.16);
+  --accent: #e0f2fe;
+  --success: #10b981;
+  --success-tint: rgba(16, 185, 129, 0.12);
+  --danger: #ef4444;
+  --danger-tint: rgba(239, 68, 68, 0.1);
+  --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.05);
+  --shadow-md: 0 6px 16px rgba(15, 23, 42, 0.08);
+  --shadow-lg: 0 18px 40px rgba(15, 23, 42, 0.1);
+
+  font-family:
+    "DM Sans", Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont,
+    "Segoe UI", sans-serif;
+  color: var(--ink-strong);
+  background: var(--bg);
+  font-synthesis: none;
+}
+
+/* Dark mode intentionally disabled: the logo has a dark background that
+   disappears against a dark UI. Light-only for a consistent look. */
+:root {
+  color-scheme: light;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-width: 380px;
+  background: var(--bg);
+  /* Hide vertical scrollbar in the popup (Firefox + IE + WebKit). */
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  overflow-x: hidden;
+}
+body::-webkit-scrollbar,
+html::-webkit-scrollbar,
+.shell::-webkit-scrollbar,
+.main::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+html {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+button,
+input {
+  font: inherit;
+}
+button {
+  cursor: pointer;
+  border: 0;
+  background: none;
+  color: inherit;
+}
+
+/* ─── Shell ───────────────────────────────────────────────── */
+.shell {
+  position: relative;
+  min-height: 620px;
+  overflow: hidden;
+  background:
+    radial-gradient(
+      600px 220px at 50% -10%,
+      color-mix(in oklab, var(--primary) 18%, transparent),
+      transparent 70%
+    ),
+    var(--bg);
+}
+
+/* ─── Header ──────────────────────────────────────────────── */
+.header {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--border);
+  background: color-mix(in oklab, var(--bg) 82%, transparent);
+  backdrop-filter: saturate(140%) blur(8px);
+  -webkit-backdrop-filter: saturate(140%) blur(8px);
+}
+
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--ink-strong);
+  font-size: 14.5px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+.brand em {
+  color: var(--primary);
+  font-style: normal;
+  font-weight: 500;
+}
+.brand-mark {
+  display: block;
+  width: 44px;
+  height: 44px;
+  border-radius: 11px;
+  object-fit: cover;
+  background: var(--primary);
+  box-shadow: 0 4px 12px var(--primary-ring);
+}
+
+.header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: var(--primary-softer);
+  color: var(--primary-hover);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+.status .dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--primary);
+  box-shadow: 0 0 0 3px var(--primary-ring);
+}
+.status.offline {
+  background: color-mix(in oklab, var(--ink-mute) 12%, transparent);
+  color: var(--ink-soft);
+}
+.status.offline .dot {
+  background: var(--ink-mute);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--ink-mute) 22%, transparent);
+}
+
+.icon-button {
+  display: grid;
+  width: 30px;
+  height: 30px;
+  place-items: center;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg-elev);
+  color: var(--ink);
+  transition: all 0.15s ease;
+}
+.icon-button:hover {
+  color: var(--primary);
+  border-color: var(--primary);
+}
+
+/* ─── Main content ────────────────────────────────────────── */
+.main {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  gap: 14px;
+  padding: 20px 18px 18px;
+}
+
+.greeting .eyebrow {
+  margin: 0;
+  color: var(--primary);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.greeting h1 {
+  margin: 8px 0 0;
+  color: var(--ink-strong);
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+}
+
+.muted {
+  color: var(--ink-soft);
+  font-size: 12px;
+  line-height: 1.55;
+  margin: 0;
+}
+
+/* ─── Cards ───────────────────────────────────────────────── */
+.card {
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--bg-elev);
+  box-shadow: var(--shadow-sm);
+  transition: box-shadow 0.2s ease, transform 0.2s ease;
+}
+.card.accent {
+  border-color: var(--primary);
+  background:
+    linear-gradient(
+      180deg,
+      var(--primary-softer),
+      color-mix(in oklab, var(--bg-elev) 92%, transparent)
+    );
+}
+.card.success {
+  border-color: color-mix(in oklab, var(--success) 40%, transparent);
+  background: linear-gradient(
+    180deg,
+    var(--success-tint),
+    color-mix(in oklab, var(--bg-elev) 92%, transparent)
+  );
+}
+
+.section-heading,
+.section-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  color: var(--ink);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+.section-title {
+  margin-bottom: 8px;
+}
+
+.selection {
+  margin: 10px 0 0;
+  color: var(--ink-soft);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.empty-selection {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.empty-selection strong {
+  display: block;
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 700;
+}
+.empty-selection p {
+  margin: 3px 0 0;
+  color: var(--ink-mute);
+  font-size: 11px;
+}
+
+.icon-tile {
+  display: grid;
+  flex: 0 0 auto;
+  width: 34px;
+  height: 34px;
+  place-items: center;
+  border-radius: 10px;
+  color: var(--primary);
+  background: var(--primary-soft);
+  font-size: 15px;
+}
+.icon-tile.small {
+  width: 22px;
+  height: 22px;
+  border-radius: 7px;
+  font-size: 11px;
+}
+
+/* ─── Ask panel ───────────────────────────────────────────── */
+.ask-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 10px;
+  padding: 4px 4px 4px 12px;
+  border: 1px solid color-mix(in oklab, var(--primary) 35%, transparent);
+  border-radius: 10px;
+  background: var(--bg-elev);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.ask-row:focus-within {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px var(--primary-ring);
+}
+.ask-row input {
+  min-width: 0;
+  flex: 1;
+  height: 32px;
+  border: 0;
+  outline: none;
+  color: var(--ink-strong);
+  background: transparent;
+  font-size: 12.5px;
+}
+.ask-row input::placeholder {
+  color: var(--ink-mute);
+}
+.ask-row .send {
+  display: grid;
+  width: 30px;
+  height: 30px;
+  place-items: center;
+  border-radius: 8px;
+  color: white;
+  background: var(--primary);
+  font-weight: 800;
+  transition: background 0.15s ease, transform 0.15s ease;
+}
+.ask-row .send:hover {
+  background: var(--primary-hover);
+  transform: translateY(-1px);
+}
+.ask-row .send:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+  transform: none;
+}
+
+.suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+.suggestions button {
+  padding: 5px 9px;
+  border-radius: 999px;
+  background: var(--primary-softer);
+  color: var(--primary-hover);
+  font-size: 10.5px;
+  font-weight: 600;
+  transition: background 0.15s ease;
+}
+.suggestions button:hover {
+  background: var(--primary-soft);
+}
+
+/* ─── Quick actions ───────────────────────────────────────── */
+.actions-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 7px;
+  margin-top: 10px;
+}
+.action-button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 38px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-elev);
+  color: var(--ink);
+  font-size: 10.5px;
+  font-weight: 600;
+  transition: all 0.15s ease;
+}
+.action-button .glyph {
+  color: var(--primary);
+  font-size: 12px;
+}
+.action-button:hover:not(:disabled) {
+  border-color: var(--primary);
+  background: var(--primary-softer);
+  transform: translateY(-1px);
+  box-shadow: var(--shadow-sm);
+}
+.action-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+/* ─── Button primitives ───────────────────────────────────── */
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 0 16px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  font-size: 12.5px;
+  font-weight: 700;
+  transition: all 0.18s ease;
+}
+.button:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+.button.primary {
+  color: white;
+  background: var(--primary);
+  box-shadow: 0 6px 14px var(--primary-ring);
+}
+.button.primary:hover:not(:disabled) {
+  background: var(--primary-hover);
+  transform: translateY(-1px);
+}
+.button.secondary {
+  color: var(--ink);
+  border-color: var(--border);
+  background: var(--bg-elev);
+}
+.button.secondary:hover:not(:disabled) {
+  border-color: var(--primary);
+  color: var(--primary-hover);
+}
+.button.wide {
+  width: 100%;
+}
+
+/* ─── Loading / result ────────────────────────────────────── */
+.processing {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.processing strong {
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 700;
+}
+.processing p {
+  margin: 3px 0 0;
+}
+.loader {
+  width: 18px;
+  height: 18px;
+  border: 2px solid color-mix(in oklab, var(--primary) 22%, transparent);
+  border-top-color: var(--primary);
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.result-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 12px;
+}
+.result-actions .button {
+  min-height: 30px;
+  padding: 0 12px;
+  font-size: 10.5px;
+}
+
+/* ─── Stats and info ──────────────────────────────────────── */
+.split-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.info-card {
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg-elev);
+}
+.metric,
+.context-line {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-top: 8px;
+  color: var(--ink-soft);
+  font-size: 10.5px;
+}
+.metric strong,
+.context-line strong {
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.text-button {
+  padding: 0;
+  color: var(--primary);
+  background: transparent;
+  font-size: 11px;
+  font-weight: 700;
+}
+.text-button:hover {
+  color: var(--primary-hover);
+}
+
+/* ─── Usage progress ──────────────────────────────────────── */
+.usage-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.usage-heading strong {
+  color: var(--primary);
+  font-size: 16px;
+  font-weight: 700;
+}
+.progress {
+  height: 6px;
+  margin-top: 10px;
+  overflow: hidden;
+  border-radius: 99px;
+  background: var(--primary-softer);
+}
+.progress span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--primary), var(--primary-hover));
+  transition: width 0.3s ease;
+}
+
+/* ─── Workspace link ──────────────────────────────────────── */
+.workspace-button {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 2px;
+  color: var(--primary);
+  background: transparent;
+  font-size: 11.5px;
+  font-weight: 700;
+  transition: color 0.15s ease;
+}
+.workspace-button:hover {
+  color: var(--primary-hover);
+}
+
+/* ─── Footer tabs ─────────────────────────────────────────── */
+.footer {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  display: flex;
+  justify-content: space-around;
+  padding: 10px 14px 12px;
+  border-top: 1px solid var(--border);
+  background: color-mix(in oklab, var(--bg) 88%, transparent);
+  backdrop-filter: saturate(140%) blur(8px);
+  -webkit-backdrop-filter: saturate(140%) blur(8px);
+}
+.footer button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: 8px;
+  color: var(--ink-mute);
+  font-size: 11px;
+  font-weight: 600;
+  transition: color 0.15s ease, background 0.15s ease;
+}
+.footer button:hover {
+  color: var(--ink);
+}
+.footer button.active {
+  color: var(--primary);
+  background: var(--primary-softer);
+}
+
+/* ─── Connect gate ────────────────────────────────────────── */
+.connect {
+  display: grid;
+  gap: 14px;
+  padding: 28px 22px 22px;
+}
+.connect .badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--primary);
+  background: var(--primary-softer);
+  color: var(--primary-hover);
+  font-size: 10.5px;
+  font-weight: 700;
+  width: fit-content;
+}
+.connect h1 {
+  margin: 4px 0 0;
+  font-size: 24px;
+  line-height: 1.15;
+  color: var(--ink-strong);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+.connect .divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--ink-mute);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  margin: 4px 0 -4px;
+}
+.connect .divider::before,
+.connect .divider::after {
+  content: "";
+  height: 1px;
+  flex: 1;
+  background: var(--border);
+}
+.connect .paste {
+  display: grid;
+  gap: 8px;
+}
+.connect .paste label {
+  color: var(--ink);
+  font-size: 11px;
+  font-weight: 700;
+}
+.connect .paste input {
+  height: 38px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg-elev);
+  color: var(--ink-strong);
+  font-size: 12.5px;
+  outline: none;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.connect .paste input:focus {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px var(--primary-ring);
+}
+.error {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--danger-tint);
+  color: var(--danger);
+  font-size: 11px;
+  font-weight: 600;
+}

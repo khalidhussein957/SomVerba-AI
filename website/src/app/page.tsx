@@ -1,123 +1,33 @@
-"use client";
+import { LandingExtension } from "@/components/landing/extension";
+import { LandingFaq } from "@/components/landing/faq";
+import { LandingHero } from "@/components/landing/hero";
+import {
+  LandingApproach,
+  LandingCapabilities,
+  LandingCta,
+  LandingFeatures,
+  LandingPricing,
+  LandingResearch,
+} from "@/components/landing/sections";
+import { MarketingHeader } from "@/components/marketing/marketing-header";
+import { Footer } from "@/components/ui/footer-section";
 
-import { ArrowDown, ArrowRight, BookOpen, Brain, Check, CheckCircle2, ChevronDown, FileText, Menu, PenLine, Search, ShieldCheck, Sparkles, X } from "lucide-react";
-import Link from "next/link";
-import { motion } from "motion/react";
-import { useEffect, useState } from "react";
-import { ThemeToggle } from "@/components/theme-toggle";
-
-const tools = [
-  { icon: PenLine, title: "Write clearly", text: "Catch grammar, spelling, punctuation, and clarity issues as you write." },
-  { icon: Sparkles, title: "Rewrite naturally", text: "Improve flow, simplify ideas, or shift your tone without losing your voice." },
-  { icon: Brain, title: "Think with context", text: "Get suggestions that understand your document, not just one sentence." },
-  { icon: Search, title: "Research with evidence", text: "Find relevant academic sources and bring reliable evidence into your writing." },
-  { icon: BookOpen, title: "Cite with confidence", text: "Create accurate citations and organize your research in one place." },
-  { icon: FileText, title: "Keep everything together", text: "Draft, revise, research, and manage your documents in one workspace." },
-];
-
-const faqs = [
-  ["What is SomVerba AI?", "SomVerba is an intelligent writing workspace that helps you improve, develop, and research your writing."],
-  ["Can I start for free?", "Yes. Begin with the essential writing tools and upgrade when you need more advanced assistance."],
-  ["Does it support academic writing?", "Yes. SomVerba is designed for essays, research papers, thesis sections, sources, and citations."],
-  ["Will SomVerba change my writing style?", "No. Suggestions are designed to support your voice. You decide what to accept, reject, or rewrite."],
-  ["Where can I use it?", "Start in the web app. Browser extension support will bring SomVerba to the places where you already write online."],
-];
-
-function Logo({ onClick = () => { window.scrollTo({ top: 0, behavior: "smooth" }); window.history.replaceState(null, "", window.location.pathname); } }: { onClick?: () => void }) {
-  return <Link href="/" onClick={(event) => { event.preventDefault(); window.dispatchEvent(new Event("somverba-logo-click")); onClick(); }} className="flex items-center gap-2 text-sm font-semibold tracking-tight text-[#1e293b]"><span className="grid size-7 place-items-center rounded-md bg-[#6366f1] text-xs font-bold text-white">S</span>SomVerba <span className="font-normal text-[#6366f1]">AI</span></Link>;
-}
-
-function SectionTitle({ eyebrow, title, description, centered = false, inverse = false }: { eyebrow: string; title: string; description: string; centered?: boolean; inverse?: boolean }) {
-  return <div className={centered ? "mx-auto max-w-2xl text-center" : "max-w-xl"}><p className={`text-xs font-semibold uppercase tracking-[0.2em] ${inverse ? "text-indigo-300" : "text-[#6366f1]"}`}>{eyebrow}</p><h2 className={`mt-4 text-4xl font-semibold leading-[1.08] tracking-tight sm:text-5xl ${inverse ? "text-white" : "text-[#1e293b]"}`}>{title}</h2><p className={`mt-5 text-base leading-7 ${inverse ? "text-slate-300" : "text-[#6b7280]"}`}>{description}</p></div>;
-}
-
-function WorkspacePreview() {
-  return <div className="relative mx-auto max-w-5xl rounded-2xl border border-[#d6d3d1] bg-[#f5f5f4] p-2 shadow-[0_30px_80px_rgba(30,41,59,0.16)] sm:p-3"><div className="flex items-center justify-between rounded-t-xl border-b border-[#d6d3d1] bg-white px-4 py-3"><div className="flex gap-1.5"><span className="size-2.5 rounded-full bg-[#fca5a5]" /><span className="size-2.5 rounded-full bg-[#fcd34d]" /><span className="size-2.5 rounded-full bg-[#86efac]" /></div><p className="text-xs font-medium text-[#94a3b8]">My research paper</p><span className="text-xs text-[#94a3b8]">•••</span></div><div className="grid min-h-[22rem] grid-cols-1 bg-white sm:grid-cols-[0.9fr_1.1fr]"><aside className="hidden border-r border-[#e7e5e4] bg-[#fafaf9] p-5 sm:block"><p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-[#9ca3af]">Workspace</p><div className="mt-6 space-y-2"><div className="rounded-lg bg-indigo-50 px-3 py-2 text-xs font-semibold text-indigo-600">My research paper</div><div className="px-3 py-2 text-xs text-[#9ca3af]">Essay ideas</div><div className="px-3 py-2 text-xs text-[#9ca3af]">Saved sources</div></div></aside><div className="p-6 sm:p-8"><div className="flex items-center justify-between"><p className="text-xs font-medium text-[#94a3b8]">Introduction</p><span className="rounded-full bg-indigo-50 px-2.5 py-1 text-[10px] font-semibold text-indigo-600">AI is ready</span></div><h3 className="mt-5 text-xl font-semibold tracking-tight text-[#334155]">Climate change and education</h3><p className="mt-5 text-sm leading-7 text-[#64748b]">Climate change is one of the most important challenges facing the world today. Its effects reach every part of society, including how students learn and prepare for the future.</p><div className="mt-6 rounded-xl border border-indigo-100 bg-indigo-50/70 p-4"><div className="flex items-center gap-2 text-xs font-semibold text-indigo-600"><Sparkles className="size-3.5" /> SomVerba suggestion</div><p className="mt-2 text-xs leading-5 text-[#475569]">This paragraph could more clearly explain the connection between climate change and education.</p><div className="mt-3 flex gap-2"><button className="rounded-md bg-[#6366f1] px-2.5 py-1.5 text-[10px] font-semibold text-white">Accept suggestion</button><button className="rounded-md border border-indigo-200 bg-white px-2.5 py-1.5 text-[10px] font-semibold text-indigo-600">Dismiss</button></div></div></div></div></div>;
-}
-
-function LandingHero() {
-  return <section className="relative flex min-h-[calc(100vh-3.5rem)] items-center overflow-hidden px-5 sm:px-8"><div className="absolute inset-0 bg-[radial-gradient(circle_at_76%_42%,rgba(99,102,241,0.18),transparent_30%),radial-gradient(circle_at_12%_0%,rgba(255,255,255,0.8),transparent_32%)]" /><div className="relative mx-auto grid w-full max-w-6xl items-center gap-12 py-16 lg:grid-cols-[1fr_1fr] lg:gap-16 lg:py-20"><div className="flex flex-col gap-6"><div className="inline-flex w-fit items-center gap-2 rounded-full border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-600"><Sparkles className="size-3.5" /> The intelligent writing workspace</div><h1 className="max-w-xl text-balance text-5xl font-semibold leading-[1.02] tracking-[-0.045em] text-[#1e293b] sm:text-6xl lg:text-[4.25rem]">Write better.<br /><span className="text-[#6366f1]">Think clearer.</span><br />Go further.</h1><p className="max-w-xl text-base leading-7 text-[#64748b] sm:text-lg">SomVerba AI helps you turn your ideas into clear, confident, and powerful writing. Correct grammar, improve your tone, rewrite naturally, explore ideas, research academic sources, and create accurate citations, all in one intelligent workspace.</p><div className="flex flex-wrap items-center gap-3"><Link href="/auth/sign-up" className="inline-flex h-11 items-center gap-2 rounded-lg bg-[#6366f1] px-5 text-sm font-semibold text-white shadow-xl shadow-indigo-500/20 transition hover:bg-[#4f46e5]"><span>Start writing for free</span><ArrowRight className="size-4" /></Link><Link href="#product" className="inline-flex h-11 items-center rounded-lg border border-[#c9c6c3] bg-[#f5f5f4]/80 px-5 text-sm font-semibold text-[#475569] transition hover:bg-white">Explore SomVerba AI</Link></div><div className="flex flex-wrap items-center gap-x-5 gap-y-2 pt-1 text-xs text-[#64748b]"><span>No credit card required</span><span>·</span><span>Start writing in seconds</span></div></div><div className="relative"><div className="rounded-2xl border border-[#d6d3d1] bg-white/60 p-3 shadow-2xl shadow-slate-900/10 backdrop-blur-xl sm:p-4"><div className="mb-3 flex items-center justify-between"><div className="flex items-center gap-2"><span className="relative flex size-2"><span className="absolute inset-0 animate-ping rounded-full bg-emerald-400 opacity-60" /><span className="relative size-2 rounded-full bg-emerald-500" /></span><span className="text-[11px] font-semibold uppercase tracking-wider text-[#64748b]">SomVerba AI</span></div><span className="font-mono text-[11px] font-semibold text-[#6366f1]">✦ 92</span></div><WorkspacePreview /></div><div className="pointer-events-none absolute -bottom-4 -right-3 hidden items-center gap-2 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-2 text-[11px] font-semibold text-emerald-700 shadow-lg sm:inline-flex"><CheckCircle2 className="size-3.5" /> Improve clarity</div></div><button type="button" aria-label="Scroll to product" onClick={() => document.getElementById("product")?.scrollIntoView({ behavior: "smooth" })} className="absolute bottom-5 left-1/2 hidden -translate-x-1/2 flex-col items-center gap-2 text-xs text-[#94a3b8] transition hover:text-[#6366f1] lg:flex"><span>Explore</span><span className="grid size-8 place-items-center rounded-full border border-[#c9c6c3] bg-[#f5f5f4]/70"><ArrowDown className="size-3.5 animate-bounce" /></span></button></div></section>;
-}
-
-function LandingHeader() {
-  const [open, setOpen] = useState(false);
-  const links = [
-    ["Product", "#product"],
-    ["Research", "#research"],
-    ["For writers", "#for-writers"],
-    ["Pricing", "#pricing"],
-    ["About", "/about"],
-    ["Contact", "/contact"],
-  ];
-
-  useEffect(() => {
-    const closeMenu = () => setOpen(false);
-    window.addEventListener("somverba-logo-click", closeMenu);
-    return () => window.removeEventListener("somverba-logo-click", closeMenu);
-  }, []);
-
-  return <header className="site-header fixed inset-x-0 top-0 z-50 w-full border-b border-[#d6d3d1] bg-[#e7e5e4]/90 backdrop-blur-xl dark:border-slate-800 dark:bg-slate-950/90"><div className="mx-auto flex h-14 max-w-6xl items-center gap-4 px-5 sm:gap-6 sm:px-6 lg:px-8"><Logo /><nav className="hidden flex-1 items-center justify-center gap-1 lg:flex">{links.map(([label, href]) => <Link key={label} href={href} className="rounded-md px-2.5 py-1.5 text-[13px] font-medium text-[#64748b] transition hover:text-[#1e293b] dark:text-slate-400 dark:hover:text-white">{label}</Link>)}</nav><div className="ms-auto hidden items-center gap-3 lg:flex"><Link href="/auth/sign-in" className="text-[13px] font-medium text-[#64748b] hover:text-[#1e293b] dark:text-slate-400 dark:hover:text-white">Log in</Link><ThemeToggle /><Link href="/auth/sign-up" className="rounded-md bg-[#6366f1] px-3.5 py-2 text-[13px] font-semibold text-white shadow-sm shadow-indigo-500/20 hover:bg-[#4f46e5]">Start writing</Link></div><button type="button" aria-label="Open navigation" className="ms-auto inline-flex items-center justify-center rounded-md p-2 text-[#64748b] hover:bg-[#d6d3d1] lg:hidden dark:text-slate-300 dark:hover:bg-slate-800" onClick={() => setOpen(true)}><Menu className="size-5" /></button></div>{open && <div className="fixed inset-0 z-50 bg-[#1e293b]/20 lg:hidden" onClick={() => setOpen(false)}><aside className="absolute right-0 top-0 flex h-dvh w-[85vw] max-w-xs flex-col bg-[#f5f5f4] shadow-2xl dark:bg-slate-900" onClick={(event) => event.stopPropagation()}><div className="flex h-14 items-center justify-between border-b border-[#d6d3d1] px-5 dark:border-slate-800"><Logo /><button type="button" aria-label="Close navigation" className="rounded-md p-2 text-[#64748b] hover:bg-[#e7e5e4] dark:text-slate-300 dark:hover:bg-slate-800" onClick={() => setOpen(false)}><X className="size-5" /></button></div><nav className="flex flex-1 flex-col gap-1 overflow-y-auto p-4">{links.map(([label, href]) => <Link key={label} href={href} onClick={() => setOpen(false)} className="rounded-lg px-3 py-3 text-sm font-medium text-[#475569] hover:bg-[#e7e5e4] dark:text-slate-300 dark:hover:bg-slate-800">{label}</Link>)}</nav><div className="grid gap-2 border-t border-[#d6d3d1] p-4 dark:border-slate-800"><ThemeToggle /><Link href="/auth/sign-up" onClick={() => setOpen(false)} className="rounded-md bg-[#6366f1] px-4 py-3 text-center text-sm font-semibold text-white">Start writing</Link><Link href="/auth/sign-in" onClick={() => setOpen(false)} className="rounded-md border border-[#c9c6c3] bg-white px-4 py-3 text-center text-sm font-semibold text-[#475569] dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">Log in</Link></div></aside></div>}</header>;
-}
-
-export default function Home() {
-  const [menuOpen, setMenuOpen] = useState(false);
-  const [openFaq, setOpenFaq] = useState<number | null>(null);
-  const [hasScrolled, setHasScrolled] = useState(false);
-  const scrollToHero = () => {
-    setMenuOpen(false);
-    window.scrollTo({ top: 0, behavior: "smooth" });
-    window.history.replaceState(null, "", window.location.pathname);
-  };
-
-  useEffect(() => {
-    const onScroll = () => setHasScrolled(window.scrollY > 12);
-    const onAnchorClick = (event: MouseEvent) => {
-      const anchor = (event.target as HTMLElement).closest<HTMLAnchorElement>('a[href^="#"]');
-      if (!anchor) return;
-      const id = anchor.getAttribute("href")?.slice(1);
-      const target = id ? document.getElementById(id) : null;
-      if (!target) return;
-      event.preventDefault();
-      const top = target.getBoundingClientRect().top + window.scrollY - 80;
-      window.scrollTo({ top, behavior: "smooth" });
-      window.history.replaceState(null, "", `#${id}`);
-      setMenuOpen(false);
-    };
-
-    window.addEventListener("scroll", onScroll, { passive: true });
-    document.addEventListener("click", onAnchorClick, true);
-    return () => {
-      window.removeEventListener("scroll", onScroll);
-      document.removeEventListener("click", onAnchorClick, true);
-    };
-  }, []);
-
-  return <main className="landing-page min-h-screen overflow-hidden bg-[#e7e5e4] pt-14 text-[#1e293b]">
-    <LandingHeader />
-    <motion.header initial={{ y: -18, opacity: 0 }} animate={{ y: 0, opacity: 1 }} transition={{ duration: 0.45, ease: "easeOut" }} className={`fixed inset-x-0 top-0 z-50 w-full border-b transition-shadow duration-300 ${hasScrolled ? "border-[#c9c6c3] bg-[#e7e5e4]/95 shadow-lg shadow-slate-900/5" : "border-[#d6d3d1] bg-[#e7e5e4]/90"} backdrop-blur-xl`}>
-      <div className="mx-auto flex h-14 max-w-6xl items-center gap-4 px-5 sm:gap-6 sm:px-6 lg:px-8"><Logo onClick={scrollToHero} /><nav className="hidden flex-1 items-center justify-center gap-1 lg:flex"><a className="rounded-md px-3 py-1.5 text-[13px] font-medium text-[#64748b] transition hover:text-[#1e293b]" href="#product">Product</a><a className="rounded-md px-3 py-1.5 text-[13px] font-medium text-[#64748b] transition hover:text-[#1e293b]" href="#research">Research</a><a className="rounded-md px-3 py-1.5 text-[13px] font-medium text-[#64748b] transition hover:text-[#1e293b]" href="#for-writers">For writers</a><a className="rounded-md px-3 py-1.5 text-[13px] font-medium text-[#64748b] transition hover:text-[#1e293b]" href="#pricing">Pricing</a><a className="rounded-md px-3 py-1.5 text-[13px] font-medium text-[#64748b] transition hover:text-[#1e293b]" href="#faq">FAQ</a></nav><div className="ms-auto hidden items-center gap-3 lg:flex"><Link href="/auth/sign-in" className="text-[13px] font-medium text-[#64748b] transition hover:text-[#1e293b]">Log in</Link><Link href="/auth/sign-up" className="rounded-md bg-[#6366f1] px-3.5 py-2 text-[13px] font-semibold text-white shadow-sm shadow-indigo-500/20 transition hover:bg-[#4f46e5]">Start writing</Link></div><button type="button" aria-label="Open navigation" className="ms-auto inline-flex items-center justify-center rounded-md p-2 text-[#64748b] transition hover:bg-[#d6d3d1] hover:text-[#1e293b] lg:hidden" onClick={() => setMenuOpen(true)}><Menu className="size-5" /></button></div>
-      {menuOpen && <div className="fixed inset-0 z-50 bg-[#1e293b]/20 lg:hidden" onClick={() => setMenuOpen(false)}><aside className="absolute right-0 top-0 flex h-dvh w-[85vw] max-w-xs flex-col bg-[#f5f5f4] shadow-2xl" onClick={(event) => event.stopPropagation()}><div className="flex h-14 shrink-0 items-center justify-between border-b border-[#d6d3d1] px-5"><Logo /><button type="button" aria-label="Close navigation" className="rounded-md p-2 text-[#64748b] hover:bg-[#e7e5e4]" onClick={() => setMenuOpen(false)}><X className="size-5" /></button></div><nav className="flex flex-1 flex-col gap-1 overflow-y-auto p-4"><a className="rounded-lg px-3 py-3 text-sm font-medium text-[#475569] hover:bg-[#e7e5e4]" href="#product" onClick={() => setMenuOpen(false)}>Product</a><a className="rounded-lg px-3 py-3 text-sm font-medium text-[#475569] hover:bg-[#e7e5e4]" href="#research" onClick={() => setMenuOpen(false)}>Research</a><a className="rounded-lg px-3 py-3 text-sm font-medium text-[#475569] hover:bg-[#e7e5e4]" href="#for-writers" onClick={() => setMenuOpen(false)}>For writers</a><a className="rounded-lg px-3 py-3 text-sm font-medium text-[#475569] hover:bg-[#e7e5e4]" href="#pricing" onClick={() => setMenuOpen(false)}>Pricing</a><a className="rounded-lg px-3 py-3 text-sm font-medium text-[#475569] hover:bg-[#e7e5e4]" href="#faq" onClick={() => setMenuOpen(false)}>FAQ</a></nav><div className="grid shrink-0 gap-2 border-t border-[#d6d3d1] p-4"><Link href="/auth/sign-up" className="rounded-md bg-[#6366f1] px-4 py-3 text-center text-sm font-semibold text-white" onClick={() => setMenuOpen(false)}>Start writing</Link><Link href="/auth/sign-in" className="rounded-md border border-[#c9c6c3] bg-white px-4 py-3 text-center text-sm font-semibold text-[#475569]" onClick={() => setMenuOpen(false)}>Log in</Link></div></aside></div>}
-    </motion.header>
-    <LandingHero />
-
-    <section className="relative px-5 pb-24 pt-20 sm:px-8 sm:pb-32 sm:pt-28"><div className="absolute inset-x-0 top-0 -z-0 h-[36rem] bg-[radial-gradient(ellipse_at_top,rgba(99,102,241,0.2),transparent_68%)]" /><div className="relative mx-auto max-w-7xl"><div className="mx-auto max-w-4xl text-center"><div className="inline-flex items-center gap-2 rounded-full border border-indigo-200 bg-indigo-50 px-3.5 py-2 text-xs font-semibold text-indigo-600"><Sparkles className="size-3.5" /> The intelligent writing workspace</div><h1 className="mt-7 text-6xl font-semibold leading-[0.96] tracking-[-0.045em] text-[#1e293b] sm:text-8xl">Write better.<br /><span className="text-[#6366f1]">Think clearer.</span></h1><p className="mx-auto mt-7 max-w-2xl text-lg leading-8 text-[#64748b]">SomVerba AI helps you write with clarity, confidence, and intelligence, from your first rough thought to your final polished page.</p><div className="mt-9 flex flex-col justify-center gap-3 sm:flex-row"><Link href="/auth/sign-up" className="inline-flex items-center justify-center gap-2 rounded-lg bg-[#6366f1] px-6 py-3.5 text-sm font-semibold text-white shadow-xl shadow-indigo-500/20 hover:bg-[#4f46e5]">Start writing for free <ArrowRight className="size-4" /></Link><a href="#product" className="inline-flex items-center justify-center rounded-lg border border-[#c9c6c3] bg-[#f5f5f4] px-6 py-3.5 text-sm font-semibold text-[#475569] hover:bg-white">See how it works</a></div></div><div className="mt-16"><WorkspacePreview /></div></div></section>
-
-    <section className="border-y border-[#d6d3d1] bg-[#f5f5f4] px-5 py-10 sm:px-8"><div className="mx-auto flex max-w-5xl flex-wrap items-center justify-center gap-x-10 gap-y-4 text-sm text-[#94a3b8]"><span className="font-semibold text-[#475569]">One workspace for every kind of writing</span><span>Essays</span><span>Research papers</span><span>Business writing</span><span>Creative ideas</span></div></section>
-
-    <section id="product" className="mx-auto max-w-7xl px-5 py-24 sm:px-8 lg:py-32"><SectionTitle eyebrow="A better writing loop" title="Your ideas are bigger than grammar." description="Good writing is not just error-free. It is clear, intentional, and connected to what you are trying to say." /><div className="mt-14 grid gap-5 lg:grid-cols-[1.1fr_0.9fr]"><div className="rounded-3xl bg-[#1e293b] p-8 text-white sm:p-10"><p className="text-xs font-semibold uppercase tracking-[0.2em] text-indigo-300">The SomVerba approach</p><h3 className="mt-10 max-w-md text-3xl font-semibold leading-tight">Write freely. Understand deeply. Improve deliberately.</h3><div className="mt-12 grid grid-cols-3 gap-3 text-center text-xs"><div className="rounded-xl border border-white/10 bg-white/5 p-4"><p className="text-2xl font-semibold text-indigo-300">01</p><p className="mt-2 text-slate-300">Write</p></div><div className="rounded-xl border border-white/10 bg-white/5 p-4"><p className="text-2xl font-semibold text-indigo-300">02</p><p className="mt-2 text-slate-300">Understand</p></div><div className="rounded-xl border border-white/10 bg-white/5 p-4"><p className="text-2xl font-semibold text-indigo-300">03</p><p className="mt-2 text-slate-300">Improve</p></div></div></div><div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-1"><div className="rounded-3xl border border-[#d6d3d1] bg-[#f5f5f4] p-7"><PenLine className="size-6 text-[#6366f1]" /><h3 className="mt-8 text-xl font-semibold">Write without losing momentum</h3><p className="mt-3 text-sm leading-6 text-[#64748b]">Get help in the moment, without leaving the page or breaking your train of thought.</p></div><div className="rounded-3xl border border-[#d6d3d1] bg-white p-7"><Brain className="size-6 text-[#6366f1]" /><h3 className="mt-8 text-xl font-semibold">See the bigger picture</h3><p className="mt-3 text-sm leading-6 text-[#64748b]">Keep your argument, voice, and document structure in view as you revise.</p></div></div></div></section>
-
-    <section className="bg-[#f5f5f4] px-5 py-24 sm:px-8 lg:py-32"><div className="mx-auto max-w-7xl"><SectionTitle centered eyebrow="One intelligent workspace" title="Everything you need to write better." description="A focused set of tools for the work that matters, from your first sentence to your finished document." /><div className="mt-14 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">{tools.map(({ icon: Icon, title, text }) => <div key={title} className="rounded-2xl border border-[#d6d3d1] bg-white p-7 transition hover:-translate-y-1 hover:shadow-xl hover:shadow-slate-900/5"><div className="grid size-10 place-items-center rounded-xl bg-indigo-50 text-[#6366f1]"><Icon className="size-5" /></div><h3 className="mt-6 font-semibold">{title}</h3><p className="mt-3 text-sm leading-6 text-[#64748b]">{text}</p></div>)}</div></div></section>
-
-    <section id="research" className="mx-auto grid max-w-7xl items-center gap-16 px-5 py-24 sm:px-8 lg:grid-cols-2 lg:py-32"><div><SectionTitle eyebrow="Academic intelligence" title="Research smarter. Write with evidence." description="Find relevant research, understand complex papers, organize sources, and create properly formatted citations while you write." /><div className="mt-8 grid gap-3 sm:grid-cols-2">{["Academic source discovery", "Date and author filtering", "PDF analysis and summaries", "Verified citations", "Bibliography management", "Research collections"].map((item) => <div key={item} className="flex items-center gap-2 text-sm text-[#475569]"><Check className="size-4 text-[#6366f1]" />{item}</div>)}</div></div><div className="rounded-3xl border border-[#d6d3d1] bg-[#f5f5f4] p-5"><div className="rounded-2xl bg-white p-5 shadow-sm"><div className="flex items-center gap-3 border-b border-[#e7e5e4] pb-5"><div className="grid size-10 place-items-center rounded-xl bg-indigo-50 text-[#6366f1]"><Search className="size-5" /></div><div><p className="text-sm font-semibold">Research workspace</p><p className="text-xs text-[#94a3b8]">Sources for your next idea</p></div></div><div className="space-y-3 pt-5">{["Your research question", "Relevant academic papers", "Source analysis", "Verified citation"].map((item, index) => <div key={item} className="flex items-center gap-3 rounded-xl border border-[#e7e5e4] p-3 text-sm text-[#475569]"><span className="grid size-6 place-items-center rounded-full bg-indigo-50 text-xs font-semibold text-[#6366f1]">{index + 1}</span>{item}<ArrowRight className="ml-auto size-4 text-[#94a3b8]" /></div>)}</div></div></div></section>
-
-    <section id="for-writers" className="bg-[#1e293b] px-5 py-24 text-white sm:px-8 lg:py-32"><div className="mx-auto max-w-7xl"><SectionTitle centered inverse eyebrow="Built around your voice" title="A writing partner, not a replacement." description="SomVerba gives you options, context, and clarity. You stay in control of every sentence." /><div className="mx-auto mt-12 grid max-w-4xl gap-4 sm:grid-cols-3"><div className="rounded-2xl border border-white/10 bg-white/5 p-6"><p className="text-3xl font-semibold text-indigo-300">Your</p><p className="mt-2 text-sm text-slate-300">ideas, voice, and point of view</p></div><div className="rounded-2xl border border-white/10 bg-white/5 p-6"><p className="text-3xl font-semibold text-indigo-300">Our</p><p className="mt-2 text-sm text-slate-300">context, suggestions, and research</p></div><div className="rounded-2xl border border-white/10 bg-white/5 p-6"><p className="text-3xl font-semibold text-indigo-300">Better</p><p className="mt-2 text-sm text-slate-300">writing that still sounds like you</p></div></div></div></section>
-
-    <section id="pricing" className="mx-auto max-w-7xl px-5 py-24 sm:px-8 lg:py-32"><SectionTitle centered eyebrow="Simple plans" title="Start free. Grow when you need to." description="Try the writing workspace without a commitment. Upgrade when your work calls for more." /><div className="mx-auto mt-12 grid max-w-5xl gap-4 lg:grid-cols-3"><div className="rounded-2xl border border-[#d6d3d1] bg-[#f5f5f4] p-7"><p className="font-semibold">Free</p><p className="mt-2 text-sm text-[#64748b]">For everyday writing.</p><p className="mt-7 text-4xl font-semibold">$0</p><Link href="/auth/sign-up" className="mt-7 block rounded-lg border border-[#c9c6c3] bg-white py-3 text-center text-sm font-semibold text-[#475569]">Start free</Link></div><div className="relative rounded-2xl border-2 border-[#6366f1] bg-[#f5f5f4] p-7 shadow-xl shadow-indigo-500/10"><span className="absolute right-5 top-5 rounded-full bg-indigo-50 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide text-[#6366f1]">Popular</span><p className="font-semibold">Pro</p><p className="mt-2 text-sm text-[#64748b]">For advanced writing.</p><p className="mt-7 text-4xl font-semibold">$12<span className="text-xs font-normal text-[#94a3b8]"> / month</span></p><Link href="/auth/sign-up" className="mt-7 block rounded-lg bg-[#6366f1] py-3 text-center text-sm font-semibold text-white">Start free</Link></div><div className="rounded-2xl border border-[#d6d3d1] bg-[#f5f5f4] p-7"><p className="font-semibold">Academic</p><p className="mt-2 text-sm text-[#64748b]">For research and study.</p><p className="mt-7 text-4xl font-semibold">$18<span className="text-xs font-normal text-[#94a3b8]"> / month</span></p><Link href="/auth/sign-up" className="mt-7 block rounded-lg border border-[#c9c6c3] bg-white py-3 text-center text-sm font-semibold text-[#475569]">Start free</Link></div></div></section>
-
-    <section id="faq" className="bg-[#f5f5f4] px-5 py-24 sm:px-8 lg:py-32"><div className="mx-auto max-w-3xl"><SectionTitle centered eyebrow="FAQ" title="Clear answers before you begin." description="Everything you need to know about getting started with SomVerba." /><div className="mt-10 divide-y divide-[#d6d3d1]">{faqs.map(([question, answer], index) => <div key={question} className="py-5"><button className="flex w-full items-center justify-between text-left font-semibold" onClick={() => setOpenFaq(openFaq === index ? null : index)}>{question}<ChevronDown className={`size-4 text-[#64748b] transition ${openFaq === index ? "rotate-180" : ""}`} /></button>{openFaq === index && <p className="pt-4 text-sm leading-6 text-[#64748b]">{answer}</p>}</div>)}</div></div></section>
-
-    <section className="px-5 py-24 sm:px-8 lg:py-32"><div className="mx-auto max-w-5xl rounded-3xl bg-[#6366f1] px-6 py-16 text-center text-white shadow-2xl shadow-indigo-500/20 sm:px-12"><ShieldCheck className="mx-auto size-7 text-indigo-200" /><h2 className="mx-auto mt-5 max-w-2xl text-4xl font-semibold leading-tight sm:text-5xl">Your next great idea starts with better writing.</h2><p className="mx-auto mt-5 max-w-xl text-base leading-7 text-indigo-100">Write clearly. Research confidently. Communicate intelligently.</p><Link href="/auth/sign-up" className="mt-8 inline-flex items-center gap-2 rounded-lg bg-white px-6 py-3.5 text-sm font-semibold text-[#4f46e5] hover:bg-indigo-50">Start writing for free <ArrowRight className="size-4" /></Link></div></section>
-
-    <footer className="border-t border-[#d6d3d1] bg-[#f5f5f4] px-5 py-14 sm:px-8"><div className="mx-auto max-w-7xl"><div className="grid gap-10 sm:grid-cols-2 lg:grid-cols-[1.4fr_repeat(3,1fr)]"><div><Logo /><p className="mt-5 max-w-xs text-sm leading-6 text-[#64748b]">An intelligent writing workspace for clearer thinking and better communication.</p></div><div><p className="text-sm font-semibold">Product</p><div className="mt-4 grid gap-3 text-sm text-[#64748b]"><a href="#product">Writing tools</a><a href="#research">Research</a><a href="#pricing">Pricing</a></div></div><div><p className="text-sm font-semibold">Company</p><div className="mt-4 grid gap-3 text-sm text-[#64748b]"><a href="#for-writers">For writers</a><Link href="/about">About</Link><Link href="/contact">Contact</Link></div></div><div><p className="text-sm font-semibold">Get started</p><div className="mt-4 grid gap-3 text-sm text-[#64748b]"><Link href="/auth/sign-in">Log in</Link><Link href="/auth/sign-up">Create account</Link><a href="#">Privacy</a></div></div></div><div className="mt-12 flex flex-col justify-between gap-4 border-t border-[#d6d3d1] pt-6 text-xs text-[#94a3b8] sm:flex-row"><span>© 2026 SomVerba AI. All rights reserved.</span><span>Made for better writing.</span></div></div></footer>
-  </main>;
+export default function HomePage() {
+  return (
+    <>
+      <MarketingHeader />
+      <main>
+        <LandingHero />
+        <LandingCapabilities />
+        <LandingApproach />
+        <LandingFeatures />
+        <LandingResearch />
+        <LandingExtension />
+        <LandingPricing />
+        <LandingFaq />
+        <LandingCta />
+      </main>
+      <Footer />
+    </>
+  );
 }
