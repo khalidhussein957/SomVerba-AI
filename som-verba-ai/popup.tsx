@@ -6,7 +6,9 @@ import { WEB_URL } from "./lib/config"
 import {
   fetchUserForToken,
   revokeExtensionToken,
-  type ExtensionUser
+  runRewrite,
+  type ExtensionUser,
+  type RewriteIntent
 } from "./lib/convex"
 import {
   clearStoredToken,
@@ -17,7 +19,13 @@ import {
 
 import "./popup.css"
 
-type Action = "Improve" | "Rewrite" | "Fix Grammar" | "Change Tone" | "Shorten" | "Expand"
+type Action =
+  | "Improve"
+  | "Rewrite"
+  | "Fix Grammar"
+  | "Change Tone"
+  | "Shorten"
+  | "Expand"
 type Tab = "home" | "research" | "settings"
 
 const quickActions: Action[] = [
@@ -36,6 +44,69 @@ const actionGlyphs: Record<Action, string> = {
   "Change Tone": "◉",
   Shorten: "≡",
   Expand: "↗"
+}
+
+const actionIntents: Record<Action, RewriteIntent> = {
+  Improve: "improve",
+  Rewrite: "rewrite",
+  "Fix Grammar": "fix",
+  "Change Tone": "tone",
+  Shorten: "shorten",
+  Expand: "expand"
+}
+
+/**
+ * Try to replace the current text selection in the active tab with the
+ * given replacement. Works in standard inputs, textareas, and
+ * contenteditable regions via document.execCommand("insertText"). Falls
+ * back to copying the text to the clipboard if the tab is not scriptable
+ * (e.g. chrome:// URLs).
+ */
+async function replaceSelectionInActiveTab(replacement: string) {
+  try {
+    const tabs = await chrome.tabs.query({
+      active: true,
+      currentWindow: true
+    })
+    const tabId = tabs[0]?.id
+    if (!tabId) throw new Error("no tab")
+    const [{ result }] = await chrome.scripting.executeScript({
+      target: { tabId },
+      args: [replacement],
+      func: (text: string) => {
+        const active = document.activeElement as
+          | HTMLInputElement
+          | HTMLTextAreaElement
+          | HTMLElement
+          | null
+        if (
+          active instanceof HTMLInputElement ||
+          active instanceof HTMLTextAreaElement
+        ) {
+          const start = active.selectionStart ?? 0
+          const end = active.selectionEnd ?? 0
+          active.setRangeText(text, start, end, "end")
+          active.dispatchEvent(new Event("input", { bubbles: true }))
+          return true
+        }
+        // contenteditable / general selection
+        const selection = window.getSelection()
+        if (selection && selection.rangeCount > 0) {
+          const range = selection.getRangeAt(0)
+          range.deleteContents()
+          range.insertNode(document.createTextNode(text))
+          selection.collapseToEnd()
+          return true
+        }
+        return false
+      }
+    })
+    if (!result) {
+      await navigator.clipboard?.writeText(replacement)
+    }
+  } catch {
+    await navigator.clipboard?.writeText(replacement)
+  }
 }
 
 const askSuggestions = [
@@ -194,11 +265,12 @@ function ConnectGate({
 }
 
 // ─── Home view ─────────────────────────────────────────────
-function HomeView({ user }: { user: ExtensionUser }) {
+function HomeView({ user, token }: { user: ExtensionUser; token: string }) {
   const [selectedText, setSelectedText] = useState("")
   const [query, setQuery] = useState("")
   const [processing, setProcessing] = useState<Action | "Ask" | null>(null)
   const [result, setResult] = useState("")
+  const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
     const readSelection = async () => {
@@ -218,19 +290,49 @@ function HomeView({ user }: { user: ExtensionUser }) {
     void readSelection()
   }, [])
 
-  const runAction = (action: Action | "Ask") => {
-    setProcessing(action)
+  const runAction = async (action: Action | "Ask") => {
+    setError(null)
     setResult("")
-    window.setTimeout(() => {
+
+    if (!selectedText || selectedText.trim().length === 0) {
+      setError("Select text on the page first, then pick an action.")
+      return
+    }
+    if (action === "Ask" && query.trim().length === 0) {
+      setError("Type what you want SomVerba to do with the selection.")
+      return
+    }
+
+    setProcessing(action)
+    try {
+      const intent = action === "Ask" ? "ask" : actionIntents[action]
+      const hint = action === "Ask" ? query.trim() : undefined
+      const res = await runRewrite({
+        token,
+        text: selectedText,
+        intent,
+        hint
+      })
+      setResult(res.text)
+    } catch (err) {
+      const raw = err instanceof Error ? err.message : "Unknown error."
+      const lower = raw.toLowerCase()
+      if (lower.includes("rate limit")) {
+        setError("You've hit the AI rate limit. Try again in a few minutes.")
+      } else if (lower.includes("not authenticated") || lower.includes("token")) {
+        setError("Your extension session has expired. Reconnect from Settings.")
+      } else if (lower.includes("anthropic_api_key")) {
+        setError(
+          "The AI backend is missing its API key. Ask an admin to set ANTHROPIC_API_KEY on Convex."
+        )
+      } else {
+        setError(`AI action failed: ${raw.slice(0, 200)}`)
+      }
+      // eslint-disable-next-line no-console
+      console.error("ai action error:", err)
+    } finally {
       setProcessing(null)
-      setResult(
-        action === "Improve"
-          ? "The results were meaningful and revealed several important findings."
-          : action === "Fix Grammar"
-            ? "The results were meaningful."
-            : "Here is a clearer alternative that keeps your meaning intact."
-      )
-    }, 650)
+    }
   }
 
   const firstName = useMemo(() => user.name?.split(" ")[0] ?? "there", [user])
@@ -285,17 +387,26 @@ function HomeView({ user }: { user: ExtensionUser }) {
           <input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="What would you like to do?"
+            placeholder={
+              selectedText
+                ? "What would you like to do?"
+                : "Select text first, then type an instruction"
+            }
             onKeyDown={(e) => {
-              if (e.key === "Enter" && query.trim()) runAction("Ask")
+              if (e.key === "Enter" && query.trim() && selectedText)
+                runAction("Ask")
             }}
           />
           <button
             type="button"
             className="send"
             aria-label="Send prompt"
-            disabled={!query.trim()}
-            onClick={() => query.trim() && runAction("Ask")}>
+            disabled={
+              !query.trim() || !selectedText || processing !== null
+            }
+            onClick={() =>
+              query.trim() && selectedText && runAction("Ask")
+            }>
             ↑
           </button>
         </div>
@@ -317,13 +428,33 @@ function HomeView({ user }: { user: ExtensionUser }) {
               type="button"
               className="action-button"
               onClick={() => runAction(action)}
-              disabled={!selectedText && action !== "Change Tone"}>
+              disabled={!selectedText || processing !== null}>
               <span className="glyph">{actionGlyphs[action]}</span>
               {action}
             </button>
           ))}
         </div>
       </section>
+
+      {error && (
+        <section
+          className="card"
+          style={{
+            borderColor: "#fecaca",
+            background: "rgba(239, 68, 68, 0.08)"
+          }}>
+          <div
+            className="section-heading"
+            style={{ color: "#b91c1c" }}>
+            <span>⚠</span> Something went wrong
+          </div>
+          <p
+            className="muted"
+            style={{ marginTop: 8, color: "#7f1d1d" }}>
+            {error}
+          </p>
+        </section>
+      )}
 
       {processing && (
         <section className="card processing">
@@ -349,7 +480,10 @@ function HomeView({ user }: { user: ExtensionUser }) {
             {result}
           </p>
           <div className="result-actions">
-            <button className="button primary" type="button">
+            <button
+              className="button primary"
+              type="button"
+              onClick={() => void replaceSelectionInActiveTab(result)}>
               Replace
             </button>
             <button
@@ -362,7 +496,7 @@ function HomeView({ user }: { user: ExtensionUser }) {
               className="button secondary"
               type="button"
               onClick={() => setResult("")}>
-              Retry
+              Dismiss
             </button>
           </div>
         </section>
@@ -602,13 +736,13 @@ function Popup() {
         </main>
       )
     }
-    if (!user) {
+    if (!user || !token) {
       return <ConnectGate onConnected={() => {}} />
     }
     if (tab === "research") return <ResearchView />
     if (tab === "settings")
       return <SettingsView user={user} onDisconnect={disconnect} />
-    return <HomeView user={user} />
+    return <HomeView user={user} token={token} />
   }
 
   return (

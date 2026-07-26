@@ -4,6 +4,7 @@ import { internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
 import {
   internalMutation,
+  internalQuery,
   mutation,
   query,
 } from "./_generated/server";
@@ -105,6 +106,25 @@ export const revokeAllForCurrentUser = mutation({
       });
     }
     return { revoked: rows.length };
+  },
+});
+
+/**
+ * Internal-only: resolve an extension token to a user id, or null if the
+ * token is unknown or expired. Used by AI actions to authenticate the
+ * extension without going through the browser session.
+ */
+export const getUserIdByToken = internalQuery({
+  args: { token: v.string(), now: v.number() },
+  returns: v.union(v.null(), v.id("users")),
+  handler: async (ctx, { token, now }) => {
+    const tokenHash = await hashToken(token);
+    const row = await ctx.db
+      .query("extensionTokens")
+      .withIndex("by_hash", (q) => q.eq("tokenHash", tokenHash))
+      .unique();
+    if (row === null || row.expiresAt < now) return null;
+    return row.userId;
   },
 });
 

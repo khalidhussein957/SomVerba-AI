@@ -1,76 +1,138 @@
 # SomVerba AI Implementation Plan
 
+> Status legend: `[x]` shipped · `[~]` partially shipped · `[ ]` not started.
+> Last updated to match commit `13799ca` on `dev`.
+
 ## Goal
 
-Build a focused web MVP for AI-assisted writing before expanding into research, browser extensions, collaboration, and billing.
+Build a focused web MVP for AI-assisted writing before expanding into research,
+browser extensions, collaboration, and billing.
 
-## Phase 1: MVP Scope
+## Phase 0: Foundation (COMPLETE)
 
-- Authentication and user workspace
-- Documents with autosave and version history
-- Tiptap writing editor
-- Grammar correction with highlighted issues
-- Rewrite, simplify, expand, and tone actions
-- Context-aware AI assistant
-- Usage, latency, quality, and cost targets
+Everything a user can currently touch, sign up for, and log into. This layer
+was not in the original phasing but shipped alongside the marketing push.
+
+- [x] Marketing site (landing, about, contact, `/extension`, pricing, FAQ, CTA)
+- [x] Design system: green primary + light-only palette, DM Sans, motion
+      scroll-in animations, shadcn `sonner` toasts
+- [x] Convex backend scaffolding (`schema.ts`, `auth.ts`, `auth.config.ts`,
+      `http.ts`, `users.ts`, `extension.ts`, `rateLimiter.ts`, `convex.config.ts`)
+- [x] `@convex-dev/auth` wired via Next 16 `src/proxy.ts`
+- [x] Sign in / sign up with email + password, Google OAuth, GitHub OAuth
+- [x] Email OTP verification on signup (`/auth/verify-email`, Resend)
+- [x] Password reset with 6-digit OTP (`/auth/forgot-password` →
+      `/auth/reset-password`, Resend)
+- [x] Signup requires: name, email, phone number (**required + unique**, 180+
+      country picker with dial-code prefix, E.164 format), password
+- [x] Toast-based validation (no inline error text; form height stays fixed)
+- [x] Protected `/dashboard` route (placeholder cards; needs Phase 2 editor)
+- [x] Extension shell (Plasmo, MV3) with connect gate / home / research /
+      settings views
+- [x] Extension ↔ web session bridge: `chrome.runtime.sendMessage` handoff
+      + copy-paste fallback
+- [x] Extension tokens: SHA-256 hashed at rest, indexed by hash, 30-day TTL,
+      **rate-limited mint** (5 per 10 min per user), revoked on web sign-out
+- [x] Testing stack: `convex-test` + `vitest` + `@edge-runtime/vm`, 10 tests
+      passing
+- [x] `.env.example` at root / website / extension documenting every secret
+- [x] Broadened `.gitignore` (nested `node_modules`, `.plasmo`, `build/`, etc.)
+
+## Phase 1: Core Writing AI (IN PROGRESS)
+
+- [x] LLM provider chosen: **Anthropic Claude Haiku 4.5**
+      (`claude-haiku-4-5-20251001`), env var `ANTHROPIC_API_KEY`
+- [x] Provider-neutral interface in `convex/ai/providers.ts`
+      (`generateText({ system, prompt, maxTokens, model? })`) —
+      OpenAI/OSS providers can slot in behind the same signature
+- [x] Rewrite engine (`convex/ai/rewrite.ts`) with seven intents:
+      `improve`, `rewrite`, `fix`, `shorten`, `expand`, `tone`, `ask`.
+      Accepts session auth OR extension token. Rate-limited per user
+      (30 calls / 10 min).
+- [x] `aiRequests` table tracks feature / model / input+output tokens /
+      latency / status for every call. Indexed by user.
+- [x] Extension popup wired to real backend — mocked 650ms setTimeout
+      is gone. Real errors surface in a red card ("rate limit",
+      "extension session expired", missing API key, etc.).
+- [x] "Replace" button in the popup actually replaces the selection in
+      the active tab (input / textarea / contenteditable).
+- [ ] Grammar & clarity engine — inline issue detection (needs a
+      dedicated action, not just rewrite; will follow the same
+      provider-neutral pattern)
+- [ ] Tiptap editor scaffolded in `/dashboard` with autosave to Convex
+- [ ] Suggestion popup with explicit accept/reject — never rewrites
+      without confirmation
+- [ ] Usage/latency/quality/cost targets defined and instrumented
+      (data now flowing into `aiRequests`; dashboard next)
 
 ## Phase 2: Editor Vertical Slice
 
-- Install and configure Tiptap
-- Add headings, lists, links, tables, and text decorations
-- Add selected-text AI actions
-- Add suggestion popups with accept/reject behavior
-- Use Zustand for local UI state
-- Use Convex for document and server state
+- [ ] Tiptap features: headings, lists, links, tables, text decorations
+- [ ] Selected-text AI actions (call Phase 1 engines)
+- [ ] Suggestion popups with accept/reject behaviour
+- [ ] Zustand for local UI state; Convex for document + server state
+- [ ] Document tables: `documents`, `versions`, ownership + indexes
 
-## Phase 3: Convex Foundation
+## Phase 3: Convex Foundation (extend)
 
-- Add authentication and identity mapping
-- Create users, workspaces, documents, versions, AI requests, and usage tables
-- Add ownership and role-based access control
-- Add bounded queries, indexes, and server-side authorization
-- Follow `convex/_generated/ai/guidelines.md`
+Auth + identity mapping already done in Phase 0. Remaining:
+
+- [ ] `workspaces`, `documents`, `versions`, `aiRequests`, `usage` tables
+- [ ] Role-based access control (viewer / editor / admin)
+- [ ] Bounded queries + composite indexes for every list
+- [ ] Server-side authorization on every mutation
+- [ ] Continued adherence to `convex/_generated/ai/guidelines.md`
 
 ## Phase 4: AI Layer
 
-- Define a provider-neutral interface
-- Implement generation, rewriting, analysis, and streaming
-- Add prompt versioning and model configuration
-- Track input tokens, output tokens, feature, model, and estimated cost
-- Add quotas, rate limits, retries, and failure states
-- Build grammar and rewrite engines first
+- [x] Provider-neutral interface (**seeded in Phase 1**)
+- [ ] Generation, rewriting, analysis, streaming implementations
+- [ ] Prompt versioning + model configuration in code
+- [ ] Track input tokens, output tokens, feature, model, estimated cost per
+      request in `aiRequests`
+- [ ] Quotas, rate limits, retries, failure states (extends existing
+      `@convex-dev/rate-limiter` setup used for extension tokens)
+- [ ] Grammar and rewrite engines shipped first, then tone, then chat
 
 ## Phase 5: Files and Research
 
-- Add signed object-storage uploads for PDF and DOCX files
-- Create asynchronous processing jobs
-- Extract text, chunk content, and generate embeddings
-- Add research search through server-side actions
-- Store verified sources before generating citations
-- Support APA, MLA, IEEE, and Chicago formats
+- [ ] Signed object-storage uploads (PDF, DOCX) via Convex file storage
+- [ ] Asynchronous processing jobs
+- [ ] Extract text, chunk content, generate embeddings
+- [ ] Research search through server-side actions
+      (Semantic Scholar, Crossref, OpenAlex, arXiv)
+- [ ] Store verified sources before generating citations
+- [ ] Support APA, MLA, IEEE, and Chicago formats
 
 ## Phase 6: SaaS Operations
 
-- Confirm the billing provider and webhook contract
-- Add plans, subscriptions, AI credits, and feature limits
-- Add admin user, subscription, usage, and system controls
-- Add product and AI usage analytics
-- Add privacy, export, deletion, and abuse-monitoring workflows
+- [ ] Confirm billing provider (Stripe) and webhook contract
+- [ ] Plans, subscriptions, AI credits, feature limits (pricing already shown
+      in marketing at `/#pricing`)
+- [ ] Admin user, subscription, usage, and system controls
+- [ ] Product + AI usage analytics
+- [ ] Privacy, export, deletion, and abuse-monitoring workflows
 
 ## Phase 7: Expansion
 
-- Build the Plasmo browser extension as a separate client
-- Start with text selection and contenteditable fields
-- Add Gmail, Google Docs, Notion, and LinkedIn integrations incrementally
-- Add comments, collaboration, and presence after the single-user workflow is stable
+Note: the browser extension **shell** was built out of order — session
+bridge, auth, and popup UI already exist. What remains:
+
+- [~] Plasmo browser extension as a separate client (shell shipped in
+      Phase 0; AI actions still mocked)
+- [ ] Text selection + contenteditable field integrations
+- [ ] Gmail, Google Docs, Notion, LinkedIn integrations, incrementally
+- [ ] Comments, collaboration, presence — after the single-user workflow is
+      stable
 
 ## Validation Checklist
 
-- Type checking and linting pass
-- Production web build succeeds
-- Convex function and authorization tests pass
-- AI actions handle loading, streaming, errors, and retries
-- Suggestions never overwrite text without user confirmation
-- Usage limits cannot be bypassed client-side
-- Uploaded files are access-controlled
-- Citations originate from verified source records
+- [x] Type checking + linting pass (`bun run lint`)
+- [x] Production web build succeeds (`bun run build`, 11 routes + proxy)
+- [x] Convex function + authorization tests pass (`bun run test`, 10/10)
+- [ ] AI actions handle loading, streaming, errors, and retries
+- [ ] Suggestions never overwrite text without user confirmation
+- [ ] Usage limits cannot be bypassed client-side
+      (currently only extension token mint is rate-limited)
+- [ ] Uploaded files are access-controlled
+- [ ] Citations originate from verified source records

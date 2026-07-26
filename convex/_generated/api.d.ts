@@ -8,6 +8,9 @@
  * @module
  */
 
+import type * as ai_log from "../ai/log.js";
+import type * as ai_providers from "../ai/providers.js";
+import type * as ai_rewrite from "../ai/rewrite.js";
 import type * as auth from "../auth.js";
 import type * as extension from "../extension.js";
 import type * as http from "../http.js";
@@ -23,6 +26,9 @@ import type {
 } from "convex/server";
 
 declare const fullApi: ApiFromModules<{
+  "ai/log": typeof ai_log;
+  "ai/providers": typeof ai_providers;
+  "ai/rewrite": typeof ai_rewrite;
   auth: typeof auth;
   extension: typeof extension;
   http: typeof http;

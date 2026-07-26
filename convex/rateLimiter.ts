@@ -8,4 +8,10 @@ export const rateLimiter = new RateLimiter(components.rateLimiter, {
     period: 10 * MINUTE,
     capacity: 5,
   },
+  aiAction: {
+    kind: "token bucket",
+    rate: 30,
+    period: 10 * MINUTE,
+    capacity: 30,
+  },
 });
