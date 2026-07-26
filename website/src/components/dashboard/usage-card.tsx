@@ -1,0 +1,113 @@
+"use client";
+
+import { api } from "@convex/_generated/api";
+import { useQuery } from "convex/react";
+import { Gauge } from "lucide-react";
+
+/**
+ * Compact "this month" usage summary for the dashboard. Reads
+ * users.myUsage which returns plan + limits + counters in one call.
+ */
+export function UsageCard() {
+  const usage = useQuery(api.users.myUsage);
+
+  if (usage === undefined) {
+    return (
+      <div className="rounded-2xl border border-border bg-card p-6">
+        <p className="text-xs font-semibold uppercase tracking-[0.14em] text-muted-foreground">
+          Usage
+        </p>
+        <div className="mt-4 h-16 animate-pulse rounded-lg bg-muted" />
+      </div>
+    );
+  }
+  if (usage === null) return null;
+
+  return (
+    <div className="rounded-2xl border border-border bg-card p-6">
+      <div className="flex items-center justify-between">
+        <div>
+          <p className="text-xs font-semibold uppercase tracking-[0.14em] text-muted-foreground">
+            This month
+          </p>
+          <p className="mt-2 text-2xl font-semibold tracking-tight">
+            {usage.planName} plan
+          </p>
+        </div>
+        <span className="grid size-10 place-items-center rounded-xl bg-accent text-accent-foreground">
+          <Gauge className="size-5" />
+        </span>
+      </div>
+
+      <div className="mt-6 space-y-4">
+        <Meter
+          label="Standard AI actions"
+          used={usage.smallCount}
+          quota={usage.smallQuota}
+        />
+        <Meter
+          label="Premium AI actions"
+          used={usage.largeCount}
+          quota={usage.largeQuota}
+          disabledLabel="Not on your plan"
+        />
+      </div>
+
+      <p className="mt-6 text-[11px] text-muted-foreground">
+        Resets on the 1st of next month. Longest allowed request:{" "}
+        <span className="font-semibold text-foreground">
+          {usage.maxInputChars.toLocaleString()}
+        </span>{" "}
+        characters.
+      </p>
+    </div>
+  );
+}
+
+function Meter({
+  label,
+  used,
+  quota,
+  disabledLabel,
+}: {
+  label: string;
+  used: number;
+  quota: number;
+  disabledLabel?: string;
+}) {
+  if (quota === 0) {
+    return (
+      <div>
+        <div className="flex items-center justify-between text-sm">
+          <span className="font-medium text-foreground">{label}</span>
+          <span className="text-xs text-muted-foreground">
+            {disabledLabel ?? "Disabled"}
+          </span>
+        </div>
+        <div className="mt-2 h-2 rounded-full bg-muted" />
+      </div>
+    );
+  }
+  const pct = Math.min(100, Math.round((used / quota) * 100));
+  const nearLimit = pct >= 80;
+  return (
+    <div>
+      <div className="flex items-center justify-between text-sm">
+        <span className="font-medium text-foreground">{label}</span>
+        <span className="tabular-nums text-xs text-muted-foreground">
+          {used} / {quota}
+        </span>
+      </div>
+      <div className="mt-2 h-2 overflow-hidden rounded-full bg-muted">
+        <div
+          className={
+            nearLimit
+              ? "h-full rounded-full bg-destructive transition-all"
+              : "h-full rounded-full bg-primary transition-all"
+          }
+          style={{ width: `${pct}%` }}
+        />
+      </div>
+    </div>
+  );
+}

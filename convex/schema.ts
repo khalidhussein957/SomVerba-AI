@@ -56,4 +56,16 @@ export default defineSchema({
     smallCount: v.number(),
     largeCount: v.number(),
   }).index("by_user_and_month", ["userId", "monthYear"]),
+
+  // Documents owned by a user. contentJson is a Tiptap ProseMirror doc
+  // serialized to string — small enough to inline until we outgrow the
+  // 1 MB row limit, then we'll split content into blocks.
+  documents: defineTable({
+    userId: v.id("users"),
+    title: v.string(),
+    contentJson: v.string(),
+    updatedAt: v.number(),
+  })
+    .index("by_user", ["userId"])
+    .index("by_user_and_updated", ["userId", "updatedAt"]),
 });

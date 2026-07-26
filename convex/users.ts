@@ -48,3 +48,59 @@ export const isPhoneAvailable = query({
     return existing === null;
   },
 });
+
+/**
+ * Current user's plan + this month's AI usage counters + limits.
+ * Powers the usage card on /dashboard.
+ */
+export const myUsage = query({
+  args: {},
+  returns: v.union(
+    v.null(),
+    v.object({
+      planKey: v.string(),
+      planName: v.string(),
+      smallCount: v.number(),
+      smallQuota: v.number(),
+      largeCount: v.number(),
+      largeQuota: v.number(),
+      maxInputChars: v.number(),
+      monthYear: v.string(),
+    }),
+  ),
+  handler: async (ctx) => {
+    const userId = await getAuthUserId(ctx);
+    if (userId === null) return null;
+
+    const sub = await ctx.db
+      .query("userSubscriptions")
+      .withIndex("by_user", (q) => q.eq("userId", userId))
+      .unique();
+    const planKey = sub?.planKey ?? "free";
+    const plan = await ctx.db
+      .query("plans")
+      .withIndex("by_key", (q) => q.eq("key", planKey))
+      .unique();
+    if (plan === null) return null;
+
+    const d = new Date();
+    const monthYear = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
+    const usage = await ctx.db
+      .query("usage")
+      .withIndex("by_user_and_month", (q) =>
+        q.eq("userId", userId).eq("monthYear", monthYear),
+      )
+      .unique();
+
+    return {
+      planKey: plan.key,
+      planName: plan.displayName,
+      smallCount: usage?.smallCount ?? 0,
+      smallQuota: plan.monthlyQuotaSmall,
+      largeCount: usage?.largeCount ?? 0,
+      largeQuota: plan.monthlyQuotaLarge,
+      maxInputChars: plan.maxInputChars,
+      monthYear,
+    };
+  },
+});

@@ -38,7 +38,7 @@ was not in the original phasing but shipped alongside the marketing push.
 - [x] `.env.example` at root / website / extension documenting every secret
 - [x] Broadened `.gitignore` (nested `node_modules`, `.plasmo`, `build/`, etc.)
 
-## Phase 1: Core Writing AI (IN PROGRESS)
+## Phase 1: Core Writing AI (COMPLETE)
 
 - [x] LLM provider chosen: **Anthropic Claude Haiku 4.5**
       (`claude-haiku-4-5-20251001`), env var `ANTHROPIC_API_KEY`
@@ -56,14 +56,24 @@ was not in the original phasing but shipped alongside the marketing push.
       "extension session expired", missing API key, etc.).
 - [x] "Replace" button in the popup actually replaces the selection in
       the active tab (input / textarea / contenteditable).
-- [ ] Grammar & clarity engine — inline issue detection (needs a
-      dedicated action, not just rewrite; will follow the same
-      provider-neutral pattern)
-- [ ] Tiptap editor scaffolded in `/dashboard` with autosave to Convex
-- [ ] Suggestion popup with explicit accept/reject — never rewrites
-      without confirmation
-- [ ] Usage/latency/quality/cost targets defined and instrumented
-      (data now flowing into `aiRequests`; dashboard next)
+- [x] Grammar & clarity engine (`convex/ai/grammar.ts`) returns a
+      structured `issues[]` array with original / suggestion /
+      explanation / category. Same auth + quota gate as rewrite.
+- [x] Tiptap editor (`components/editor/document-editor.tsx`) mounted at
+      `/dashboard/[docId]`. Debounced autosave (800 ms for content,
+      500 ms for title) writes to the new `documents` table via
+      `documents.updateContent`. Save indicator + delete button in the
+      toolbar.
+- [x] Suggestion popover in the editor: BubbleMenu on selection with
+      Improve / Fix / Rewrite / Shorten. Result appears in an
+      accept/reject panel below the editor. Suggestions never mutate
+      the document until Accept is clicked.
+- [x] Usage dashboard: `users.myUsage` returns plan + this-month
+      counters + limits in one query. `UsageCard` on `/dashboard`
+      shows plan name, small + large meters, and a warning tint when
+      >= 80% of quota.
+- [x] Multi-plan admin surface (`/admin`) already lets you change every
+      quota, model, and allowed intent per plan (Phase 4 preview).
 
 ## Phase 2: Editor Vertical Slice
 
