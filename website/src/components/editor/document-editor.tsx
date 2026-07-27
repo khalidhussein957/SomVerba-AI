@@ -7,6 +7,7 @@ import { useAction, useConvex, useMutation, useQuery } from "convex/react";
 import {
   AlertTriangle,
   BookOpen,
+  Eye,
   Loader2,
   Maximize2,
   Minimize2,
@@ -233,6 +234,12 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
     1200,
   );
 
+  // Role gates. Viewers get a read-only editor with mutation controls
+  // hidden; editors and admins get the full write surface.
+  const canEdit =
+    doc !== null && doc !== undefined &&
+    (doc.role === "editor" || doc.role === "admin");
+
   // Load document once; kick off an initial suggestion pass only if
   // the panel is showing grammar (no point burning quota to fill a
   // hidden tab).
@@ -251,6 +258,15 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
     }
     if (panelOpen && panelTab === "grammar") debouncedAutoCheck();
   }, [editor, doc, debouncedAutoCheck, panelOpen, panelTab]);
+
+  // Toggle the underlying editor's editable state whenever the role
+  // resolves. Runs after the load-content effect so the initial
+  // hydration lands regardless of role, but subsequent edits are
+  // blocked at the ProseMirror level for viewers.
+  useEffect(() => {
+    if (!editor) return;
+    editor.setEditable(canEdit);
+  }, [editor, canEdit]);
 
   // Debounced autosave + auto-check on every edit. The auto-check is
   // gated on the panel being open on the grammar tab — otherwise we'd
@@ -335,6 +351,10 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
 
   const runAiOnSelection = async (intent: RewriteIntent) => {
     if (!editor) return;
+    if (!canEdit) {
+      toast.error("You have read-only access to this document.");
+      return;
+    }
     const { from, to } = editor.state.selection;
     if (from === to) {
       toast.error("Select some text first.");
@@ -432,6 +452,10 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
   };
 
   const onSaveVersion = async (label?: string) => {
+    if (!canEdit) {
+      toast.error("You have read-only access to this document.");
+      return;
+    }
     setSavingVersion(true);
     try {
       // Cancel any pending debounced autosave, then flush the current
@@ -455,6 +479,10 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
   };
 
   const requestRestore = (versionId: Id<"versions">) => {
+    if (!canEdit) {
+      toast.error("You have read-only access to this document.");
+      return;
+    }
     setPendingRestoreId(versionId);
   };
 
@@ -624,6 +652,15 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
               Checking last {maxInputChars} chars
             </span>
           )}
+          {!canEdit && doc !== null && doc !== undefined && (
+            <span
+              className="inline-flex items-center gap-1.5 rounded-full bg-muted px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground"
+              title="You have viewer access. Ask a workspace admin to grant editor rights."
+            >
+              <Eye className="size-3" />
+              Read-only
+            </span>
+          )}
           <Button
             variant="outline"
             size="sm"
@@ -656,9 +693,11 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
               </span>
             )}
           </Button>
-          <Button variant="outline" size="sm" onClick={onDelete}>
-            Delete
-          </Button>
+          {canEdit && (
+            <Button variant="outline" size="sm" onClick={onDelete}>
+              Delete
+            </Button>
+          )}
         </div>
       </div>
 
@@ -669,7 +708,8 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
           debouncedSaveTitle(e.target.value);
         }}
         placeholder="Untitled"
-        className="h-14 rounded-none border-0 bg-transparent px-8 text-3xl font-semibold tracking-tight shadow-none focus-visible:ring-0"
+        readOnly={!canEdit}
+        className="h-14 rounded-none border-0 bg-transparent px-8 text-3xl font-semibold tracking-tight shadow-none focus-visible:ring-0 read-only:cursor-default"
       />
 
       <div
@@ -680,7 +720,7 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
         }
       >
         <div className="grid min-w-0 gap-3">
-          <EditorToolbar editor={editor} />
+          {canEdit && <EditorToolbar editor={editor} />}
           <div className="relative overflow-hidden rounded-2xl border border-border bg-card">
             <EditorContent editor={editor} />
           </div>

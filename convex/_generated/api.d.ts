@@ -24,6 +24,7 @@ import type * as plans from "../plans.js";
 import type * as rateLimiter from "../rateLimiter.js";
 import type * as users from "../users.js";
 import type * as versions from "../versions.js";
+import type * as workspaces from "../workspaces.js";
 
 import type {
   ApiFromModules,
@@ -48,6 +49,7 @@ declare const fullApi: ApiFromModules<{
   rateLimiter: typeof rateLimiter;
   users: typeof users;
   versions: typeof versions;
+  workspaces: typeof workspaces;
 }>;
 
 /**

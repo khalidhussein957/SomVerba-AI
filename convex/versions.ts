@@ -7,6 +7,7 @@ import {
   type MutationCtx,
   type QueryCtx,
 } from "./_generated/server";
+import { getMembership, roleAtLeast, type Role } from "./workspaces";
 
 /**
  * Version history for a document. Every user-owned document has an
@@ -38,15 +39,29 @@ const EMPTY_DOC_JSON = JSON.stringify({
   content: [{ type: "paragraph" }],
 });
 
-async function requireOwnedDocument(
+/**
+ * Authorize the caller against the document's workspace. Legacy docs
+ * without a workspaceId fall back to the pre-Phase-3 direct-owner
+ * check so migration is invisible until the owner triggers backfill.
+ */
+async function requireDocumentRole(
   ctx: QueryCtx | MutationCtx,
   documentId: Id<"documents">,
+  minimum: Role,
 ): Promise<Doc<"documents">> {
   const userId = await getAuthUserId(ctx);
   if (userId === null) throw new Error("Not authenticated");
   const doc = await ctx.db.get(documentId);
   if (doc === null) throw new Error("Document not found");
-  if (doc.userId !== userId) throw new Error("Not authorized");
+  if (doc.workspaceId === undefined) {
+    if (doc.userId !== userId) throw new Error("Not authorized");
+    return doc;
+  }
+  const membership = await getMembership(ctx, doc.workspaceId, userId);
+  if (membership === null) throw new Error("Not authorized");
+  if (!roleAtLeast(membership.role, minimum)) {
+    throw new Error(`Requires ${minimum} role`);
+  }
   return doc;
 }
 
@@ -73,7 +88,9 @@ export const list = query({
   args: { documentId: v.id("documents") },
   returns: v.array(versionShape),
   handler: async (ctx, { documentId }) => {
-    await requireOwnedDocument(ctx, documentId);
+    // Viewer is enough to see the history — you can read the doc, you
+    // can see its past versions. Only editors+ can restore/snapshot.
+    await requireDocumentRole(ctx, documentId, "viewer");
     const rows = await ctx.db
       .query("versions")
       .withIndex("by_document_and_time", (q) =>
@@ -114,12 +131,22 @@ export const get = query({
     }),
   ),
   handler: async (ctx, { versionId }) => {
+    // Same gating as list(): viewers may preview a version, only
+    // editors+ may restore. Returning null keeps the client's preview
+    // flow simple — it doesn't have to distinguish "no access" from
+    // "gone".
     const userId = await getAuthUserId(ctx);
     if (userId === null) return null;
     const version = await ctx.db.get(versionId);
     if (version === null) return null;
     const doc = await ctx.db.get(version.documentId);
-    if (doc === null || doc.userId !== userId) return null;
+    if (doc === null) return null;
+    if (doc.workspaceId === undefined) {
+      if (doc.userId !== userId) return null;
+    } else {
+      const membership = await getMembership(ctx, doc.workspaceId, userId);
+      if (membership === null) return null;
+    }
     return {
       _id: version._id,
       _creationTime: version._creationTime,
@@ -144,7 +171,7 @@ export const createSnapshot = mutation({
   },
   returns: v.id("versions"),
   handler: async (ctx, { documentId, label }) => {
-    const doc = await requireOwnedDocument(ctx, documentId);
+    const doc = await requireDocumentRole(ctx, documentId, "editor");
     const id = await snapshotDocument(ctx, doc, "manual", label);
     await pruneOldVersions(ctx, documentId);
     return id;
@@ -162,7 +189,7 @@ export const restore = mutation({
   handler: async (ctx, { versionId }) => {
     const version = await ctx.db.get(versionId);
     if (version === null) throw new Error("Version not found");
-    const doc = await requireOwnedDocument(ctx, version.documentId);
+    const doc = await requireDocumentRole(ctx, version.documentId, "editor");
     // Checkpoint the current state before overwriting.
     await snapshotDocument(
       ctx,

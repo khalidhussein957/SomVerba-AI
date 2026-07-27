@@ -8,10 +8,30 @@ import {
   type QueryCtx,
 } from "./_generated/server";
 import { deleteAllVersions, maybeAutoSnapshot } from "./versions";
+import {
+  ensurePersonalWorkspace,
+  getMembership,
+  requireWorkspaceRole,
+  roleAtLeast,
+  type Role,
+} from "./workspaces";
 
 /**
- * User-owned documents backing the Tiptap editor. Every read + write
- * checks ownership so a signed-in user can't reach another user's rows.
+ * Documents live inside a workspace and are gated by the caller's
+ * membership role there:
+ *   viewer  → read documents + versions
+ *   editor  → viewer + create/update/delete
+ *   admin   → editor + workspace management (handled in workspaces.ts)
+ *
+ * The `userId` column on documents is retained as a creator field for
+ * audit + display ("created by …") but authorization goes through the
+ * workspace, not that column.
+ *
+ * Legacy documents (created pre-Phase 3, before workspaces existed)
+ * still have `workspaceId === undefined` until the owner's next hit,
+ * at which point `ensurePersonalWorkspace` backfills them into their
+ * personal workspace. Reads treat missing workspaceId as "owner-only"
+ * so the migration is invisible.
  */
 
 const EMPTY_DOC = JSON.stringify({
@@ -25,14 +45,29 @@ async function requireUser(ctx: QueryCtx | MutationCtx): Promise<Id<"users">> {
   return userId;
 }
 
-async function loadOwned(
+/**
+ * Load a document and authorize the caller at (at least) `minimum`
+ * role in its workspace. Legacy docs without a workspaceId only allow
+ * their creator (which matches the pre-Phase-3 ownership model exactly).
+ */
+async function loadDocumentWithRole(
   ctx: QueryCtx | MutationCtx,
   docId: Id<"documents">,
+  minimum: Role,
 ): Promise<Doc<"documents">> {
   const doc = await ctx.db.get(docId);
   if (doc === null) throw new Error("Document not found");
   const userId = await requireUser(ctx);
-  if (doc.userId !== userId) throw new Error("Not authorized");
+  if (doc.workspaceId === undefined) {
+    // Legacy pre-Phase-3 row: fall back to direct-owner check.
+    if (doc.userId !== userId) throw new Error("Not authorized");
+    return doc;
+  }
+  const membership = await getMembership(ctx, doc.workspaceId, userId);
+  if (membership === null) throw new Error("Not authorized");
+  if (!roleAtLeast(membership.role, minimum)) {
+    throw new Error(`Requires ${minimum} role`);
+  }
   return doc;
 }
 
@@ -41,6 +76,7 @@ const summaryShape = v.object({
   _creationTime: v.number(),
   title: v.string(),
   updatedAt: v.number(),
+  workspaceId: v.optional(v.id("workspaces")),
 });
 
 const fullShape = v.object({
@@ -49,24 +85,57 @@ const fullShape = v.object({
   title: v.string(),
   contentJson: v.string(),
   updatedAt: v.number(),
+  workspaceId: v.optional(v.id("workspaces")),
+  role: v.union(v.literal("viewer"), v.literal("editor"), v.literal("admin")),
 });
 
+/**
+ * List the caller's own documents (across every workspace they belong
+ * to). Query-only: does not provision a personal workspace since queries
+ * can't write. If the user has no workspace yet, we return their legacy
+ * user-owned docs so the dashboard stays functional on first load.
+ */
 export const list = query({
   args: {},
   returns: v.array(summaryShape),
   handler: async (ctx) => {
     const userId = await requireUser(ctx);
-    const rows = await ctx.db
+    // Collect docs from every workspace the caller belongs to, plus any
+    // still-unmigrated legacy docs owned directly. Cap total at 200 so
+    // a runaway account can't blow up the response.
+    const memberships = await ctx.db
+      .query("workspaceMembers")
+      .withIndex("by_user", (q) => q.eq("userId", userId))
+      .collect();
+    const byId = new Map<Id<"documents">, Doc<"documents">>();
+    for (const m of memberships) {
+      const docs = await ctx.db
+        .query("documents")
+        .withIndex("by_workspace_and_updated", (q) =>
+          q.eq("workspaceId", m.workspaceId),
+        )
+        .order("desc")
+        .take(100);
+      for (const d of docs) byId.set(d._id, d);
+    }
+    // Legacy docs (not yet backfilled) still live under by_user.
+    const legacy = await ctx.db
       .query("documents")
       .withIndex("by_user_and_updated", (q) => q.eq("userId", userId))
+      .filter((q) => q.eq(q.field("workspaceId"), undefined))
       .order("desc")
       .take(100);
-    return rows.map((r) => ({
-      _id: r._id,
-      _creationTime: r._creationTime,
-      title: r.title,
-      updatedAt: r.updatedAt,
-    }));
+    for (const d of legacy) byId.set(d._id, d);
+    return [...byId.values()]
+      .sort((a, b) => b.updatedAt - a.updatedAt)
+      .slice(0, 200)
+      .map((r) => ({
+        _id: r._id,
+        _creationTime: r._creationTime,
+        title: r.title,
+        updatedAt: r.updatedAt,
+        workspaceId: r.workspaceId,
+      }));
   },
 });
 
@@ -79,25 +148,59 @@ export const get = query({
     const userId = await getAuthUserId(ctx);
     if (userId === null) return null;
     const doc = await ctx.db.get(id);
-    if (doc === null || doc.userId !== userId) return null;
+    if (doc === null) return null;
+    // Legacy docs without a workspaceId only return to their creator.
+    if (doc.workspaceId === undefined) {
+      if (doc.userId !== userId) return null;
+      return {
+        _id: doc._id,
+        _creationTime: doc._creationTime,
+        title: doc.title,
+        contentJson: doc.contentJson,
+        updatedAt: doc.updatedAt,
+        workspaceId: doc.workspaceId,
+        // Legacy behaviour: sole owner is effectively admin of the doc.
+        role: "admin" as const,
+      };
+    }
+    const membership = await getMembership(ctx, doc.workspaceId, userId);
+    if (membership === null) return null;
     return {
       _id: doc._id,
       _creationTime: doc._creationTime,
       title: doc.title,
       contentJson: doc.contentJson,
       updatedAt: doc.updatedAt,
+      workspaceId: doc.workspaceId,
+      role: membership.role,
     };
   },
 });
 
 export const create = mutation({
-  args: { title: v.optional(v.string()) },
+  args: {
+    title: v.optional(v.string()),
+    // Explicit workspace target for future multi-workspace UI. When
+    // omitted, we drop the doc into the caller's personal workspace,
+    // creating it (and backfilling any legacy docs) on the way in.
+    workspaceId: v.optional(v.id("workspaces")),
+  },
   returns: v.id("documents"),
-  handler: async (ctx, { title }) => {
+  handler: async (ctx, { title, workspaceId: requested }) => {
     const userId = await requireUser(ctx);
+    let workspaceId: Id<"workspaces">;
+    if (requested !== undefined) {
+      // Must be an editor+ in the target workspace to create documents.
+      await requireWorkspaceRole(ctx, requested, "editor");
+      workspaceId = requested;
+    } else {
+      const personal = await ensurePersonalWorkspace(ctx, userId);
+      workspaceId = personal._id;
+    }
     const now = Date.now();
     return await ctx.db.insert("documents", {
       userId,
+      workspaceId,
       title: title?.trim() || "Untitled",
       contentJson: EMPTY_DOC,
       updatedAt: now,
@@ -113,7 +216,7 @@ export const updateContent = mutation({
   },
   returns: v.null(),
   handler: async (ctx, { id, title, contentJson }) => {
-    const doc = await loadOwned(ctx, id);
+    const doc = await loadDocumentWithRole(ctx, id, "editor");
     // Take an autosnapshot BEFORE patching so the version captures the
     // "old" state (i.e. restoring the version rolls back to what the
     // doc looked like before this edit). Throttled inside the helper.
@@ -139,7 +242,9 @@ export const remove = mutation({
   args: { id: v.id("documents") },
   returns: v.null(),
   handler: async (ctx, { id }) => {
-    const doc = await loadOwned(ctx, id);
+    // Only editors and admins can delete. Viewers get a "Not authorized"
+    // instead of silently succeeding on a doc they can't manage.
+    const doc = await loadDocumentWithRole(ctx, id, "editor");
     // Clean up dependent version rows first so we don't orphan them.
     await deleteAllVersions(ctx, doc._id);
     await ctx.db.delete(doc._id);

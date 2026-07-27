@@ -9,6 +9,7 @@ import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { UsageCard } from "@/components/dashboard/usage-card";
 import { Button } from "@/components/ui/button";
+import { useUIStore } from "@/stores/ui";
 
 export default function DashboardPage() {
   const router = useRouter();
@@ -17,6 +18,7 @@ export default function DashboardPage() {
   const isAdmin = useQuery(api.admin.isCurrentUserAdmin);
   const documents = useQuery(api.documents.list);
   const createDoc = useMutation(api.documents.create);
+  const activeWorkspaceId = useUIStore((s) => s.activeWorkspaceId);
   const [creating, setCreating] = useState(false);
   const redirectedRef = useRef(false);
 
@@ -38,7 +40,9 @@ export default function DashboardPage() {
   const onCreate = async () => {
     setCreating(true);
     try {
-      const id = await createDoc({});
+      const id = await createDoc(
+        activeWorkspaceId ? { workspaceId: activeWorkspaceId } : {},
+      );
       router.push(`/dashboard/documents/${id}`);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Could not create.");
