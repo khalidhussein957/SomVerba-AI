@@ -249,6 +249,145 @@ export default defineSchema({
     .index("by_file", ["fileId"])
     .index("by_doi", ["doi"]),
 
+  // Academic writing projects. A project is a workspace-scoped
+  // container that holds:
+  //   - the writer's role/level/field context (used by AI prompts)
+  //   - the research plan (title, questions, objectives, hypothesis)
+  //   - requirements (target word count, required sources, sections)
+  //   - guidelines (university / supervisor / custom AI instructions)
+  //   - a link to the document being written (documentId)
+  //
+  // Every field except `title` is optional so users can create a
+  // project stub and fill it in over time.
+  academicProjects: defineTable({
+    workspaceId: v.id("workspaces"),
+    userId: v.id("users"), // owner (creator)
+    // Link to the actual document being written. Set once the user
+    // starts drafting; the AI outline generator populates it.
+    documentId: v.optional(v.id("documents")),
+    title: v.string(),
+    status: v.union(
+      v.literal("draft"),
+      v.literal("in-progress"),
+      v.literal("review"),
+      v.literal("complete"),
+      v.literal("archived"),
+    ),
+
+    // Role + academic context (feeds every AI action for this project).
+    role: v.optional(v.string()),
+    academicLevel: v.optional(
+      v.union(
+        v.literal("high-school"),
+        v.literal("undergrad"),
+        v.literal("masters"),
+        v.literal("phd"),
+        v.literal("professional"),
+      ),
+    ),
+    fieldOfStudy: v.optional(v.string()),
+    specialization: v.optional(v.string()),
+    researchInterests: v.optional(v.array(v.string())),
+
+    // Research design.
+    researchTopic: v.optional(v.string()),
+    researchQuestions: v.optional(v.array(v.string())),
+    researchObjectives: v.optional(v.array(v.string())),
+    researchHypothesis: v.optional(v.string()),
+    startDate: v.optional(v.number()),
+    endDate: v.optional(v.number()),
+    methodology: v.optional(v.string()),
+
+    // Requirements.
+    documentType: v.optional(v.string()),
+    targetWordCount: v.optional(v.number()),
+    requiredSourceCount: v.optional(v.number()),
+    sourceQualityNotes: v.optional(v.string()),
+    requiredSections: v.optional(v.array(v.string())),
+
+    // Instructions surfaced in the AI context preamble.
+    universityGuidelines: v.optional(v.string()),
+    supervisorInstructions: v.optional(v.string()),
+    customInstructions: v.optional(v.string()),
+
+    archivedAt: v.optional(v.number()),
+    updatedAt: v.number(),
+  })
+    .index("by_workspace_and_updated", ["workspaceId", "updatedAt"])
+    .index("by_user", ["userId"])
+    .index("by_document", ["documentId"]),
+
+  // A single project's outline. One row per logical section
+  // (Introduction, Literature Review, etc.); nested via optional
+  // parentId so users can express Chapter → Section trees.
+  outlineSections: defineTable({
+    projectId: v.id("academicProjects"),
+    workspaceId: v.id("workspaces"),
+    parentId: v.optional(v.id("outlineSections")),
+    order: v.number(),
+    title: v.string(),
+    objective: v.optional(v.string()),
+    targetWordCount: v.optional(v.number()),
+    // AI-drafted or user-drafted content for this section. Stored
+    // as plain text (Tiptap JSON goes into the parent document);
+    // the section text is the "scratch" the AI produces before the
+    // writer merges it into the main doc.
+    generatedText: v.optional(v.string()),
+    status: v.union(
+      v.literal("outline"),
+      v.literal("drafting"),
+      v.literal("drafted"),
+      v.literal("reviewed"),
+    ),
+    updatedAt: v.number(),
+  })
+    .index("by_project_and_order", ["projectId", "order"])
+    .index("by_parent_and_order", ["parentId", "order"]),
+
+  // Evidence graph: each row links a claim/passage in the project
+  // to a research source. The `role` field distinguishes support
+  // levels; the review analyzer flags claims with no evidence,
+  // conflicting evidence, or research gaps.
+  claimEvidence: defineTable({
+    projectId: v.id("academicProjects"),
+    workspaceId: v.id("workspaces"),
+    sectionId: v.optional(v.id("outlineSections")),
+    sourceId: v.id("researchSources"),
+    claim: v.string(),
+    role: v.union(
+      v.literal("supporting"),
+      v.literal("conflicting"),
+      v.literal("gap"),
+      v.literal("context"),
+    ),
+    quote: v.optional(v.string()),
+    page: v.optional(v.string()),
+    aiConfidence: v.optional(v.number()),
+    notes: v.optional(v.string()),
+  })
+    .index("by_project", ["projectId"])
+    .index("by_section", ["sectionId"])
+    .index("by_source", ["sourceId"]),
+
+  // Final AI-generated review report. One row per review pass;
+  // history is preserved so users can compare improvements over
+  // time. `dimensions` holds per-axis scores + findings.
+  projectReviews: defineTable({
+    projectId: v.id("academicProjects"),
+    workspaceId: v.id("workspaces"),
+    createdBy: v.id("users"),
+    overallScore: v.optional(v.number()),
+    dimensions: v.array(
+      v.object({
+        dimension: v.string(),
+        score: v.number(),
+        findings: v.array(v.string()),
+        suggestions: v.array(v.string()),
+      }),
+    ),
+    summary: v.string(),
+  }).index("by_project", ["projectId"]),
+
   // Bulk extracted text from user files. One row per chunk. The AI
   // context builder pulls from here (for text content) and from
   // researchSources (for citation metadata). Kept in a separate

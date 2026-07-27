@@ -1,0 +1,121 @@
+/**
+ * Pure JSON parsers for the AI project actions, extracted so they
+ * can be unit-tested without pulling in the "use node" module they
+ * originally lived in. Every parser strips optional ```json fences
+ * before decoding, throws on JSON.parse failure so the action's
+ * error handler runs, and clamps numeric fields to sane ranges.
+ */
+
+function stripFences(raw: string): string {
+  return raw
+    .replace(/^\s*```(?:json)?\s*/i, "")
+    .replace(/```\s*$/i, "")
+    .trim();
+}
+
+export function parseOutlineJson(raw: string): {
+  title: string;
+  objective?: string;
+  targetWordCount?: number;
+}[] {
+  let parsed: { sections?: unknown };
+  try {
+    parsed = JSON.parse(stripFences(raw)) as { sections?: unknown };
+  } catch {
+    throw new Error("Model returned invalid JSON for outline");
+  }
+  if (!Array.isArray(parsed.sections)) return [];
+  return parsed.sections
+    .filter(
+      (s): s is Record<string, unknown> => typeof s === "object" && s !== null,
+    )
+    .map((s) => ({
+      title: String(s.title ?? "").trim() || "Untitled section",
+      objective:
+        typeof s.objective === "string" && s.objective.trim().length > 0
+          ? s.objective.trim()
+          : undefined,
+      targetWordCount:
+        typeof s.targetWordCount === "number"
+          ? Math.max(0, Math.round(s.targetWordCount))
+          : undefined,
+    }));
+}
+
+export function parseEvidenceJson(raw: string): {
+  role: "supporting" | "conflicting" | "gap" | "context" | "unrelated";
+  confidence: number;
+  quote: string;
+  notes: string;
+} {
+  let parsed: Record<string, unknown>;
+  try {
+    parsed = JSON.parse(stripFences(raw)) as Record<string, unknown>;
+  } catch {
+    throw new Error("Model returned invalid JSON for evidence");
+  }
+  const role = String(parsed.role ?? "unrelated");
+  const validRoles = new Set([
+    "supporting",
+    "conflicting",
+    "gap",
+    "context",
+    "unrelated",
+  ]);
+  const cleanRole = (validRoles.has(role) ? role : "unrelated") as
+    | "supporting"
+    | "conflicting"
+    | "gap"
+    | "context"
+    | "unrelated";
+  return {
+    role: cleanRole,
+    confidence:
+      typeof parsed.confidence === "number"
+        ? Math.max(0, Math.min(1, parsed.confidence))
+        : 0.5,
+    quote: String(parsed.quote ?? "").slice(0, 300),
+    notes: String(parsed.notes ?? ""),
+  };
+}
+
+export function parseReviewJson(raw: string): {
+  overallScore: number;
+  summary: string;
+  dimensions: {
+    dimension: string;
+    score: number;
+    findings: string[];
+    suggestions: string[];
+  }[];
+} {
+  let parsed: Record<string, unknown>;
+  try {
+    parsed = JSON.parse(stripFences(raw)) as Record<string, unknown>;
+  } catch {
+    throw new Error("Model returned invalid JSON for review");
+  }
+  const dimensionsRaw = Array.isArray(parsed.dimensions)
+    ? (parsed.dimensions as Record<string, unknown>[])
+    : [];
+  const dimensions = dimensionsRaw.map((d) => ({
+    dimension: String(d.dimension ?? "unknown"),
+    score:
+      typeof d.score === "number" ? Math.max(0, Math.min(10, d.score)) : 0,
+    findings: Array.isArray(d.findings)
+      ? d.findings.map((f) => String(f))
+      : [],
+    suggestions: Array.isArray(d.suggestions)
+      ? d.suggestions.map((s) => String(s))
+      : [],
+  }));
+  return {
+    overallScore:
+      typeof parsed.overallScore === "number"
+        ? Math.max(0, Math.min(10, parsed.overallScore))
+        : dimensions.reduce((a, d) => a + d.score, 0) /
+          Math.max(1, dimensions.length),
+    summary: String(parsed.summary ?? ""),
+    dimensions,
+  };
+}

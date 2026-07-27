@@ -1,0 +1,502 @@
+import { getAuthUserId } from "@convex-dev/auth/server";
+import { v } from "convex/values";
+import type { Doc, Id } from "./_generated/dataModel";
+import {
+  mutation,
+  query,
+  type MutationCtx,
+  type QueryCtx,
+} from "./_generated/server";
+import { getMembership, roleAtLeast } from "./workspaces";
+
+/**
+ * Academic writing projects. Ownership follows workspace RBAC:
+ * viewers can list + get, editors can create/update, admins can
+ * delete. Every project ties back to a workspace so the AI context
+ * builder can inherit workspace-level prompts.
+ *
+ * Config fields (role, level, field, questions, requirements, etc.)
+ * are all optional so users can create a project stub and fill it
+ * in over time. The `status` state machine follows draft → in-progress
+ * → review → complete, with `archived` as a lateral state that hides
+ * the project from the main list.
+ */
+
+const academicLevel = v.union(
+  v.literal("high-school"),
+  v.literal("undergrad"),
+  v.literal("masters"),
+  v.literal("phd"),
+  v.literal("professional"),
+);
+
+const status = v.union(
+  v.literal("draft"),
+  v.literal("in-progress"),
+  v.literal("review"),
+  v.literal("complete"),
+  v.literal("archived"),
+);
+
+const projectShape = v.object({
+  _id: v.id("academicProjects"),
+  _creationTime: v.number(),
+  workspaceId: v.id("workspaces"),
+  userId: v.id("users"),
+  documentId: v.optional(v.id("documents")),
+  title: v.string(),
+  status,
+  role: v.optional(v.string()),
+  academicLevel: v.optional(academicLevel),
+  fieldOfStudy: v.optional(v.string()),
+  specialization: v.optional(v.string()),
+  researchInterests: v.optional(v.array(v.string())),
+  researchTopic: v.optional(v.string()),
+  researchQuestions: v.optional(v.array(v.string())),
+  researchObjectives: v.optional(v.array(v.string())),
+  researchHypothesis: v.optional(v.string()),
+  startDate: v.optional(v.number()),
+  endDate: v.optional(v.number()),
+  methodology: v.optional(v.string()),
+  documentType: v.optional(v.string()),
+  targetWordCount: v.optional(v.number()),
+  requiredSourceCount: v.optional(v.number()),
+  sourceQualityNotes: v.optional(v.string()),
+  requiredSections: v.optional(v.array(v.string())),
+  universityGuidelines: v.optional(v.string()),
+  supervisorInstructions: v.optional(v.string()),
+  customInstructions: v.optional(v.string()),
+  archivedAt: v.optional(v.number()),
+  updatedAt: v.number(),
+});
+
+async function requireWorkspace(
+  ctx: QueryCtx | MutationCtx,
+  workspaceId: Id<"workspaces">,
+  minimum: "viewer" | "editor" | "admin",
+): Promise<Id<"users">> {
+  const userId = await getAuthUserId(ctx);
+  if (userId === null) throw new Error("Not authenticated");
+  const membership = await getMembership(ctx, workspaceId, userId);
+  if (membership === null) throw new Error("Not authorized");
+  if (!roleAtLeast(membership.role, minimum)) {
+    throw new Error(`Requires ${minimum} role`);
+  }
+  return userId;
+}
+
+async function requireProjectAccess(
+  ctx: QueryCtx | MutationCtx,
+  projectId: Id<"academicProjects">,
+  minimum: "viewer" | "editor" | "admin",
+): Promise<{ project: Doc<"academicProjects">; userId: Id<"users"> }> {
+  const project = await ctx.db.get(projectId);
+  if (project === null) throw new Error("Project not found");
+  const userId = await requireWorkspace(ctx, project.workspaceId, minimum);
+  return { project, userId };
+}
+
+export { requireProjectAccess };
+
+// ─── Queries ────────────────────────────────────────────────────────
+
+export const listForWorkspace = query({
+  args: {
+    workspaceId: v.id("workspaces"),
+    includeArchived: v.optional(v.boolean()),
+  },
+  returns: v.array(projectShape),
+  handler: async (ctx, { workspaceId, includeArchived }) => {
+    await requireWorkspace(ctx, workspaceId, "viewer");
+    const rows = await ctx.db
+      .query("academicProjects")
+      .withIndex("by_workspace_and_updated", (q) =>
+        q.eq("workspaceId", workspaceId),
+      )
+      .order("desc")
+      .take(200);
+    const filtered = includeArchived
+      ? rows
+      : rows.filter((r) => r.status !== "archived");
+    return filtered.map(reshape);
+  },
+});
+
+export const get = query({
+  args: { projectId: v.id("academicProjects") },
+  returns: v.union(v.null(), projectShape),
+  handler: async (ctx, { projectId }) => {
+    const project = await ctx.db.get(projectId);
+    if (project === null) return null;
+    const userId = await getAuthUserId(ctx);
+    if (userId === null) return null;
+    const membership = await getMembership(
+      ctx,
+      project.workspaceId,
+      userId,
+    );
+    if (membership === null) return null;
+    return reshape(project);
+  },
+});
+
+function reshape(project: Doc<"academicProjects">) {
+  return {
+    _id: project._id,
+    _creationTime: project._creationTime,
+    workspaceId: project.workspaceId,
+    userId: project.userId,
+    documentId: project.documentId,
+    title: project.title,
+    status: project.status,
+    role: project.role,
+    academicLevel: project.academicLevel,
+    fieldOfStudy: project.fieldOfStudy,
+    specialization: project.specialization,
+    researchInterests: project.researchInterests,
+    researchTopic: project.researchTopic,
+    researchQuestions: project.researchQuestions,
+    researchObjectives: project.researchObjectives,
+    researchHypothesis: project.researchHypothesis,
+    startDate: project.startDate,
+    endDate: project.endDate,
+    methodology: project.methodology,
+    documentType: project.documentType,
+    targetWordCount: project.targetWordCount,
+    requiredSourceCount: project.requiredSourceCount,
+    sourceQualityNotes: project.sourceQualityNotes,
+    requiredSections: project.requiredSections,
+    universityGuidelines: project.universityGuidelines,
+    supervisorInstructions: project.supervisorInstructions,
+    customInstructions: project.customInstructions,
+    archivedAt: project.archivedAt,
+    updatedAt: project.updatedAt,
+  };
+}
+
+// ─── Mutations ──────────────────────────────────────────────────────
+
+/**
+ * Create a project stub. Only `workspaceId` + `title` required; the
+ * rest gets filled in via `update`. Auto-creates a companion
+ * document that the editor + outline generator write into.
+ */
+export const create = mutation({
+  args: {
+    workspaceId: v.id("workspaces"),
+    title: v.string(),
+  },
+  returns: v.id("academicProjects"),
+  handler: async (ctx, { workspaceId, title }) => {
+    const userId = await requireWorkspace(ctx, workspaceId, "editor");
+    const trimmed = title.trim() || "Untitled project";
+    // Create a companion document so the writer has somewhere to
+    // draft immediately. The outline generator populates its
+    // content later.
+    const documentId = await ctx.db.insert("documents", {
+      userId,
+      workspaceId,
+      title: trimmed,
+      contentJson: JSON.stringify({
+        type: "doc",
+        content: [{ type: "paragraph" }],
+      }),
+      updatedAt: Date.now(),
+    });
+    const now = Date.now();
+    return await ctx.db.insert("academicProjects", {
+      workspaceId,
+      userId,
+      documentId,
+      title: trimmed,
+      status: "draft",
+      updatedAt: now,
+    });
+  },
+});
+
+const updateArgs = {
+  projectId: v.id("academicProjects"),
+  patch: v.object({
+    title: v.optional(v.string()),
+    status: v.optional(status),
+    role: v.optional(v.union(v.string(), v.null())),
+    academicLevel: v.optional(v.union(academicLevel, v.null())),
+    fieldOfStudy: v.optional(v.union(v.string(), v.null())),
+    specialization: v.optional(v.union(v.string(), v.null())),
+    researchInterests: v.optional(v.union(v.array(v.string()), v.null())),
+    researchTopic: v.optional(v.union(v.string(), v.null())),
+    researchQuestions: v.optional(v.union(v.array(v.string()), v.null())),
+    researchObjectives: v.optional(v.union(v.array(v.string()), v.null())),
+    researchHypothesis: v.optional(v.union(v.string(), v.null())),
+    startDate: v.optional(v.union(v.number(), v.null())),
+    endDate: v.optional(v.union(v.number(), v.null())),
+    methodology: v.optional(v.union(v.string(), v.null())),
+    documentType: v.optional(v.union(v.string(), v.null())),
+    targetWordCount: v.optional(v.union(v.number(), v.null())),
+    requiredSourceCount: v.optional(v.union(v.number(), v.null())),
+    sourceQualityNotes: v.optional(v.union(v.string(), v.null())),
+    requiredSections: v.optional(v.union(v.array(v.string()), v.null())),
+    universityGuidelines: v.optional(v.union(v.string(), v.null())),
+    supervisorInstructions: v.optional(v.union(v.string(), v.null())),
+    customInstructions: v.optional(v.union(v.string(), v.null())),
+  }),
+};
+
+/**
+ * PATCH-style update. Absent fields keep their values; explicit
+ * null clears them. Empty strings are treated as unset.
+ */
+export const update = mutation({
+  args: updateArgs,
+  returns: v.null(),
+  handler: async (ctx, { projectId, patch }) => {
+    const { project } = await requireProjectAccess(ctx, projectId, "editor");
+    // Build the DB patch, resolving null / "" → undefined.
+    const dbPatch: Record<string, unknown> = { updatedAt: Date.now() };
+    for (const [key, raw] of Object.entries(patch)) {
+      if (raw === undefined) continue;
+      if (raw === null) {
+        dbPatch[key] = undefined;
+      } else if (typeof raw === "string") {
+        const trimmed = raw.trim();
+        dbPatch[key] = trimmed.length === 0 ? undefined : trimmed;
+      } else if (Array.isArray(raw)) {
+        dbPatch[key] = raw.length === 0 ? undefined : raw;
+      } else {
+        dbPatch[key] = raw;
+      }
+    }
+    // Keep companion document title in sync when the project renames.
+    if (
+      typeof patch.title === "string" &&
+      patch.title.trim().length > 0 &&
+      project.documentId
+    ) {
+      await ctx.db.patch(project.documentId, {
+        title: patch.title.trim(),
+        updatedAt: Date.now(),
+      });
+    }
+    await ctx.db.patch(project._id, dbPatch);
+    return null;
+  },
+});
+
+/**
+ * Archive vs delete: archive is a soft toggle (`status: "archived"`
+ * + `archivedAt` set), preserving the project in the DB. Delete is
+ * a hard cascade removing outlines, evidence, reviews, and the
+ * companion document.
+ */
+export const archive = mutation({
+  args: {
+    projectId: v.id("academicProjects"),
+    archived: v.boolean(),
+  },
+  returns: v.null(),
+  handler: async (ctx, { projectId, archived }) => {
+    const { project } = await requireProjectAccess(ctx, projectId, "editor");
+    await ctx.db.patch(project._id, {
+      status: archived ? "archived" : "draft",
+      archivedAt: archived ? Date.now() : undefined,
+      updatedAt: Date.now(),
+    });
+    return null;
+  },
+});
+
+export const remove = mutation({
+  args: { projectId: v.id("academicProjects") },
+  returns: v.null(),
+  handler: async (ctx, { projectId }) => {
+    const { project } = await requireProjectAccess(ctx, projectId, "editor");
+    // Cascade: outline sections, evidence rows, review history.
+    // Companion document goes too — it was created by this project.
+    const sections = await ctx.db
+      .query("outlineSections")
+      .withIndex("by_project_and_order", (q) =>
+        q.eq("projectId", project._id),
+      )
+      .collect();
+    for (const s of sections) await ctx.db.delete(s._id);
+    const evidence = await ctx.db
+      .query("claimEvidence")
+      .withIndex("by_project", (q) => q.eq("projectId", project._id))
+      .collect();
+    for (const e of evidence) await ctx.db.delete(e._id);
+    const reviews = await ctx.db
+      .query("projectReviews")
+      .withIndex("by_project", (q) => q.eq("projectId", project._id))
+      .collect();
+    for (const r of reviews) await ctx.db.delete(r._id);
+    if (project.documentId) {
+      // documents.remove handles versions cascade; do it inline here
+      // instead of a runMutation to keep this transactional.
+      const doc = await ctx.db.get(project.documentId);
+      if (doc !== null) {
+        const versions = await ctx.db
+          .query("versions")
+          .withIndex("by_document", (q) => q.eq("documentId", doc._id))
+          .collect();
+        for (const v of versions) await ctx.db.delete(v._id);
+        await ctx.db.delete(doc._id);
+      }
+    }
+    await ctx.db.delete(project._id);
+    return null;
+  },
+});
+
+/**
+ * Duplicate a project: copies every field except title (gets
+ * "(copy)" appended) and creates a fresh companion document. The
+ * new project starts in `draft` status regardless of the source's
+ * status. Outline sections copy over; evidence + reviews do not.
+ */
+export const duplicate = mutation({
+  args: { projectId: v.id("academicProjects") },
+  returns: v.id("academicProjects"),
+  handler: async (ctx, { projectId }) => {
+    const { project, userId } = await requireProjectAccess(
+      ctx,
+      projectId,
+      "editor",
+    );
+    const newDocumentId = await ctx.db.insert("documents", {
+      userId,
+      workspaceId: project.workspaceId,
+      title: `${project.title} (copy)`,
+      contentJson: JSON.stringify({
+        type: "doc",
+        content: [{ type: "paragraph" }],
+      }),
+      updatedAt: Date.now(),
+    });
+    const now = Date.now();
+    const {
+      _id: _ignoreId,
+      _creationTime: _ignoreTime,
+      documentId: _ignoreDoc,
+      archivedAt: _ignoreArchivedAt,
+      title,
+      status: _ignoreStatus,
+      updatedAt: _ignoreUpdated,
+      ...rest
+    } = project;
+    void _ignoreId;
+    void _ignoreTime;
+    void _ignoreDoc;
+    void _ignoreArchivedAt;
+    void _ignoreStatus;
+    void _ignoreUpdated;
+    const newProjectId = await ctx.db.insert("academicProjects", {
+      ...rest,
+      title: `${title} (copy)`,
+      documentId: newDocumentId,
+      status: "draft",
+      updatedAt: now,
+    });
+    // Copy outline sections. IDs change; parentId links are rebuilt
+    // via a source→copy map.
+    const sections = await ctx.db
+      .query("outlineSections")
+      .withIndex("by_project_and_order", (q) =>
+        q.eq("projectId", project._id),
+      )
+      .collect();
+    const idMap = new Map<
+      Id<"outlineSections">,
+      Id<"outlineSections">
+    >();
+    for (const s of sections) {
+      const newId = await ctx.db.insert("outlineSections", {
+        projectId: newProjectId,
+        workspaceId: project.workspaceId,
+        order: s.order,
+        title: s.title,
+        objective: s.objective,
+        targetWordCount: s.targetWordCount,
+        generatedText: undefined, // fresh draft
+        status: "outline",
+        updatedAt: now,
+        // parentId patched in the second pass once we know all new ids.
+      });
+      idMap.set(s._id, newId);
+    }
+    for (const s of sections) {
+      if (s.parentId === undefined) continue;
+      const newParentId = idMap.get(s.parentId);
+      const newSectionId = idMap.get(s._id);
+      if (newParentId !== undefined && newSectionId !== undefined) {
+        await ctx.db.patch(newSectionId, { parentId: newParentId });
+      }
+    }
+    return newProjectId;
+  },
+});
+
+/**
+ * Project progress: fraction of outline sections marked `drafted`
+ * or `reviewed`, plus rolled-up word count vs target. Used by the
+ * project dashboard cards.
+ */
+export const progress = query({
+  args: { projectId: v.id("academicProjects") },
+  returns: v.union(
+    v.null(),
+    v.object({
+      totalSections: v.number(),
+      draftedSections: v.number(),
+      reviewedSections: v.number(),
+      totalWords: v.number(),
+      targetWordCount: v.optional(v.number()),
+      sourceCount: v.number(),
+      requiredSourceCount: v.optional(v.number()),
+    }),
+  ),
+  handler: async (ctx, { projectId }) => {
+    const project = await ctx.db.get(projectId);
+    if (project === null) return null;
+    const userId = await getAuthUserId(ctx);
+    if (userId === null) return null;
+    const membership = await getMembership(
+      ctx,
+      project.workspaceId,
+      userId,
+    );
+    if (membership === null) return null;
+    const sections = await ctx.db
+      .query("outlineSections")
+      .withIndex("by_project_and_order", (q) => q.eq("projectId", projectId))
+      .collect();
+    const drafted = sections.filter(
+      (s) => s.status === "drafted" || s.status === "reviewed",
+    ).length;
+    const reviewed = sections.filter((s) => s.status === "reviewed").length;
+    // Word count from generated section text as a proxy — the main
+    // doc might be edited independently but the section drafts are
+    // the AI's contribution and where the target-tracking is anchored.
+    const totalWords = sections.reduce((acc, s) => {
+      const t = s.generatedText ?? "";
+      return acc + (t.trim().length === 0 ? 0 : t.trim().split(/\s+/).length);
+    }, 0);
+    // Sources: count researchSources in the workspace since sources
+    // are workspace-scoped rather than project-scoped.
+    const sources = await ctx.db
+      .query("researchSources")
+      .withIndex("by_workspace", (q) =>
+        q.eq("workspaceId", project.workspaceId),
+      )
+      .take(500);
+    return {
+      totalSections: sections.length,
+      draftedSections: drafted,
+      reviewedSections: reviewed,
+      totalWords,
+      targetWordCount: project.targetWordCount,
+      sourceCount: sources.length,
+      requiredSourceCount: project.requiredSourceCount,
+    };
+  },
+});
