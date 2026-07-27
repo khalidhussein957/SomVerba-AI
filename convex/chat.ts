@@ -83,7 +83,7 @@ export const listMessages = query({
     await loadOwnedConversation(ctx, conversationId);
     const rows = await ctx.db
       .query("chatMessages")
-      .withIndex("by_conversation_and_time", (q) =>
+      .withIndex("by_conversation", (q) =>
         q.eq("conversationId", conversationId),
       )
       .order("asc")
@@ -233,7 +233,7 @@ export const listMessagesForAction = internalQuery({
     if (conv.userId !== userId) throw new Error("Not authorized");
     const rows = await ctx.db
       .query("chatMessages")
-      .withIndex("by_conversation_and_time", (q) =>
+      .withIndex("by_conversation", (q) =>
         q.eq("conversationId", conversationId),
       )
       .order("asc")

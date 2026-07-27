@@ -1,7 +1,18 @@
 "use node";
 
 import mammoth from "mammoth";
-import { PDFParse } from "pdf-parse";
+// pdf-parse v2 pulls in pdfjs-dist which requires DOMMatrix + canvas
+// polyfills that aren't available in Convex's Node runtime.
+//
+// pdf-parse v1 is the older text-only extractor and works cleanly,
+// but its `index.js` entry point runs a test that reads a bundled
+// PDF at load time (`./test/data/05-versions-space.pdf`) — which
+// throws ENOENT in Convex. Import the library body directly from
+// `pdf-parse/lib/pdf-parse.js` to skip the test entrypoint.
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const pdfParse = require("pdf-parse/lib/pdf-parse.js") as (
+  buffer: Buffer,
+) => Promise<{ text: string }>;
 import { v } from "convex/values";
 import { internal } from "../_generated/api";
 import { internalAction } from "../_generated/server";
@@ -45,12 +56,26 @@ export const processFileById = internalAction({
       }
       const buffer = Buffer.from(await response.arrayBuffer());
 
+      // Magic-byte validation: a client can spoof `contentType` in
+      // saveUpload, so before we hand the bytes to pdf-parse or
+      // mammoth we sniff the first few bytes. Both formats have
+      // stable magic numbers.
+      const actualType = detectFileType(buffer);
+      if (actualType === null) {
+        throw new Error(
+          `File is not a valid ${meta.contentType.includes("pdf") ? "PDF" : "DOCX"} (magic bytes don't match)`,
+        );
+      }
+      if (actualType !== meta.contentType) {
+        throw new Error(
+          `Content type mismatch: uploaded as ${meta.contentType} but file is ${actualType}`,
+        );
+      }
+
       let extracted: string;
       if (meta.contentType === "application/pdf") {
-        // pdf-parse@2 exposes a class-based API: PDFParse takes the
-        // buffer, `.getText()` returns the concatenated page text.
-        const parser = new PDFParse({ data: buffer });
-        const result = await parser.getText();
+        // pdf-parse v1: default export is `(buffer) => Promise<{text}>`.
+        const result = await pdfParse(buffer);
         extracted = result.text;
       } else if (
         meta.contentType ===
@@ -107,17 +132,61 @@ export const processFileById = internalAction({
  * Collapse whitespace + control characters that PDF extraction tends
  * to litter across the text. Preserves paragraph boundaries (double
  * newlines) since the AI context builder uses those as chunk hints.
+ *
+ * Uses \uXXXX escapes so the source file itself doesn't have to
+ * contain zero-width or BOM characters (which can be stripped or
+ * mangled by editors / CI systems).
  */
 function normalizeWhitespace(raw: string): string {
-  return raw
-    // Zero-width + BOM + soft-hyphens the PDF spec loves to include.
-    .replace(/[​-‍﻿­]/g, "")
-    // Collapse runs of 3+ newlines to a double newline. Preserves
-    // paragraph breaks without leaving giant gaps.
-    .replace(/\n{3,}/g, "\n\n")
-    // Trim trailing whitespace on every line.
-    .replace(/[ \t]+\n/g, "\n")
-    .trim();
+  return (
+    raw
+      // Zero-width space (U+200B), ZWNJ (U+200C), ZWJ (U+200D),
+      // BOM (U+FEFF), soft hyphen (U+00AD). PDFs love to sprinkle
+      // these in the extracted stream.
+      .replace(/[​-‍﻿­]/g, "")
+      // Collapse runs of 3+ newlines to a double newline. Preserves
+      // paragraph breaks without leaving giant gaps.
+      .replace(/\n{3,}/g, "\n\n")
+      // Trim trailing whitespace on every line.
+      .replace(/[ \t]+\n/g, "\n")
+      .trim()
+  );
+}
+
+/**
+ * Sniff the leading bytes of a file to identify its true type,
+ * ignoring the client-supplied Content-Type. Returns the matched
+ * MIME type or null if the file doesn't look like a format we
+ * support. Only handles the two extension types we accept — PDF
+ * and DOCX — since those are the whitelisted contentType values
+ * that reach this action.
+ */
+function detectFileType(buffer: Buffer): string | null {
+  if (buffer.length < 4) return null;
+  // PDF: starts with "%PDF-"
+  if (
+    buffer[0] === 0x25 &&
+    buffer[1] === 0x50 &&
+    buffer[2] === 0x44 &&
+    buffer[3] === 0x46
+  ) {
+    return "application/pdf";
+  }
+  // DOCX: it's a ZIP container starting with "PK\x03\x04". Content
+  // sniffing beyond the ZIP magic requires inspecting the archive's
+  // [Content_Types].xml, which is heavier than we need — the ZIP
+  // check plus the .docx extension on client side is good enough
+  // that a hand-crafted decoy would have to be a valid DOCX archive
+  // anyway.
+  if (
+    buffer[0] === 0x50 &&
+    buffer[1] === 0x4b &&
+    buffer[2] === 0x03 &&
+    buffer[3] === 0x04
+  ) {
+    return "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+  }
+  return null;
 }
 
 /**

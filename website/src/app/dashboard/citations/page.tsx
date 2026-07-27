@@ -135,16 +135,13 @@ function CitationsList({
                     [{i + 1}]
                   </span>
                 )}
-                <span dangerouslySetInnerHTML={{ __html: markdownItalics(r.bibliography) }} />
+                {renderItalics(r.bibliography)}
               </p>
               <Button
                 variant="ghost"
                 size="icon-sm"
                 aria-label="Copy entry"
-                onClick={() => {
-                  navigator.clipboard.writeText(r.bibliography);
-                  toast.success("Copied.");
-                }}
+                onClick={() => void copyRich(r.bibliography)}
               >
                 <Copy className="size-3.5" />
               </Button>
@@ -269,10 +266,70 @@ function AuditSection({
 }
 
 /**
- * Tiny markdown→HTML shim just for *italics* — our formatters emit
- * `*Journal Name*` for italicised journal + title runs, and we let
- * the browser render them as <em> without pulling in a full parser.
+ * Render a formatter string (which uses `*…*` for italicised
+ * journal / title runs) as a safe React node tree. Text outside
+ * the italic runs is emitted as plain strings — never
+ * dangerouslySetInnerHTML — so a malicious source title can't
+ * inject HTML/scripts. React handles the escaping automatically.
  */
-function markdownItalics(s: string): string {
-  return s.replace(/\*([^*]+)\*/g, "<em>$1</em>");
+function renderItalics(s: string): React.ReactNode {
+  const parts: React.ReactNode[] = [];
+  let cursor = 0;
+  const re = /\*([^*]+)\*/g;
+  let m: RegExpExecArray | null;
+  let idx = 0;
+  while ((m = re.exec(s)) !== null) {
+    if (m.index > cursor) parts.push(s.slice(cursor, m.index));
+    parts.push(<em key={idx++}>{m[1]}</em>);
+    cursor = m.index + m[0].length;
+  }
+  if (cursor < s.length) parts.push(s.slice(cursor));
+  return parts;
+}
+
+/**
+ * Copy a formatter string to the clipboard as both rich HTML
+ * (`*…*` → `<em>`, everything else escaped) AND plain text
+ * (asterisks stripped so pasting into a plain-text field looks
+ * natural). Falls back to plain-text write if the Clipboard API
+ * doesn't support rich payloads (e.g. Safari, older Firefox).
+ */
+async function copyRich(s: string): Promise<void> {
+  const plain = s.replace(/\*([^*]+)\*/g, "$1");
+  const html = s.replace(/[&<>"']/g, (ch) => {
+    switch (ch) {
+      case "&":
+        return "&amp;";
+      case "<":
+        return "&lt;";
+      case ">":
+        return "&gt;";
+      case '"':
+        return "&quot;";
+      case "'":
+        return "&#39;";
+      default:
+        return ch;
+    }
+  }).replace(/\*([^*]+)\*/g, "<em>$1</em>");
+  try {
+    if (
+      typeof ClipboardItem !== "undefined" &&
+      navigator.clipboard.write
+    ) {
+      await navigator.clipboard.write([
+        new ClipboardItem({
+          "text/html": new Blob([html], { type: "text/html" }),
+          "text/plain": new Blob([plain], { type: "text/plain" }),
+        }),
+      ]);
+    } else {
+      await navigator.clipboard.writeText(plain);
+    }
+    toast.success("Copied.");
+  } catch {
+    // Even the fallback write can fail behind restrictive permissions.
+    await navigator.clipboard.writeText(plain).catch(() => {});
+    toast.success("Copied.");
+  }
 }

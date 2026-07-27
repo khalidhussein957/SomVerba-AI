@@ -79,6 +79,8 @@ function FilesSection({ workspaceId }: { workspaceId: Id<"workspaces"> }) {
   const generateUploadUrl = useMutation(api.files.generateUploadUrl);
   const saveUpload = useMutation(api.files.saveUpload);
   const removeFile = useMutation(api.files.remove);
+  const retryFile = useMutation(api.files.retryProcessing);
+  const [retryingId, setRetryingId] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const [uploading, setUploading] = useState(false);
 
@@ -172,6 +174,32 @@ function FilesSection({ workspaceId }: { workspaceId: Id<"workspaces"> }) {
                   </p>
                 )}
               </div>
+              {f.processingStatus === "failed" && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={retryingId === f._id}
+                  onClick={async () => {
+                    setRetryingId(f._id);
+                    try {
+                      await retryFile({ fileId: f._id });
+                      toast.success("Retrying…");
+                    } catch (err) {
+                      toast.error(
+                        err instanceof Error ? err.message : "Retry failed.",
+                      );
+                    } finally {
+                      setRetryingId(null);
+                    }
+                  }}
+                >
+                  {retryingId === f._id ? (
+                    <Loader2 className="size-3.5 animate-spin" />
+                  ) : (
+                    "Retry"
+                  )}
+                </Button>
+              )}
               <Button
                 variant="ghost"
                 size="icon-sm"
@@ -218,7 +246,7 @@ function StatusBadge({
 
 function SearchSection({ workspaceId }: { workspaceId: Id<"workspaces"> }) {
   const search = useAction(api.ai.research.search);
-  const saveSource = useAction(api.ai.research.saveSource);
+  const saveSource = useMutation(api.researchSources.saveSearchResult);
   const [query, setQuery] = useState("");
   const [providers, setProviders] = useState<Provider[]>([
     "crossref",
@@ -246,14 +274,38 @@ function SearchSection({ workspaceId }: { workspaceId: Id<"workspaces"> }) {
       toast.error("Enter a query first.");
       return;
     }
+    // Parse + validate year filters before the round-trip. A bad
+    // input on either side used to sail through as NaN and get
+    // rejected server-side with an opaque "Invalid argument" error.
+    const parseYear = (raw: string): number | undefined => {
+      const trimmed = raw.trim();
+      if (trimmed.length === 0) return undefined;
+      const n = Number(trimmed);
+      if (!Number.isInteger(n) || n < 1000 || n > 3000) {
+        throw new Error(`"${trimmed}" isn't a valid year.`);
+      }
+      return n;
+    };
+    let yFrom: number | undefined;
+    let yTo: number | undefined;
+    try {
+      yFrom = parseYear(yearFrom);
+      yTo = parseYear(yearTo);
+      if (yFrom !== undefined && yTo !== undefined && yFrom > yTo) {
+        throw new Error("Year range is inverted.");
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Bad year filter.");
+      return;
+    }
     setBusy(true);
     setResults(null);
     try {
       const res = await search({
         query: q,
         providers,
-        yearFrom: yearFrom ? Number(yearFrom) : undefined,
-        yearTo: yearTo ? Number(yearTo) : undefined,
+        yearFrom: yFrom,
+        yearTo: yTo,
       });
       setResults(res);
       if (res.length === 0) toast.error("No matches.");
@@ -377,7 +429,17 @@ function SearchSection({ workspaceId }: { workspaceId: Id<"workspaces"> }) {
                     onClick={async () => {
                       setSaving(r.externalId);
                       try {
-                        await saveSource({ workspaceId, source: r });
+                        await saveSource({
+                          workspaceId,
+                          title: r.title,
+                          url: r.url,
+                          content: r.abstract ?? "",
+                          authors: r.authors,
+                          year: r.year,
+                          doi: r.doi,
+                          journal: r.journal,
+                          origin: r.provider,
+                        });
                         toast.success(`Saved: ${r.title}`);
                       } catch (err) {
                         toast.error(

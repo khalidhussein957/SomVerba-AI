@@ -10,6 +10,7 @@ import {
   type MutationCtx,
 } from "./_generated/server";
 import { getMembership, roleAtLeast } from "./workspaces";
+import { rateLimiter } from "./rateLimiter";
 
 /**
  * File uploads. Convex file storage holds the actual bytes; this
@@ -100,6 +101,10 @@ export const saveUpload = mutation({
   returns: v.id("files"),
   handler: async (ctx, args) => {
     const userId = await requireWorkspace(ctx, args.workspaceId, "editor");
+    // Per-user upload rate limit — token bucket sized so a normal
+    // dropzone-of-5 works but a runaway loop can't burn Node action
+    // budget with 200 concurrent extractions.
+    await rateLimiter.limit(ctx, "fileUpload", { key: userId, throws: true });
     if (!ALLOWED_TYPES.has(args.contentType)) {
       // Best-effort: try to reclaim the storage blob so a bad upload
       // doesn't leak a byte we'll never reference.
@@ -193,12 +198,60 @@ async function loadOwnedForRead(
   return file;
 }
 
+/**
+ * Manually re-run extraction on a file that failed (or is stuck in
+ * `pending` because the initial scheduler write dropped). Wipes any
+ * partial derived rows from the previous attempt so the extractor
+ * starts clean, then reschedules the action.
+ */
+export const retryProcessing = mutation({
+  args: { fileId: v.id("files") },
+  returns: v.null(),
+  handler: async (ctx, { fileId }) => {
+    const file = await ctx.db.get(fileId);
+    if (file === null) throw new Error("File not found");
+    await requireWorkspace(ctx, file.workspaceId, "editor");
+    if (file.processingStatus === "processing") {
+      throw new Error(
+        "Already processing. Wait for the current run to finish before retrying.",
+      );
+    }
+    // Clean up anything the previous attempt might have left behind.
+    const chunks = await ctx.db
+      .query("fileChunks")
+      .withIndex("by_file_and_chunk", (q) => q.eq("fileId", file._id))
+      .collect();
+    for (const c of chunks) await ctx.db.delete(c._id);
+    const sources = await ctx.db
+      .query("researchSources")
+      .withIndex("by_file", (q) => q.eq("fileId", file._id))
+      .collect();
+    for (const s of sources) await ctx.db.delete(s._id);
+    await ctx.db.patch(file._id, {
+      processingStatus: "pending",
+      errorMessage: undefined,
+      extractedChars: undefined,
+      sourceCount: undefined,
+      updatedAt: Date.now(),
+    });
+    await ctx.scheduler.runAfter(
+      0,
+      internal.ai.fileProcess.processFileById,
+      { fileId },
+    );
+    return null;
+  },
+});
+
 // ─── Delete ─────────────────────────────────────────────────────────
 
 /**
- * Delete the file + its storage blob + every researchSource row we
- * derived from it. Editor+ can delete anyone's file in their
- * workspace (workspace ownership over strict user ownership).
+ * Delete the file + its storage blob + every derived row. All DB
+ * deletes happen inside the same mutation so partial-failure states
+ * are impossible — either the whole cascade lands or none of it
+ * does. Storage-blob deletion is best-effort at the end (the row
+ * is authoritative; a leaked blob is a small cleanup, a stuck row
+ * is a real bug).
  */
 export const remove = mutation({
   args: { fileId: v.id("files") },
@@ -207,18 +260,25 @@ export const remove = mutation({
     const file = await ctx.db.get(fileId);
     if (file === null) throw new Error("File not found");
     await requireWorkspace(ctx, file.workspaceId, "editor");
-    // Cascade: delete researchSources derived from this file.
-    const derived = await ctx.db
+    // Chunks first (the biggest table), then metadata rows, then the
+    // file row itself. All deletes go through the same mutation so
+    // they commit atomically.
+    const chunks = await ctx.db
+      .query("fileChunks")
+      .withIndex("by_file_and_chunk", (q) => q.eq("fileId", file._id))
+      .collect();
+    for (const c of chunks) await ctx.db.delete(c._id);
+    const sources = await ctx.db
       .query("researchSources")
       .withIndex("by_file", (q) => q.eq("fileId", file._id))
       .collect();
-    for (const s of derived) await ctx.db.delete(s._id);
-    // Storage blob + row.
-    await ctx.storage.delete(file.storageId).catch(() => {
-      /* the blob may already be gone if an earlier delete failed
-         mid-way; the file row itself is the authoritative record */
-    });
+    for (const s of sources) await ctx.db.delete(s._id);
     await ctx.db.delete(file._id);
+    // Storage blob comes last — the DB rows are the source of truth,
+    // and a lingering blob will be swept by a future cleanup pass.
+    await ctx.storage.delete(file.storageId).catch(() => {
+      /* best-effort; blob may already be gone */
+    });
     return null;
   },
 });
@@ -305,9 +365,10 @@ export const getFileForProcessing = internalMutation({
 });
 
 /**
- * Internal — batch-insert extracted researchSources for a file.
- * The processor calls this after chunking so all writes land in one
- * transaction.
+ * Internal — after extraction, create ONE researchSources metadata
+ * row (the citable source) plus N fileChunks rows (the bulk text).
+ * Runs in a single mutation so the two writes are transactional —
+ * we never end up with dangling chunks that don't point at a source.
  */
 export const insertExtractedSources = internalMutation({
   args: {
@@ -320,19 +381,27 @@ export const insertExtractedSources = internalMutation({
   returns: v.number(),
   handler: async (ctx, args) => {
     const now = Date.now();
+    // Metadata row: title = filename, content = first-chunk preview
+    // so the source list shows a snippet without loading the whole
+    // extraction into the workspace list.
+    const preview = args.chunks[0]?.slice(0, 500) ?? "";
+    const sourceId = await ctx.db.insert("researchSources", {
+      workspaceId: args.workspaceId,
+      userId: args.userId,
+      title: args.title,
+      content: preview,
+      fileId: args.fileId,
+      origin: "upload",
+      updatedAt: now,
+    });
+    // Chunk rows: bulk extracted text used by the AI context builder.
     for (let i = 0; i < args.chunks.length; i++) {
-      await ctx.db.insert("researchSources", {
-        workspaceId: args.workspaceId,
-        userId: args.userId,
-        title:
-          args.chunks.length > 1
-            ? `${args.title} (part ${i + 1}/${args.chunks.length})`
-            : args.title,
-        content: args.chunks[i],
+      await ctx.db.insert("fileChunks", {
         fileId: args.fileId,
+        workspaceId: args.workspaceId,
+        sourceId,
         chunkIndex: i,
-        origin: "upload",
-        updatedAt: now,
+        content: args.chunks[i],
       });
     }
     return args.chunks.length;

@@ -49,9 +49,13 @@ const normalizedShape = v.object({
 
 /**
  * Multi-provider search. Fans out concurrently, times each provider
- * out after 5s so a slow one doesn't stall the others, dedupes by
+ * out after 8s so a slow one doesn't stall the others, dedupes by
  * DOI + normalized title, and sorts by combined relevance signal
  * (upstream citation count + a small "closest title" boost).
+ *
+ * Smart routing: if the query is a well-formed DOI, we skip the
+ * fan-out and go straight to Crossref (canonical). Cuts a 4-way
+ * broadcast down to a single call for the common lookup case.
  */
 export const search = action({
   args: {
@@ -74,11 +78,22 @@ export const search = action({
   handler: async (ctx, args) => {
     const userId = await getAuthUserId(ctx);
     if (userId === null) throw new Error("Not authenticated");
+    // Rate-gate per user so an abusive client can't burn our
+    // polite-usage quotas with Crossref/OpenAlex/etc.
+    await ctx.runMutation(internal.ai.log.checkResearchLimit, { userId });
     const query = args.query.trim();
     if (query.length === 0) return [];
     if (query.length > 300) {
       throw new Error("Query too long (300 char cap)");
     }
+
+    // DOI shortcut: skip the fan-out for DOI-looking queries.
+    const maybeDoi = normalizeDoi(query);
+    if (isValidDoi(maybeDoi)) {
+      const single = await doiToNormalizedViaCrossref(maybeDoi);
+      return single ? [single] : [];
+    }
+
     const providers = args.providers ?? [
       "crossref",
       "openalex",
@@ -105,6 +120,23 @@ export const search = action({
     return deduped.slice(0, limit);
   },
 });
+
+async function doiToNormalizedViaCrossref(
+  doi: string,
+): Promise<Normalized | null> {
+  try {
+    const r = await fetchWithTimeout(
+      `https://api.crossref.org/works/${encodeURIComponent(doi)}`,
+      5000,
+    );
+    if (!r.ok) return null;
+    const json = (await r.json()) as { message?: unknown };
+    if (!json.message) return null;
+    return normalizeCrossref(json.message);
+  } catch {
+    return null;
+  }
+}
 
 /**
  * DOI resolution: canonical → Crossref, fallback → OpenAlex. Returns
@@ -149,44 +181,11 @@ export const lookupDoi = action({
   },
 });
 
-/**
- * Save a normalized search result into the workspace as a
- * researchSource. Editor+ role required. Dedupes on DOI at save time
- * to avoid the same paper landing twice.
- */
-export const saveSource = action({
-  args: {
-    workspaceId: v.id("workspaces"),
-    source: normalizedShape,
-    documentId: v.optional(v.id("documents")),
-  },
-  returns: v.id("researchSources"),
-  handler: async (ctx, { workspaceId, source, documentId }) => {
-    const userId = await getAuthUserId(ctx);
-    if (userId === null) throw new Error("Not authenticated");
-    // Persist through an internal mutation so we get transactional
-    // dedupe + write in one shot.
-    const savedId: string = await ctx.runMutation(
-      internal.researchSources.saveNormalized,
-      {
-        workspaceId,
-        documentId,
-        userId,
-        title: source.title,
-        url: source.url,
-        content: source.abstract ?? "",
-        authors: source.authors,
-        year: source.year,
-        doi: source.doi,
-        journal: source.journal,
-        origin: source.provider,
-      },
-    );
-    return savedId as unknown as import("../_generated/dataModel").Id<
-      "researchSources"
-    >;
-  },
-});
+// `saveSource` used to be an action that just delegated to a mutation
+// — pointless indirection since the write itself is transactional
+// and needs no Node runtime. It now lives on researchSources as a
+// public mutation (`saveSearchResult`); the client calls that
+// directly. Removed from this file.
 
 // ─── Provider implementations ───────────────────────────────────────
 

@@ -93,7 +93,7 @@ export const list = query({
     await requireDocumentRole(ctx, documentId, "viewer");
     const rows = await ctx.db
       .query("versions")
-      .withIndex("by_document_and_time", (q) =>
+      .withIndex("by_document", (q) =>
         q.eq("documentId", documentId),
       )
       .order("desc")
@@ -250,7 +250,7 @@ export async function maybeAutoSnapshot(
   if (doc.contentJson === EMPTY_DOC_JSON) return;
   const latest = await ctx.db
     .query("versions")
-    .withIndex("by_document_and_time", (q) => q.eq("documentId", doc._id))
+    .withIndex("by_document", (q) => q.eq("documentId", doc._id))
     .order("desc")
     .first();
   const now = Date.now();

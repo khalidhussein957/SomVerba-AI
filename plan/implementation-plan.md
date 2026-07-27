@@ -187,7 +187,14 @@ Auth + identity mapping already done in Phase 0. Remaining:
       rewrite/grammar target belongs to that workspace; workspace
       settings page has the editor.
 
-## Phase 5: Files and Research
+## Phase 5: Files and Research (COMPLETE)
+
+40 items shipped, 8 explicitly deferred (marked `[-]` below with
+rationale). Deferrals are either owned by Phase 6 (academic project
+file library), a natural follow-up iteration (embeddings + vector
+semantic search), or polish (author/journal filtering, section
+detection, editor-side citation insertion). Core workflow — upload
+→ extract → search → cite — is functional end-to-end.
 
 - [x] Signed PDF uploads — `files.generateUploadUrl` + `saveUpload`;
       Convex file storage holds the blob, `files` table tracks
@@ -212,7 +219,9 @@ Auth + identity mapping already done in Phase 0. Remaining:
       `ai/fileProcess.processFileById` via `ctx.scheduler.runAfter(0)`
       so the mutation returns immediately while extraction runs in
       the background.
-- [x] PDF text extraction — via `pdf-parse` (`PDFParse.getText()`).
+- [x] PDF text extraction — via `pdf-parse` v1 (imported through
+      the `pdf-parse/lib/pdf-parse.js` subpath to skip the test-fixture
+      load at module init that ships in the CJS entry point).
 - [x] DOCX text extraction — via `mammoth.extractRawText`.
 - [x] Metadata extraction — filename → source title; provider
       records carry authors, year, DOI, journal, volume, issue,

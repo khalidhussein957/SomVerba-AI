@@ -43,3 +43,20 @@ export const checkLimit = internalMutation({
     return null;
   },
 });
+
+/**
+ * Rate-gate a research search. Called from ai/research.search
+ * before we fan out to external providers so a runaway client
+ * can't burn our polite-usage quotas on Crossref / OpenAlex / etc.
+ */
+export const checkResearchLimit = internalMutation({
+  args: { userId: v.id("users") },
+  returns: v.null(),
+  handler: async (ctx, { userId }) => {
+    await rateLimiter.limit(ctx, "researchSearch", {
+      key: userId,
+      throws: true,
+    });
+    return null;
+  },
+});

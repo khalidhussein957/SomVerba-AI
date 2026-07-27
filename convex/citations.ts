@@ -59,6 +59,56 @@ export const renderAll = query({
   },
 });
 
+/**
+ * Render every source used in a specific document, ordered by
+ * first-appearance-in-the-doc. IEEE numbers the bibliography by
+ * citation order (not workspace order), so this is what the client
+ * needs to render an IEEE reference list correctly. For other
+ * styles the ordering doesn't matter for the reference list itself,
+ * but this shape is still handy: it filters out unused sources so
+ * the bibliography only shows what's actually referenced.
+ *
+ * Returns rows in the order they first appear in the document. The
+ * client can prefix indices 1..N for IEEE without further sorting.
+ */
+export const renderForDocument = query({
+  args: {
+    documentId: v.id("documents"),
+    style: styleLit,
+  },
+  returns: v.array(renderedShape),
+  handler: async (ctx, { documentId, style }) => {
+    const userId = await getAuthUserId(ctx);
+    if (userId === null) throw new Error("Not authenticated");
+    const doc = await ctx.db.get(documentId);
+    if (doc === null) throw new Error("Document not found");
+    if (doc.workspaceId === undefined) {
+      if (doc.userId !== userId) throw new Error("Not authorized");
+      // Legacy doc has no workspace scope; no citations possible.
+      return [];
+    }
+    const membership = await getMembership(ctx, doc.workspaceId, userId);
+    if (membership === null) throw new Error("Not authorized");
+    const sources = await ctx.db
+      .query("researchSources")
+      .withIndex("by_workspace", (q) =>
+        q.eq("workspaceId", doc.workspaceId!),
+      )
+      .take(500);
+    const canonical = dedupeByDoiOrTitle(sources);
+    // Walk the document text once, recording the first-appearance
+    // position of each source's citation key + natural marker.
+    const text = extractPlainText(doc.contentJson);
+    const ordering: { source: Doc<"researchSources">; position: number }[] = [];
+    for (const s of canonical) {
+      const position = findFirstCitationPosition(text, s);
+      if (position !== null) ordering.push({ source: s, position });
+    }
+    ordering.sort((a, b) => a.position - b.position);
+    return ordering.map((o) => renderForRow(o.source, style));
+  },
+});
+
 export const renderOne = query({
   args: {
     sourceId: v.id("researchSources"),
@@ -159,20 +209,16 @@ function renderForRow(source: Doc<"researchSources">, style: CitationStyle) {
 function dedupeByDoiOrTitle(
   sources: Doc<"researchSources">[],
 ): Doc<"researchSources">[] {
+  // Chunks now live in fileChunks, so researchSources rows are
+  // already canonical (one row per citable source). Deduping here
+  // handles the edge case of the same paper saved twice from
+  // different search providers without a shared DOI.
   const byKey = new Map<string, Doc<"researchSources">>();
   for (const s of sources) {
     const key = s.doi
       ? `doi:${s.doi.toLowerCase()}`
       : `title:${(s.title ?? "").toLowerCase()}`;
-    // Prefer the row without a chunkIndex (canonical), or the earliest
-    // chunk if all are chunks.
-    const existing = byKey.get(key);
-    if (
-      !existing ||
-      (existing.chunkIndex ?? 0) > (s.chunkIndex ?? 0)
-    ) {
-      byKey.set(key, s);
-    }
+    if (!byKey.has(key)) byKey.set(key, s);
   }
   return [...byKey.values()];
 }
@@ -201,12 +247,13 @@ export function auditText(
     else usedSourceIds.add(match._id);
   }
   for (const { author, year } of natural) {
+    // Case-insensitive surname match. Case is preserved in the doc
+    // itself; the audit just doesn't punish lowercase citations.
+    const wanted = author.toLowerCase();
     const match = sources.find((s) => {
       const surname = firstAuthorSurname(s.authors ?? []);
       if (!surname) return false;
-      return (
-        surname.toLowerCase() === author.toLowerCase() && s.year === year
-      );
+      return surname.toLowerCase() === wanted && s.year === year;
     });
     if (!match) missing.push(`(${author}, ${year})`);
     else usedSourceIds.add(match._id);
@@ -239,9 +286,12 @@ function findKeyedMarkers(text: string): string[] {
 function findNaturalMarkers(
   text: string,
 ): { author: string; year: number }[] {
-  // (Author, 2024) or (Author et al., 2024) — grab a surname + year.
+  // (Author, 2024) or (Author et al., 2024) or (Author & Coauthor,
+  // 2024). Case-insensitive on the surname since real prose is
+  // typically capitalized but not guaranteed.
   const out: { author: string; year: number }[] = [];
-  const re = /\(([A-Z][a-zA-Z-]+)(?:\s+et\s+al\.)?,\s*(\d{4})\)/g;
+  const re =
+    /\(([A-Za-z][A-Za-z-]+)(?:\s+et\s+al\.|\s+(?:and|&)\s+[A-Za-z][A-Za-z-]+)?,\s*(\d{4})\)/g;
   let m: RegExpExecArray | null;
   while ((m = re.exec(text)) !== null) {
     out.push({ author: m[1], year: Number(m[2]) });
@@ -267,6 +317,40 @@ function citationKey(source: Doc<"researchSources">): string {
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "")
     .slice(0, 40);
+}
+
+/**
+ * Return the first character position in `text` where a citation of
+ * `source` appears — either as a keyed marker (`[@key]`) or a
+ * natural (Author, YYYY) marker — or null if the source isn't
+ * cited. Used by renderForDocument to order sources for IEEE.
+ */
+function findFirstCitationPosition(
+  text: string,
+  source: Doc<"researchSources">,
+): number | null {
+  const key = citationKey(source).toLowerCase();
+  // Keyed: [@key] anywhere in the doc.
+  const keyedRe = new RegExp(
+    `\\[@${key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`,
+    "i",
+  );
+  const keyedMatch = text.match(keyedRe);
+  const keyedPos = keyedMatch?.index ?? Number.POSITIVE_INFINITY;
+
+  // Natural: (Family, YYYY) or (Family et al., YYYY).
+  const surname = firstAuthorSurname(source.authors ?? []);
+  let naturalPos = Number.POSITIVE_INFINITY;
+  if (surname && source.year !== undefined) {
+    const naturalRe = new RegExp(
+      `\\(${surname.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:\\s+et\\s+al\\.|\\s+(?:and|&)\\s+[A-Za-z][A-Za-z-]+)?,\\s*${source.year}\\)`,
+      "i",
+    );
+    const nm = text.match(naturalRe);
+    if (nm?.index !== undefined) naturalPos = nm.index;
+  }
+  const earliest = Math.min(keyedPos, naturalPos);
+  return earliest === Number.POSITIVE_INFINITY ? null : earliest;
 }
 
 function extractPlainText(contentJson: string): string {
