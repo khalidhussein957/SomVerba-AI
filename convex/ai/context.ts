@@ -106,9 +106,10 @@ export async function buildContextPreamble(
     }
   }
 
-  // 4. Research sources (Phase 5 stub — reads whatever the user has
-  //    curated). Scoped by workspace so we can't leak sources across
-  //    workspaces even if the caller has multiple.
+  // 4. Research sources — the citation-ready metadata rows. When a
+  //    source came from a file upload, its `content` field is only a
+  //    500-char preview; the bulk extracted text lives in fileChunks
+  //    (see step 5 below).
   if (opts.includeResearch && workspaceId !== undefined) {
     const sources = await ctx.db
       .query("researchSources")
@@ -121,12 +122,42 @@ export async function buildContextPreamble(
             s.content.length > RESEARCH_SNIPPET_CHARS
               ? `${s.content.slice(0, RESEARCH_SNIPPET_CHARS)}…`
               : s.content;
-          return `— ${s.title}${s.url ? ` (${s.url})` : ""}:\n${clip}`;
+          const meta = [
+            s.authors?.slice(0, 3).join(", "),
+            s.year !== undefined ? String(s.year) : undefined,
+          ]
+            .filter(Boolean)
+            .join(" · ");
+          return `— ${s.title}${meta ? ` (${meta})` : ""}${
+            s.url ? ` [${s.url}]` : ""
+          }:\n${clip}`;
         })
         .join("\n\n");
       parts.push(
         `Relevant research sources the user has saved (cite only if the base prompt asks you to):\n${snippets}`,
       );
+    }
+
+    // 5. File chunks — bulk extracted text from user uploads. Pull
+    //    the first chunk of the newest files so the model gets real
+    //    document content, not just an abstract. Bounded so a
+    //    research-heavy workspace can't blow past the preamble cap.
+    const chunks = await ctx.db
+      .query("fileChunks")
+      .withIndex("by_workspace", (q) => q.eq("workspaceId", workspaceId!))
+      .take(MAX_RESEARCH_SOURCES);
+    if (chunks.length > 0) {
+      const excerpts = chunks
+        .map(
+          (c) =>
+            `— chunk ${c.chunkIndex + 1}:\n${
+              c.content.length > RESEARCH_SNIPPET_CHARS
+                ? `${c.content.slice(0, RESEARCH_SNIPPET_CHARS)}…`
+                : c.content
+            }`,
+        )
+        .join("\n\n");
+      parts.push(`Excerpts from user-uploaded files:\n${excerpts}`);
     }
   }
 

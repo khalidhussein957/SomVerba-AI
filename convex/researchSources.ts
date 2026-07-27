@@ -2,6 +2,7 @@ import { getAuthUserId } from "@convex-dev/auth/server";
 import { v } from "convex/values";
 import type { Id } from "./_generated/dataModel";
 import {
+  internalMutation,
   mutation,
   query,
   type MutationCtx,
@@ -31,6 +32,21 @@ const sourceShape = v.object({
   title: v.string(),
   url: v.optional(v.string()),
   content: v.string(),
+  authors: v.optional(v.array(v.string())),
+  year: v.optional(v.number()),
+  doi: v.optional(v.string()),
+  journal: v.optional(v.string()),
+  origin: v.optional(
+    v.union(
+      v.literal("upload"),
+      v.literal("crossref"),
+      v.literal("openalex"),
+      v.literal("arxiv"),
+      v.literal("semantic-scholar"),
+      v.literal("manual"),
+    ),
+  ),
+  fileId: v.optional(v.id("files")),
   updatedAt: v.number(),
 });
 
@@ -68,6 +84,12 @@ export const listForWorkspace = query({
       title: r.title,
       url: r.url,
       content: r.content,
+      authors: r.authors,
+      year: r.year,
+      doi: r.doi,
+      journal: r.journal,
+      origin: r.origin,
+      fileId: r.fileId,
       updatedAt: r.updatedAt,
     }));
   },
@@ -99,6 +121,12 @@ export const listForDocument = query({
       title: r.title,
       url: r.url,
       content: r.content,
+      authors: r.authors,
+      year: r.year,
+      doi: r.doi,
+      journal: r.journal,
+      origin: r.origin,
+      fileId: r.fileId,
       updatedAt: r.updatedAt,
     }));
   },
@@ -160,3 +188,154 @@ export const remove = mutation({
     return null;
   },
 });
+
+/**
+ * Internal — called by the research-provider action after fetching a
+ * normalized record. Dedupes on DOI (a paper saved twice from
+ * different providers ends up as one row, keeping the first) and
+ * gates on the caller's workspace membership even though the action
+ * already checked auth — belt + suspenders against a future bug in
+ * the action layer.
+ */
+/**
+ * Public mutation for saving a search result from the client. Sits
+ * on top of `saveNormalized` (which stays internal for the Node
+ * action layer to call). Editor+ workspace role required — the
+ * mutation authorizes via the caller's own auth context.
+ */
+export const saveSearchResult = mutation({
+  args: {
+    workspaceId: v.id("workspaces"),
+    documentId: v.optional(v.id("documents")),
+    title: v.string(),
+    url: v.optional(v.string()),
+    content: v.string(),
+    authors: v.optional(v.array(v.string())),
+    year: v.optional(v.number()),
+    doi: v.optional(v.string()),
+    journal: v.optional(v.string()),
+    origin: v.union(
+      v.literal("crossref"),
+      v.literal("openalex"),
+      v.literal("arxiv"),
+      v.literal("semantic-scholar"),
+      v.literal("manual"),
+    ),
+  },
+  returns: v.id("researchSources"),
+  handler: async (ctx, args) => {
+    const userId = await requireWorkspaceAccess(
+      ctx,
+      args.workspaceId,
+      "editor",
+    );
+    return await saveNormalizedImpl(ctx, { ...args, userId });
+  },
+});
+
+/**
+ * Internal wrapper around saveNormalizedImpl. Kept public via
+ * `internal.researchSources.saveNormalized` so Node-runtime actions
+ * (e.g. file extraction) can still call in from a runMutation.
+ */
+export const saveNormalized = internalMutation({
+  args: {
+    workspaceId: v.id("workspaces"),
+    documentId: v.optional(v.id("documents")),
+    userId: v.id("users"),
+    title: v.string(),
+    url: v.optional(v.string()),
+    content: v.string(),
+    authors: v.optional(v.array(v.string())),
+    year: v.optional(v.number()),
+    doi: v.optional(v.string()),
+    journal: v.optional(v.string()),
+    origin: v.optional(
+      v.union(
+        v.literal("upload"),
+        v.literal("crossref"),
+        v.literal("openalex"),
+        v.literal("arxiv"),
+        v.literal("semantic-scholar"),
+        v.literal("manual"),
+      ),
+    ),
+  },
+  returns: v.id("researchSources"),
+  handler: async (ctx, args) => {
+    // Internal caller has already vetted access, but re-check as a
+    // belt-and-suspenders measure so a future bug in an action can't
+    // bypass workspace ACL.
+    const membership = await getMembership(ctx, args.workspaceId, args.userId);
+    if (membership === null || !roleAtLeast(membership.role, "editor")) {
+      throw new Error("Not authorized");
+    }
+    return await saveNormalizedImpl(ctx, args);
+  },
+});
+
+/**
+ * Shared write path used by both saveSearchResult (public mutation
+ * called from the client) and saveNormalized (internal, called from
+ * Node actions). Handles DOI-dedup and content-refresh in one place.
+ */
+async function saveNormalizedImpl(
+  ctx: MutationCtx,
+  args: {
+    workspaceId: Id<"workspaces">;
+    documentId?: Id<"documents">;
+    userId: Id<"users">;
+    title: string;
+    url?: string;
+    content: string;
+    authors?: string[];
+    year?: number;
+    doi?: string;
+    journal?: string;
+    origin?:
+      | "upload"
+      | "crossref"
+      | "openalex"
+      | "arxiv"
+      | "semantic-scholar"
+      | "manual";
+  },
+): Promise<Id<"researchSources">> {
+  // Dedupe by DOI within the same workspace so re-saving the same
+  // paper from a different provider is a no-op that returns the
+  // existing row instead of creating a duplicate.
+  if (args.doi) {
+    const existing = await ctx.db
+      .query("researchSources")
+      .withIndex("by_doi", (q) => q.eq("doi", args.doi))
+      .collect();
+    const sameWorkspace = existing.find(
+      (r) => r.workspaceId === args.workspaceId,
+    );
+    if (sameWorkspace) {
+      // Refresh the content in case the new provider has a better
+      // abstract. Everything else stays put.
+      if (args.content.length > sameWorkspace.content.length) {
+        await ctx.db.patch(sameWorkspace._id, {
+          content: args.content,
+          updatedAt: Date.now(),
+        });
+      }
+      return sameWorkspace._id;
+    }
+  }
+  return await ctx.db.insert("researchSources", {
+    workspaceId: args.workspaceId,
+    documentId: args.documentId,
+    userId: args.userId,
+    title: args.title.trim() || "(untitled)",
+    url: args.url,
+    content: args.content,
+    authors: args.authors,
+    year: args.year,
+    doi: args.doi,
+    journal: args.journal,
+    origin: args.origin ?? "manual",
+    updatedAt: Date.now(),
+  });
+}

@@ -1,0 +1,406 @@
+/**
+ * Default-runtime streaming helpers for the four AI providers.
+ *
+ * The regular provider actions in `providers.ts` use the official
+ * SDKs, which import Node built-ins at module load — fine for
+ * internalAction files marked `"use node"`, but Convex disallows
+ * httpAction bodies in Node-runtime files. So the streaming
+ * endpoints (`/ai/rewrite/stream`, `/ai/chat/stream`) can't use
+ * those SDKs.
+ *
+ * This module implements the same streaming logic via plain `fetch`
+ * against each provider's public REST API. Same async-iterable +
+ * finalize shape as `providers.generateTextStream` so the httpAction
+ * handlers don't have to change beyond swapping the import.
+ */
+
+export type Provider = "anthropic" | "openai" | "gemini" | "openrouter";
+export type ChatMessage = {
+  role: "user" | "assistant";
+  content: string;
+};
+
+export type StreamHandle = {
+  chunks: AsyncIterable<string>;
+  finalize: () => Promise<{
+    text: string;
+    inputTokens: number;
+    outputTokens: number;
+    model: string;
+  }>;
+};
+
+const HARDCODED_DEFAULT_MODEL = "openrouter/google/gemini-2.5-flash-lite";
+
+export function providerForModel(model: string): Provider {
+  if (model.startsWith("openrouter/")) return "openrouter";
+  const m = model.toLowerCase();
+  if (m.startsWith("claude")) return "anthropic";
+  if (m.startsWith("gemini")) return "gemini";
+  if (
+    m.startsWith("gpt") ||
+    m.startsWith("o1") ||
+    m.startsWith("o3") ||
+    m.startsWith("o4") ||
+    m.startsWith("chatgpt")
+  )
+    return "openai";
+  throw new Error(`Unknown model prefix: "${model}"`);
+}
+
+function requireKey(provider: Provider): string {
+  const envName =
+    provider === "anthropic"
+      ? "ANTHROPIC_API_KEY"
+      : provider === "openai"
+        ? "OPENAI_API_KEY"
+        : provider === "gemini"
+          ? "GEMINI_API_KEY"
+          : "OPENROUTER_API_KEY";
+  const value = process.env[envName];
+  if (!value) throw new Error(`${envName} is not set`);
+  return value;
+}
+
+/**
+ * Streaming rewrite: single system message + single user prompt.
+ * Wraps the multi-turn helper below with a synthetic one-user-turn
+ * history so both httpActions share one code path.
+ */
+export function streamRewrite(args: {
+  system: string;
+  prompt: string;
+  maxTokens: number;
+  model?: string;
+}): StreamHandle {
+  const model =
+    args.model ?? process.env.AI_DEFAULT_MODEL ?? HARDCODED_DEFAULT_MODEL;
+  return streamChat({
+    model,
+    system: args.system,
+    history: [{ role: "user", content: args.prompt }],
+    maxTokens: args.maxTokens,
+  });
+}
+
+/**
+ * Streaming chat: full multi-turn history, sends the whole thing on
+ * every call. Yields text deltas as they arrive; `finalize` waits
+ * for the stream to close and returns aggregate token counts.
+ */
+export function streamChat(args: {
+  model: string;
+  system: string;
+  history: ChatMessage[];
+  maxTokens: number;
+}): StreamHandle {
+  const provider = providerForModel(args.model);
+  const apiKey = requireKey(provider);
+  let text = "";
+  let inputTokens = 0;
+  let outputTokens = 0;
+
+  async function* iterate() {
+    if (provider === "anthropic") {
+      yield* streamAnthropic(args, apiKey, (chunk, usage) => {
+        text += chunk;
+        if (usage) {
+          inputTokens = usage.input ?? inputTokens;
+          outputTokens = usage.output ?? outputTokens;
+        }
+      });
+    } else if (provider === "openai" || provider === "openrouter") {
+      yield* streamOpenAI(args, provider, apiKey, (chunk, usage) => {
+        text += chunk;
+        if (usage) {
+          inputTokens = usage.input ?? inputTokens;
+          outputTokens = usage.output ?? outputTokens;
+        }
+      });
+    } else {
+      yield* streamGemini(args, apiKey, (chunk, usage) => {
+        text += chunk;
+        if (usage) {
+          inputTokens = usage.input ?? inputTokens;
+          outputTokens = usage.output ?? outputTokens;
+        }
+      });
+    }
+  }
+
+  return {
+    chunks: iterate(),
+    finalize: async () => ({
+      text,
+      inputTokens,
+      outputTokens,
+      model: args.model,
+    }),
+  };
+}
+
+// ─── Anthropic ──────────────────────────────────────────────────────
+
+async function* streamAnthropic(
+  args: { model: string; system: string; history: ChatMessage[]; maxTokens: number },
+  apiKey: string,
+  onChunk: (
+    chunk: string,
+    usage?: { input?: number; output?: number },
+  ) => void,
+): AsyncGenerator<string> {
+  const response = await fetch("https://api.anthropic.com/v1/messages", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "x-api-key": apiKey,
+      "anthropic-version": "2023-06-01",
+    },
+    body: JSON.stringify({
+      model: args.model,
+      max_tokens: args.maxTokens,
+      system: args.system,
+      messages: args.history.map((m) => ({
+        role: m.role,
+        content: m.content,
+      })),
+      stream: true,
+    }),
+  });
+  if (!response.ok || response.body === null) {
+    const errBody = await response.text().catch(() => "");
+    throw makeStatusError(response.status, `Anthropic: ${errBody}`);
+  }
+  for await (const event of parseSse(response.body)) {
+    if (event.event === "content_block_delta") {
+      try {
+        const data = JSON.parse(event.data) as {
+          delta?: { type?: string; text?: string };
+        };
+        if (data.delta?.type === "text_delta" && data.delta.text) {
+          onChunk(data.delta.text);
+          yield data.delta.text;
+        }
+      } catch {
+        /* skip malformed frame */
+      }
+    } else if (event.event === "message_start" || event.event === "message_delta") {
+      try {
+        const data = JSON.parse(event.data) as {
+          message?: { usage?: { input_tokens?: number; output_tokens?: number } };
+          usage?: { input_tokens?: number; output_tokens?: number };
+        };
+        const usage = data.message?.usage ?? data.usage;
+        if (usage) {
+          onChunk("", {
+            input: usage.input_tokens,
+            output: usage.output_tokens,
+          });
+        }
+      } catch {
+        /* skip */
+      }
+    }
+  }
+}
+
+// ─── OpenAI + OpenRouter ────────────────────────────────────────────
+
+async function* streamOpenAI(
+  args: { model: string; system: string; history: ChatMessage[]; maxTokens: number },
+  provider: "openai" | "openrouter",
+  apiKey: string,
+  onChunk: (
+    chunk: string,
+    usage?: { input?: number; output?: number },
+  ) => void,
+): AsyncGenerator<string> {
+  const url =
+    provider === "openrouter"
+      ? "https://openrouter.ai/api/v1/chat/completions"
+      : "https://api.openai.com/v1/chat/completions";
+  const upstreamModel =
+    provider === "openrouter"
+      ? args.model.slice("openrouter/".length)
+      : args.model;
+  const headers: Record<string, string> = {
+    "content-type": "application/json",
+    authorization: `Bearer ${apiKey}`,
+  };
+  if (provider === "openrouter") {
+    headers["HTTP-Referer"] = "https://somverba.ai";
+    headers["X-Title"] = "SomVerba AI";
+  }
+  const response = await fetch(url, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({
+      model: upstreamModel,
+      max_completion_tokens: args.maxTokens,
+      messages: [
+        { role: "system", content: args.system },
+        ...args.history.map((m) => ({ role: m.role, content: m.content })),
+      ],
+      stream: true,
+      stream_options: { include_usage: true },
+    }),
+  });
+  if (!response.ok || response.body === null) {
+    const errBody = await response.text().catch(() => "");
+    throw makeStatusError(
+      response.status,
+      `${provider === "openrouter" ? "OpenRouter" : "OpenAI"}: ${errBody}`,
+    );
+  }
+  for await (const event of parseSse(response.body)) {
+    if (event.data === "[DONE]") continue;
+    try {
+      const chunk = JSON.parse(event.data) as {
+        choices?: { delta?: { content?: string } }[];
+        usage?: { prompt_tokens?: number; completion_tokens?: number };
+      };
+      if (chunk.usage) {
+        onChunk("", {
+          input: chunk.usage.prompt_tokens,
+          output: chunk.usage.completion_tokens,
+        });
+      }
+      const delta = chunk.choices?.[0]?.delta?.content;
+      if (typeof delta === "string" && delta.length > 0) {
+        onChunk(delta);
+        yield delta;
+      }
+    } catch {
+      /* skip malformed */
+    }
+  }
+}
+
+// ─── Gemini ─────────────────────────────────────────────────────────
+
+async function* streamGemini(
+  args: { model: string; system: string; history: ChatMessage[]; maxTokens: number },
+  apiKey: string,
+  onChunk: (
+    chunk: string,
+    usage?: { input?: number; output?: number },
+  ) => void,
+): AsyncGenerator<string> {
+  const url =
+    `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(args.model)}:streamGenerateContent` +
+    `?alt=sse&key=${encodeURIComponent(apiKey)}`;
+  // Gemini expects "user" / "model" role names.
+  const contents = args.history.map((m) => ({
+    role: m.role === "assistant" ? "model" : "user",
+    parts: [{ text: m.content }],
+  }));
+  const response = await fetch(url, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      contents,
+      systemInstruction: { role: "user", parts: [{ text: args.system }] },
+      generationConfig: { maxOutputTokens: args.maxTokens },
+    }),
+  });
+  if (!response.ok || response.body === null) {
+    const errBody = await response.text().catch(() => "");
+    throw makeStatusError(response.status, `Gemini: ${errBody}`);
+  }
+  for await (const event of parseSse(response.body)) {
+    try {
+      const chunk = JSON.parse(event.data) as {
+        candidates?: { content?: { parts?: { text?: string }[] } }[];
+        usageMetadata?: {
+          promptTokenCount?: number;
+          candidatesTokenCount?: number;
+        };
+      };
+      if (chunk.usageMetadata) {
+        onChunk("", {
+          input: chunk.usageMetadata.promptTokenCount,
+          output: chunk.usageMetadata.candidatesTokenCount,
+        });
+      }
+      const parts = chunk.candidates?.[0]?.content?.parts ?? [];
+      for (const p of parts) {
+        if (typeof p.text === "string" && p.text.length > 0) {
+          onChunk(p.text);
+          yield p.text;
+        }
+      }
+    } catch {
+      /* skip malformed */
+    }
+  }
+}
+
+// ─── SSE parser ─────────────────────────────────────────────────────
+
+/**
+ * Parse an SSE-flavoured ReadableStream into an async iterator of
+ * `{event, data}` records. Supports the standard SSE grammar:
+ *   event: <name>\n
+ *   data: <payload>\n
+ *   \n
+ * Handles multi-line data blocks (concatenates lines with '\n') and
+ * buffers cross-chunk fragments.
+ */
+export async function* parseSse(
+  body: ReadableStream<Uint8Array>,
+): AsyncGenerator<{ event: string; data: string }> {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let event = "message";
+  const dataLines: string[] = [];
+
+  const flush = (): { event: string; data: string } | null => {
+    if (dataLines.length === 0) return null;
+    const result = { event, data: dataLines.join("\n") };
+    event = "message";
+    dataLines.length = 0;
+    return result;
+  };
+
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      // Split on both LF-LF (standard) and CRLF-CRLF.
+      const lines = buffer.split(/\r?\n/);
+      buffer = lines.pop() ?? "";
+      for (const line of lines) {
+        if (line === "") {
+          const flushed = flush();
+          if (flushed) yield flushed;
+          continue;
+        }
+        if (line.startsWith(":")) continue; // SSE comment
+        const idx = line.indexOf(":");
+        const field = idx === -1 ? line : line.slice(0, idx);
+        const raw = idx === -1 ? "" : line.slice(idx + 1);
+        const value = raw.startsWith(" ") ? raw.slice(1) : raw;
+        if (field === "event") event = value;
+        else if (field === "data") dataLines.push(value);
+        // Ignore id / retry / other fields for our use.
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const flushed = flush();
+  if (flushed) yield flushed;
+}
+
+/**
+ * Attach a `status` to the thrown Error so upstream classifiers
+ * (classifyProviderError) can identify 402/429/5xx without parsing
+ * the message string.
+ */
+function makeStatusError(status: number, message: string): Error {
+  const err = new Error(message) as Error & { status?: number };
+  err.status = status;
+  return err;
+}

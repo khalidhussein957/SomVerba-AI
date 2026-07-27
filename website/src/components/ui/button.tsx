@@ -46,10 +46,21 @@ function Button({
   size = "default",
   ...props
 }: ButtonPrimitive.Props & VariantProps<typeof buttonVariants>) {
+  // Base UI warns (and drops native button semantics) when `render`
+  // points at a non-<button> element unless `nativeButton` is
+  // explicitly `false`. Callers who pass `render={<Link>}` or
+  // `render={<a>}` shouldn't have to remember that extra prop — flip
+  // the default automatically whenever `render` is set and the
+  // caller didn't override it.
+  const autoNativeButton =
+    props.render !== undefined && props.nativeButton === undefined
+      ? { nativeButton: false as const }
+      : {};
   return (
     <ButtonPrimitive
       data-slot="button"
       className={cn(buttonVariants({ variant, size, className }))}
+      {...autoNativeButton}
       {...props}
     />
   )

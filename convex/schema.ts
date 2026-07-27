@@ -163,24 +163,111 @@ export default defineSchema({
     updatedAt: v.number(),
   }).index("by_user", ["userId"]),
 
-  // Research sources associated with a workspace or a specific
-  // document. Populated by Phase 5's file ingestion + citations
-  // pipelines. Kept here as a schema stub so Phase 4 context-aware
-  // prompt injection can already read from the table — Phase 5 adds
-  // the UI + ingestion side.
+  // User- or workspace-uploaded files (PDF, DOCX). Convex file
+  // storage holds the actual bytes; this row records metadata + the
+  // processing pipeline status. Every file is scoped to a workspace
+  // so members share and access is gated by workspace role. A
+  // successful processing pass populates one or more researchSources
+  // rows with extracted text so the AI context builder can pull
+  // them in.
+  files: defineTable({
+    workspaceId: v.id("workspaces"),
+    userId: v.id("users"), // uploader (audit)
+    storageId: v.id("_storage"),
+    name: v.string(),
+    contentType: v.string(),
+    size: v.number(),
+    // Processing pipeline state — see convex/files.ts + ai/fileProcess.ts.
+    //   pending  → just uploaded, waiting for extraction to run
+    //   processing → extraction started
+    //   done     → text extracted, researchSources created
+    //   failed   → extraction failed; check errorMessage
+    processingStatus: v.union(
+      v.literal("pending"),
+      v.literal("processing"),
+      v.literal("done"),
+      v.literal("failed"),
+    ),
+    errorMessage: v.optional(v.string()),
+    extractedChars: v.optional(v.number()),
+    // If processing landed one or more researchSources rows, we
+    // record the count here so the UI can link back.
+    sourceCount: v.optional(v.number()),
+    updatedAt: v.number(),
+  })
+    // by_workspace_and_updated's `workspaceId` prefix already covers
+    // any query that filters solely on workspaceId, so no separate
+    // by_workspace index is needed.
+    .index("by_workspace_and_updated", ["workspaceId", "updatedAt"])
+    .index("by_user", ["userId"])
+    .index("by_storage", ["storageId"]),
+
+  // Citation-ready records: one row per citable source. For files,
+  // that's the file itself (title = filename, other metadata blank
+  // until the user fills it in). For external search hits, the row
+  // holds full CSL-ish metadata. The bulk extracted text from files
+  // lives in `fileChunks` — this table stays lean so the citations
+  // renderer isn't loading megabytes of paragraph text every render.
   researchSources: defineTable({
     workspaceId: v.id("workspaces"),
     documentId: v.optional(v.id("documents")),
     userId: v.id("users"),
     title: v.string(),
     url: v.optional(v.string()),
-    // Extracted plain-text content; capped at 8000 chars per row so
-    // one huge source can't blow the AI prompt's context window.
+    // Short summary content — abstract for external providers, first
+    // paragraph of extracted text for files. Never the full text.
     content: v.string(),
+    // Link to the underlying uploaded file when this record was
+    // created by the file-processing pipeline. undefined for
+    // externally-fetched or manually-created sources.
+    fileId: v.optional(v.id("files")),
+
+    // Citation metadata (CSL-JSON-ish flattened). All optional; the
+    // citation engine renders what's present.
+    authors: v.optional(v.array(v.string())),
+    year: v.optional(v.number()),
+    doi: v.optional(v.string()),
+    journal: v.optional(v.string()),
+    publisher: v.optional(v.string()),
+    volume: v.optional(v.string()),
+    issue: v.optional(v.string()),
+    pages: v.optional(v.string()),
+    origin: v.optional(
+      v.union(
+        v.literal("upload"),
+        v.literal("crossref"),
+        v.literal("openalex"),
+        v.literal("arxiv"),
+        v.literal("semantic-scholar"),
+        v.literal("manual"),
+      ),
+    ),
     updatedAt: v.number(),
   })
     .index("by_workspace", ["workspaceId"])
-    .index("by_document", ["documentId"]),
+    .index("by_document", ["documentId"])
+    .index("by_file", ["fileId"])
+    .index("by_doi", ["doi"]),
+
+  // Bulk extracted text from user files. One row per chunk. The AI
+  // context builder pulls from here (for text content) and from
+  // researchSources (for citation metadata). Kept in a separate
+  // table so the researchSources reads stay light and every
+  // paragraph doesn't inflate the workspace-level list query.
+  fileChunks: defineTable({
+    fileId: v.id("files"),
+    workspaceId: v.id("workspaces"),
+    // Copy of the parent researchSources row's id so the AI context
+    // builder can attribute chunks back to a citable source without
+    // a second query per chunk.
+    sourceId: v.id("researchSources"),
+    chunkIndex: v.number(),
+    // Chunk text, capped at ~8000 chars per row.
+    content: v.string(),
+  })
+    .index("by_file_and_chunk", ["fileId", "chunkIndex"])
+    .index("by_workspace", ["workspaceId"])
+    .index("by_source", ["sourceId"]),
 
   // AI Assistant chat conversations. Each user has zero or more
   // conversations, each with an ordered list of messages. Messages
@@ -204,8 +291,12 @@ export default defineSchema({
     inputTokens: v.optional(v.number()),
     outputTokens: v.optional(v.number()),
   })
-    .index("by_conversation", ["conversationId"])
-    .index("by_conversation_and_time", ["conversationId", "_creationTime"]),
+    // Convex auto-appends `_creationTime` to every index, so a
+    // single `by_conversation` index gives us both membership
+    // lookups and chronological ordering. Kept the historical name
+    // as an alias in code (`listMessages` still calls
+    // `by_conversation_and_time` since it reads-order-desc).
+    .index("by_conversation", ["conversationId"]),
 
   // Point-in-time snapshots of a document. Autosnapshot fires from
   // `documents.updateContent` (throttled to at most one per N minutes),
@@ -224,6 +315,7 @@ export default defineSchema({
     ),
     label: v.optional(v.string()),
   })
-    .index("by_document_and_time", ["documentId", "_creationTime"])
+    // Single index — Convex appends `_creationTime`, so this covers
+    // both membership lookups and chronological order.
     .index("by_document", ["documentId"]),
 });

@@ -1,0 +1,54 @@
+/**
+ * Provider-error classification lifted out of `providers.ts` so files
+ * that don't touch the Node SDKs (streaming httpActions in the
+ * default runtime) can share the same taxonomy without pulling in
+ * the SDK imports transitively.
+ */
+
+export type ProviderFailureKind =
+  | "credit"
+  | "auth"
+  | "rate"
+  | "context"
+  | "upstream"
+  | "unknown";
+
+export function classifyProviderError(err: unknown): ProviderFailureKind {
+  const status =
+    (typeof err === "object" && err && "status" in err
+      ? Number((err as { status?: unknown }).status)
+      : NaN) || 0;
+  const msg = (err instanceof Error ? err.message : String(err)).toLowerCase();
+  if (
+    status === 402 ||
+    msg.includes("insufficient") ||
+    msg.includes("more credits") ||
+    msg.includes("payment required") ||
+    msg.includes("balance")
+  )
+    return "credit";
+  if (status === 401 || status === 403 || msg.includes("api key"))
+    return "auth";
+  if (status === 429 || msg.includes("rate limit") || msg.includes("too many"))
+    return "rate";
+  if (msg.includes("context length") || msg.includes("too long"))
+    return "context";
+  if (status >= 500 || msg.includes("timeout") || msg.includes("fetch failed"))
+    return "upstream";
+  return "unknown";
+}
+
+export function friendlyErrorMessage(kind: ProviderFailureKind): string {
+  switch (kind) {
+    case "credit":
+    case "auth":
+    case "upstream":
+      return "The AI service is temporarily unavailable. Please try again in a moment.";
+    case "rate":
+      return "You're going a bit fast. Try that again in a few seconds.";
+    case "context":
+      return "That text is too long for the current model. Try selecting a shorter passage.";
+    default:
+      return "AI action failed. Please try again.";
+  }
+}

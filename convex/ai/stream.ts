@@ -1,47 +1,34 @@
-"use node";
-
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { internal } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
 import { httpAction } from "../_generated/server";
 import { estimateCostMicroUsd } from "./pricing";
-import { getPrompt, promptIdForRewriteIntent } from "./prompts";
 import {
   classifyProviderError,
-  generateTextStream,
   friendlyErrorMessage,
-} from "./providers";
+} from "./providerErrors";
+import { streamRewrite } from "./providerStreams";
+import { getPrompt, promptIdForRewriteIntent } from "./prompts";
 
 /**
- * Server-Sent Events endpoint for streaming rewrites. The regular
- * `ai.rewrite.run` action still exists for extension callers + tests
- * that need a full JSON response; this endpoint is for the editor,
- * where surfacing tokens as they arrive matters for perceived
- * latency.
+ * SSE streaming endpoint for rewrites. Convex disallows httpAction
+ * bodies in "use node" files, so this module stays in the default
+ * runtime and drives provider streaming through raw `fetch` calls
+ * (see providerStreams.ts) instead of the Node SDKs used by the
+ * non-streaming actions in providers.ts.
  *
  * Wire protocol (SSE):
  *   data: {"chunk":"partial text"}\n\n
- *   data: {"chunk":"more text"}\n\n
  *   ...
- *   data: {"done":true,"model":"...","inputTokens":123,"outputTokens":456}\n\n
- *
- * On error, we emit a single `data: {"error":"friendly message"}` frame
- * then close the stream. The raw upstream error still lands in
- * aiRequests so admins can see it.
+ *   data: {"done":true,"model":"...","inputTokens":N,"outputTokens":M}\n\n
+ * or one `data: {"error":"..."}` frame on failure.
  */
 export const rewriteStream = httpAction(async (ctx, request) => {
-  // CORS preflight — respond with the same headers the POST would set.
   if (request.method === "OPTIONS") {
-    return new Response(null, {
-      status: 204,
-      headers: corsHeaders(),
-    });
+    return new Response(null, { status: 204, headers: corsHeaders() });
   }
-
   const userId = await getAuthUserId(ctx);
-  if (userId === null) {
-    return jsonError(401, "Not authenticated");
-  }
+  if (userId === null) return jsonError(401, "Not authenticated");
 
   let body: {
     text?: unknown;
@@ -84,11 +71,9 @@ export const rewriteStream = httpAction(async (ctx, request) => {
       ? (body.intent as (typeof validIntents)[number])
       : null;
   if (intent === null) return jsonError(400, "Invalid intent");
-  if (text.trim().length === 0) return jsonError(400, "Selected text is empty");
+  if (text.trim().length === 0)
+    return jsonError(400, "Selected text is empty");
 
-  // Reserve a quota slot BEFORE we open the upstream stream so a
-  // quota-blocked request fails fast instead of streaming tokens the
-  // user isn't allowed to receive.
   let gate: { model: string; tier: "small" | "large"; planKey: string };
   try {
     gate = await ctx.runMutation(internal.ai.quota.checkAndConsume, {
@@ -104,10 +89,9 @@ export const rewriteStream = httpAction(async (ctx, request) => {
   }
 
   const prompt = getPrompt(promptIdForRewriteIntent(intent));
-  // For `continue`, the client already sends the trailing document
-  // text as the prompt input, so duplicating it via the context
-  // preamble is pure waste. Skip document context for that intent.
-  const contextPreamble = await ctx.runQuery(
+  // For `continue`, the client sends trailing doc text as the prompt,
+  // so duplicating it via the context preamble wastes tokens.
+  const contextPreamble: string = await ctx.runQuery(
     internal.aiContext.buildPreambleForUser,
     {
       userId,
@@ -117,10 +101,8 @@ export const rewriteStream = httpAction(async (ctx, request) => {
       documentContextChars: intent === "continue" ? 0 : undefined,
     },
   );
-  const start = Date.now();
 
-  // Build the SSE stream. We keep the stream + finalize handles so we
-  // can log to aiRequests once the last chunk is done.
+  const start = Date.now();
   const encoder = new TextEncoder();
   const stream = new ReadableStream({
     async start(controller) {
@@ -129,19 +111,16 @@ export const rewriteStream = httpAction(async (ctx, request) => {
           encoder.encode(`data: ${JSON.stringify(payload)}\n\n`),
         );
       };
-
       try {
-        const res = await generateTextStream({
+        const handle = streamRewrite({
           system: contextPreamble + prompt.system,
           prompt: prompt.user(text, hint),
           model: gate.model,
           maxTokens:
             intent === "expand" || intent === "outline" ? 2000 : 1024,
         });
-        for await (const chunk of res.chunks) {
-          push({ chunk });
-        }
-        const final = await res.finalize();
+        for await (const chunk of handle.chunks) push({ chunk });
+        const final = await handle.finalize();
         const latencyMs = Date.now() - start;
         push({
           done: true,
@@ -150,7 +129,6 @@ export const rewriteStream = httpAction(async (ctx, request) => {
           outputTokens: final.outputTokens,
           latencyMs,
         });
-        // Fire-and-forget log — the client already has its answer.
         await ctx.runMutation(internal.ai.log.logRequest, {
           userId,
           feature: intent,
@@ -172,18 +150,15 @@ export const rewriteStream = httpAction(async (ctx, request) => {
         const latencyMs = Date.now() - start;
         const kind = classifyProviderError(err);
         const raw = err instanceof Error ? err.message : String(err);
-        // Refund the quota slot so a provider error doesn't burn it.
         await ctx
           .runMutation(internal.ai.quota.refund, {
-            userId: userId as Id<"users">,
+            userId,
             tier: gate.tier,
           })
-          .catch(() => {
-            /* best-effort */
-          });
+          .catch(() => {});
         await ctx
           .runMutation(internal.ai.log.logRequest, {
-            userId: userId as Id<"users">,
+            userId,
             feature: intent,
             model: gate.model,
             tier: gate.tier,
@@ -195,9 +170,7 @@ export const rewriteStream = httpAction(async (ctx, request) => {
             promptId: prompt.id,
             promptVersion: prompt.version,
           })
-          .catch(() => {
-            /* best-effort */
-          });
+          .catch(() => {});
         push({ error: friendlyErrorMessage(kind) });
       } finally {
         controller.close();
@@ -228,9 +201,6 @@ function corsHeaders(): Record<string, string> {
 function jsonError(status: number, message: string): Response {
   return new Response(JSON.stringify({ error: message }), {
     status,
-    headers: {
-      ...corsHeaders(),
-      "Content-Type": "application/json",
-    },
+    headers: { ...corsHeaders(), "Content-Type": "application/json" },
   });
 }
