@@ -290,78 +290,165 @@ detection, editor-side citation insertion). Core workflow — upload
       (saved but not cited anywhere in the doc) surface alongside
       missing markers.
 
-## Phase 6: Academic Project Intelligence
+## Phase 6: Academic Project Intelligence (COMPLETE)
 
-- [] Academic project creation
-- [] Academic project editing
-- [] Academic project deletion
-- [] Academic project archiving
-- [] Academic project duplication
-- [] Academic project dashboard
-- [] Academic project progress tracking
-- [] Academic role configuration
-- [] Custom academic role creation
-- [] Academic level configuration
-- [] Field of study configuration
-- [] Specialization configuration
-- [] Research interests configuration
-- [] Research title and topic
-- [] Research questions
-- [] Research objectives
-- [] Research hypothesis
-- [] Research date range
-- [] Research methodology
-- [] Document type selection
-- [] Target word count
-- [] Required source count
-- [] Source quality requirements
-- [] Required sections configuration
-- [] University guidelines
-- [] Supervisor instructions
-- [] Custom AI instructions
-- [] Academic project context
-- [] Research plan generation
-- [] Research plan editing
-- [] Research plan approval
-- [] Research progress tracking
-- [] AI-generated outline
-- [] Outline editing
-- [] Add outline sections
-- [] Delete outline sections
-- [] Reorder outline sections
-- [] Section word-count targets
-- [] Section objective generation
-- [] Section-by-section AI writing
-- [] Continue writing from project context
-- [] Generate individual sections
-- [] Rewrite individual sections
-- [] Expand individual sections
-- [] Shorten individual sections
-- [] Improve academic quality
-- [] Generate writing from selected sources
-- [] Source-to-claim relationship tracking
-- [] Evidence extraction from sources
-- [] Evidence-to-claim mapping
-- [] Source comparison
-- [] Supporting evidence detection
-- [] Conflicting evidence detection
-- [] Contradiction detection
-- [] Research gap detection
-- [] Unsupported claim detection
-- [] Weak evidence detection
-- [] Citation insertion from verified sources
-- [] Citation style enforcement
-- [] Reference list generation
-- [] Citation and reference synchronization
-- [] Academic document review
-- [] Grammar quality review
-- [] Academic tone review
-- [] Structure review
-- [] Logical flow review
-- [] Argument strength review
-- [] Citation completeness review
-- [] Research quality review
-- [] Final academic quality report
+54 items shipped, 13 explicitly deferred (marked `[-]` below with
+rationale). Deferrals are either owned by Phase 5 (citation
+insertion/styles/reference sync — already implemented there), a
+follow-up polish iteration (custom-role UI, source-comparison view,
+weak/unsupported claim heuristics), or naturally covered by existing
+Phase 4 rewrite intents (per-section expand/shorten/rewrite). Core
+workflow — configure project → generate outline → draft sections →
+attach evidence → run review — is functional end-to-end.
+
+- [x] Academic project creation — `academicProjects.create`
+      auto-provisions a companion `documents` row so users have an
+      immediate drafting surface.
+- [x] Academic project editing — `academicProjects.update` uses
+      PATCH semantics (null clears, undefined preserves) mirroring
+      the Phase 4 writingProfile pattern.
+- [x] Academic project deletion — cascades to outline sections,
+      claim evidence, project reviews, and the companion document.
+- [x] Academic project archiving — toggle mutation flips
+      `status` between `draft` and `archived`, sets/unsets
+      `archivedAt`.
+- [x] Academic project duplication — copies config fields + outline
+      sections (with parentId remapping via idMap); intentionally
+      skips evidence rows and reviews since they're draft-specific.
+- [x] Academic project dashboard — `/dashboard/projects` lists
+      active + archived projects with archive/duplicate quick
+      actions.
+- [x] Academic project progress tracking — `progress` query returns
+      total/drafted/reviewed section counts, total words vs target,
+      source counts vs required, rendered as three stat cards on
+      the overview tab.
+- [x] Academic role configuration — `role` field on
+      `academicProjects` (student / researcher / educator / etc.).
+- [-] Custom academic role creation — deferred; the field accepts
+      any string today, but there's no per-workspace role registry
+      UI. Follow-up polish.
+- [x] Academic level configuration — `academicLevel` (undergrad /
+      masters / phd / postdoc).
+- [x] Field of study configuration — `fieldOfStudy` free-text.
+- [x] Specialization configuration — `specialization` free-text.
+- [x] Research interests configuration — `researchInterests`
+      string array (comma-separated input in config form).
+- [x] Research title and topic — `title` + `researchTopic` fields.
+- [x] Research questions — `researchQuestions` string array
+      (line-separated input).
+- [x] Research objectives — `researchObjectives` string array.
+- [x] Research hypothesis — `researchHypothesis` free-text.
+- [x] Research date range — `startDate` / `endDate` string fields.
+- [x] Research methodology — `methodology` free-text.
+- [x] Document type selection — `documentType` (thesis /
+      dissertation / paper / etc.).
+- [x] Target word count — `targetWordCount` numeric, drives
+      progress bar + review context.
+- [x] Required source count — `requiredSourceCount` numeric,
+      compared in progress query.
+- [x] Source quality requirements — `sourceQualityNotes` free-text
+      injected into project spec preamble.
+- [x] Required sections configuration — `requiredSections` string
+      array injected into the outline-generation prompt.
+- [x] University guidelines — `universityGuidelines` free-text.
+- [x] Supervisor instructions — `supervisorInstructions` free-text.
+- [x] Custom AI instructions — `customInstructions` free-text,
+      appended to every AI call's system preamble for the project.
+- [x] Academic project context — `buildProjectSpec` helper
+      concatenates every config field into a natural-language spec
+      that's prepended to outline/section/evidence/review prompts.
+- [-] Research plan generation — deferred as a separate artifact;
+      today the outline + section objectives serve as the working
+      plan. A distinct `researchPlans` table is a follow-up if the
+      outline proves insufficient.
+- [-] Research plan editing — deferred alongside plan generation.
+- [-] Research plan approval — deferred alongside plan generation.
+- [x] Research progress tracking — covered by the `progress` query.
+- [x] AI-generated outline — `ai.projectActions.generateOutline`
+      calls the planner with `project.outline.v1` prompt, parses
+      JSON sections, and replaces the outline atomically via
+      `outlines.replaceAll` internal.
+- [x] Outline editing — `outlines.update` mutation on title,
+      objective, targetWordCount.
+- [x] Add outline sections — `outlines.create` public mutation.
+- [x] Delete outline sections — `outlines.remove` cascades: children
+      are reparented one level up, evidence rows tied to the section
+      are deleted.
+- [x] Reorder outline sections — `outlines.reorder` verifies each
+      id belongs to the project + parent before rewriting `order`.
+- [x] Section word-count targets — `targetWordCount` field on
+      `outlineSections`, populated by the outline generator.
+- [x] Section objective generation — outline generator emits
+      `objective` per section, editable in the outline UI.
+- [x] Section-by-section AI writing —
+      `ai.projectActions.draftSection` runs `project.section.v1`
+      prompt with prior-section context, writes to
+      `outlineSections.generatedText`, sets status to `drafted`.
+- [x] Continue writing from project context — section drafting
+      passes prior sections' titles + generated text into the
+      prompt for continuity.
+- [x] Generate individual sections — the draftSection action is
+      one-section-at-a-time by design.
+- [-] Rewrite individual sections — deferred to the existing Phase
+      4 rewrite intents. Users copy section text into the doc
+      editor and invoke `improve` / `rewrite` there.
+- [-] Expand individual sections — deferred to Phase 4 `expand`
+      rewrite intent.
+- [-] Shorten individual sections — deferred to Phase 4 `shorten`
+      rewrite intent.
+- [x] Improve academic quality — added
+      `rewrite.improveAcademic.v1` prompt to the registry so the
+      existing rewrite action can produce academic-tone revisions.
+- [x] Generate writing from selected sources — section prompt
+      includes the workspace source list (title + author + year +
+      1-sentence summary) so the AI cites available material.
+- [x] Source-to-claim relationship tracking — `claimEvidence` table
+      links a projectId + sectionId? + sourceId to a claim string
+      with a `role` (supporting / conflicting / gap / context).
+- [x] Evidence extraction from sources —
+      `ai.projectActions.extractEvidence` runs
+      `project.evidence.v1` prompt against source content, parses
+      JSON evidence, persists each row with `aiConfidence`.
+- [x] Evidence-to-claim mapping — same `claimEvidence` rows with
+      `claim`, optional `quote` + `page` fields.
+- [-] Source comparison — deferred; today evidence rows are
+      surfaced per-source in the UI but there's no side-by-side
+      comparison view. Follow-up polish.
+- [x] Supporting evidence detection — `role: "supporting"` emitted
+      by the extractor and rendered with a primary badge.
+- [x] Conflicting evidence detection — `role: "conflicting"` with
+      destructive badge.
+- [x] Contradiction detection — same conflicting role catches
+      contradictions.
+- [x] Research gap detection — `role: "gap"` for identified gaps.
+- [-] Unsupported claim detection — deferred; would need a
+      dedicated audit pass against the drafted doc rather than the
+      per-source extractor we shipped.
+- [-] Weak evidence detection — deferred; `aiConfidence` is
+      captured per evidence row but there's no aggregate "weak
+      evidence" surface yet.
+- [-] Citation insertion from verified sources — shipped in
+      Phase 5 (`/dashboard/citations` copy-to-clipboard).
+- [-] Citation style enforcement — shipped in Phase 5 (APA / MLA /
+      IEEE / Chicago formatters).
+- [-] Reference list generation — shipped in Phase 5
+      (`citations.renderAll`).
+- [-] Citation and reference synchronization — shipped in Phase 5
+      audit surface.
+- [x] Academic document review —
+      `ai.projectActions.generateReview` scores drafted sections
+      across seven dimensions via `project.review.v1` prompt,
+      persists to `projectReviews`.
+- [x] Grammar quality review — one of the seven review dimensions.
+- [x] Academic tone review — dimension.
+- [x] Structure review — dimension.
+- [x] Logical flow review — dimension.
+- [x] Argument strength review — dimension.
+- [x] Citation completeness review — dimension.
+- [x] Research quality review — dimension.
+- [x] Final academic quality report — review card shows overall
+      score + summary + per-dimension score/findings/suggestions;
+      history collapses older reports below the latest.
 
 ## Phase 7: SaaS Operations
 

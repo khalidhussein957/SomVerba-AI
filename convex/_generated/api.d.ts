@@ -8,6 +8,8 @@
  * @module
  */
 
+import type * as academicProjects from "../academicProjects.js";
+import type * as academicProjectsInternal from "../academicProjectsInternal.js";
 import type * as admin from "../admin.js";
 import type * as ai_chat from "../ai/chat.js";
 import type * as ai_chatStream from "../ai/chatStream.js";
@@ -16,6 +18,8 @@ import type * as ai_fileProcess from "../ai/fileProcess.js";
 import type * as ai_grammar from "../ai/grammar.js";
 import type * as ai_log from "../ai/log.js";
 import type * as ai_pricing from "../ai/pricing.js";
+import type * as ai_projectActions from "../ai/projectActions.js";
+import type * as ai_projectActionsParse from "../ai/projectActionsParse.js";
 import type * as ai_prompts from "../ai/prompts.js";
 import type * as ai_providerErrors from "../ai/providerErrors.js";
 import type * as ai_providerStreams from "../ai/providerStreams.js";
@@ -30,12 +34,15 @@ import type * as chat from "../chat.js";
 import type * as citationFormatters from "../citationFormatters.js";
 import type * as citations from "../citations.js";
 import type * as documents from "../documents.js";
+import type * as evidence from "../evidence.js";
 import type * as extension from "../extension.js";
 import type * as files from "../files.js";
 import type * as http from "../http.js";
 import type * as otp_ResendOTPEmailVerification from "../otp/ResendOTPEmailVerification.js";
 import type * as otp_ResendOTPPasswordReset from "../otp/ResendOTPPasswordReset.js";
+import type * as outlines from "../outlines.js";
 import type * as plans from "../plans.js";
+import type * as projectReviews from "../projectReviews.js";
 import type * as rateLimiter from "../rateLimiter.js";
 import type * as researchSources from "../researchSources.js";
 import type * as users from "../users.js";
@@ -50,6 +57,8 @@ import type {
 } from "convex/server";
 
 declare const fullApi: ApiFromModules<{
+  academicProjects: typeof academicProjects;
+  academicProjectsInternal: typeof academicProjectsInternal;
   admin: typeof admin;
   "ai/chat": typeof ai_chat;
   "ai/chatStream": typeof ai_chatStream;
@@ -58,6 +67,8 @@ declare const fullApi: ApiFromModules<{
   "ai/grammar": typeof ai_grammar;
   "ai/log": typeof ai_log;
   "ai/pricing": typeof ai_pricing;
+  "ai/projectActions": typeof ai_projectActions;
+  "ai/projectActionsParse": typeof ai_projectActionsParse;
   "ai/prompts": typeof ai_prompts;
   "ai/providerErrors": typeof ai_providerErrors;
   "ai/providerStreams": typeof ai_providerStreams;
@@ -72,12 +83,15 @@ declare const fullApi: ApiFromModules<{
   citationFormatters: typeof citationFormatters;
   citations: typeof citations;
   documents: typeof documents;
+  evidence: typeof evidence;
   extension: typeof extension;
   files: typeof files;
   http: typeof http;
   "otp/ResendOTPEmailVerification": typeof otp_ResendOTPEmailVerification;
   "otp/ResendOTPPasswordReset": typeof otp_ResendOTPPasswordReset;
+  outlines: typeof outlines;
   plans: typeof plans;
+  projectReviews: typeof projectReviews;
   rateLimiter: typeof rateLimiter;
   researchSources: typeof researchSources;
   users: typeof users;

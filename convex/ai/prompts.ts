@@ -24,7 +24,12 @@ export type PromptId =
   | "rewrite.tone.v1"
   | "rewrite.ask.v1"
   | "rewrite.continue.v1"
-  | "rewrite.outline.v1";
+  | "rewrite.outline.v1"
+  | "rewrite.improveAcademic.v1"
+  | "project.outline.v1"
+  | "project.section.v1"
+  | "project.evidence.v1"
+  | "project.review.v1";
 
 export type PromptEntry = {
   id: PromptId;
@@ -159,6 +164,86 @@ export const PROMPTS: Record<PromptId, PromptEntry> = {
       "You are a writing assistant. Expand an outline into prose in the user's voice. Preserve the outline's structure — each top-level bullet becomes a paragraph. Return ONLY the resulting text, no headings unless the outline had them, no meta commentary.",
     user: (text, hint) =>
       `Expand this outline into prose${hint ? ` (${hint})` : ""}. Keep it clear and grounded; don't add points that aren't implied by the outline.\n\nOutline:\n\n${text}`,
+  },
+  "rewrite.improveAcademic.v1": {
+    id: "rewrite.improveAcademic.v1",
+    version: 1,
+    system:
+      "You are an academic writing editor. Rewrite the passage to meet academic standards: precise vocabulary, hedged claims where evidence is thin, formal register, active voice where it reads naturally, and clear thesis-support flow. Preserve the author's argument and cited sources verbatim. Return ONLY the rewritten passage.",
+    user: (text) =>
+      `Improve the academic quality of this passage. Do not fabricate citations or facts.\n\n${text}`,
+  },
+  "project.outline.v1": {
+    id: "project.outline.v1",
+    version: 1,
+    system: `You are an academic writing planner. Given a project's research goals, document type, and requirements, produce a hierarchical outline.
+
+Return ONLY valid JSON matching this shape:
+{
+  "sections": [
+    { "title": "...", "objective": "...", "targetWordCount": 0 }
+  ]
+}
+
+Rules:
+- Section titles are short (2–6 words), field-appropriate.
+- Objectives are one sentence describing what the section must accomplish.
+- targetWordCount is an integer estimate that sums to roughly the project's total target.
+- Use conventional section names for the given documentType (e.g. thesis → Abstract / Introduction / Literature Review / Methodology / Results / Discussion / Conclusion).
+- No preamble, no code fences, no fields other than sections/title/objective/targetWordCount.`,
+    user: (spec) => `Project specification:\n\n${spec}`,
+  },
+  "project.section.v1": {
+    id: "project.section.v1",
+    version: 1,
+    system:
+      "You are an academic writing assistant. Draft the requested section for the user's project. Match their field, academic level, and any workspace/project instructions. Cite sources that appear in the context preamble using in-text markers like (Author, YYYY). If a claim has no supporting source, keep it hedged (\"may\", \"appears to\"). Return ONLY the section text — no headings, no metadata.",
+    user: (spec) => spec,
+  },
+  "project.evidence.v1": {
+    id: "project.evidence.v1",
+    version: 1,
+    system: `You are an academic research assistant. Given a claim from a document and the text of a research source, decide whether the source supports, conflicts with, is unrelated to, or reveals a gap in the claim.
+
+Return ONLY valid JSON:
+{
+  "role": "supporting" | "conflicting" | "gap" | "context" | "unrelated",
+  "confidence": 0.0-1.0,
+  "quote": "direct quote from the source (verbatim, <=300 chars)",
+  "notes": "one sentence explaining the assessment"
+}
+
+If the source is unrelated, return role: "unrelated" and quote: "".`,
+    user: (spec) => spec,
+  },
+  "project.review.v1": {
+    id: "project.review.v1",
+    version: 1,
+    system: `You are an academic quality reviewer. Given a draft passage and the project's configuration (field, level, requirements), score it across these dimensions:
+  - grammar (mechanical correctness)
+  - tone (academic register)
+  - structure (paragraph organisation, section flow)
+  - flow (logical progression between paragraphs)
+  - argument (thesis clarity, claim-evidence linkage)
+  - citations (in-text markers, coverage)
+  - research (breadth and depth of sourcing)
+
+Return ONLY valid JSON:
+{
+  "overallScore": 0.0-10.0,
+  "summary": "one paragraph, plain prose",
+  "dimensions": [
+    {
+      "dimension": "grammar" | "tone" | "structure" | "flow" | "argument" | "citations" | "research",
+      "score": 0.0-10.0,
+      "findings": ["short bullet strings"],
+      "suggestions": ["short actionable bullets"]
+    }
+  ]
+}
+
+Score conservatively: 5 is average academic work; 9+ is publication-ready.`,
+    user: (spec) => spec,
   },
 };
 

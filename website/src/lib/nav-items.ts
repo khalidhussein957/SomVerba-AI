@@ -6,6 +6,7 @@ import {
   Building2,
   CreditCard,
   FileText,
+  FolderKanban,
   LayoutDashboard,
   LibraryBig,
   MessageSquareText,
@@ -28,6 +29,7 @@ export type NavItem = {
 export const userNav: NavItem[] = [
   { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
   { href: "/dashboard/workspace", label: "Writing Workspace", icon: Sparkles },
+  { href: "/dashboard/projects", label: "Projects", icon: FolderKanban },
   { href: "/dashboard/documents", label: "Documents", icon: FileText },
   { href: "/dashboard/research", label: "Research", icon: Search },
   { href: "/dashboard/citations", label: "Citations", icon: BookMarked },
