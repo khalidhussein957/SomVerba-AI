@@ -163,6 +163,192 @@ describe("workspaces — RBAC on documents", () => {
     ).rejects.toThrow(/last admin/);
   });
 
+  test("parallel ensureMinePersonal converges on a single workspace", async () => {
+    // Convex OCC serializes concurrent writes: two racing calls should
+    // land on the same personal workspace, with exactly one admin
+    // membership row.
+    const t = setupTest();
+    const alice = await t.run(async (ctx) =>
+      ctx.db.insert("users", { email: "alice-race@example.com" }),
+    );
+    const asAlice = t.withIdentity({ subject: alice, issuer: "test" });
+    const [a, b] = await Promise.all([
+      asAlice.mutation(api.workspaces.ensureMinePersonal, {}),
+      asAlice.mutation(api.workspaces.ensureMinePersonal, {}),
+    ]);
+    expect(a).toBe(b);
+    const workspaces = await t.run(async (ctx) =>
+      ctx.db
+        .query("workspaces")
+        .withIndex("by_owner", (q) => q.eq("ownerUserId", alice))
+        .collect(),
+    );
+    expect(workspaces).toHaveLength(1);
+    const memberships = await t.run(async (ctx) =>
+      ctx.db
+        .query("workspaceMembers")
+        .withIndex("by_user", (q) => q.eq("userId", alice))
+        .collect(),
+    );
+    expect(memberships).toHaveLength(1);
+    expect(memberships[0].role).toBe("admin");
+  });
+
+  test("create doc with explicit workspaceId enforces editor role", async () => {
+    const t = setupTest();
+    const alice = await t.run(async (ctx) =>
+      ctx.db.insert("users", { email: "alice-explicit@example.com" }),
+    );
+    const bob = await t.run(async (ctx) =>
+      ctx.db.insert("users", { email: "bob-explicit@example.com" }),
+    );
+    const asAlice = t.withIdentity({ subject: alice, issuer: "test" });
+    const asBob = t.withIdentity({ subject: bob, issuer: "test" });
+    // Alice creates a team workspace and adds Bob as viewer.
+    const wsId = await asAlice.mutation(api.workspaces.createWorkspace, {
+      name: "Team",
+    });
+    await t.run(async (ctx) =>
+      ctx.db.insert("workspaceMembers", {
+        workspaceId: wsId,
+        userId: bob,
+        role: "viewer",
+      }),
+    );
+    // Alice can create in her team workspace.
+    const aliceDoc = await asAlice.mutation(api.documents.create, {
+      workspaceId: wsId,
+      title: "team doc",
+    });
+    expect(aliceDoc).toBeDefined();
+    // Bob (viewer) can't create in the same workspace.
+    await expect(
+      asBob.mutation(api.documents.create, {
+        workspaceId: wsId,
+        title: "bob's attempt",
+      }),
+    ).rejects.toThrow(/editor role/);
+  });
+
+  test("inviteByEmail adds membership; second call updates the role", async () => {
+    const t = setupTest();
+    const alice = await t.run(async (ctx) =>
+      ctx.db.insert("users", { email: "alice-invite@example.com" }),
+    );
+    const bob = await t.run(async (ctx) =>
+      ctx.db.insert("users", { email: "bob-invite@example.com" }),
+    );
+    const asAlice = t.withIdentity({ subject: alice, issuer: "test" });
+    const wsId = await asAlice.mutation(api.workspaces.createWorkspace, {
+      name: "Squad",
+    });
+    // First invite: inserts.
+    const first = await asAlice.mutation(api.workspaces.inviteByEmail, {
+      workspaceId: wsId,
+      email: "bob-invite@example.com",
+      role: "editor",
+    });
+    expect(first.updated).toBe(false);
+    // Second invite (same person, different role): patches, doesn't
+    // duplicate the row.
+    const second = await asAlice.mutation(api.workspaces.inviteByEmail, {
+      workspaceId: wsId,
+      email: "BOB-INVITE@example.com",
+      role: "admin",
+    });
+    expect(second.updated).toBe(true);
+    expect(second.membershipId).toBe(first.membershipId);
+    // Only one membership row for Bob.
+    const bobMemberships = await t.run(async (ctx) =>
+      ctx.db
+        .query("workspaceMembers")
+        .withIndex("by_user", (q) => q.eq("userId", bob))
+        .collect(),
+    );
+    expect(bobMemberships).toHaveLength(1);
+    expect(bobMemberships[0].role).toBe("admin");
+  });
+
+  test("removeMember drops the row; refuses to remove last admin", async () => {
+    const t = setupTest();
+    const alice = await t.run(async (ctx) =>
+      ctx.db.insert("users", { email: "alice-remove@example.com" }),
+    );
+    const bob = await t.run(async (ctx) =>
+      ctx.db.insert("users", { email: "bob-remove@example.com" }),
+    );
+    const asAlice = t.withIdentity({ subject: alice, issuer: "test" });
+    const wsId = await asAlice.mutation(api.workspaces.createWorkspace, {
+      name: "Crew",
+    });
+    await asAlice.mutation(api.workspaces.inviteByEmail, {
+      workspaceId: wsId,
+      email: "bob-remove@example.com",
+      role: "editor",
+    });
+    await asAlice.mutation(api.workspaces.removeMember, {
+      workspaceId: wsId,
+      userId: bob,
+    });
+    const members = await asAlice.query(api.workspaces.listMembers, {
+      workspaceId: wsId,
+    });
+    expect(members).toHaveLength(1);
+    // Removing Alice (last admin) is blocked.
+    await expect(
+      asAlice.mutation(api.workspaces.removeMember, {
+        workspaceId: wsId,
+        userId: alice,
+      }),
+    ).rejects.toThrow(/last admin/);
+  });
+
+  test("deleteWorkspace cascades docs + versions + members; refuses personal", async () => {
+    const t = setupTest();
+    const alice = await t.run(async (ctx) =>
+      ctx.db.insert("users", { email: "alice-delete@example.com" }),
+    );
+    const asAlice = t.withIdentity({ subject: alice, issuer: "test" });
+    const wsId = await asAlice.mutation(api.workspaces.createWorkspace, {
+      name: "Doomed",
+    });
+    const docId = await asAlice.mutation(api.documents.create, {
+      workspaceId: wsId,
+    });
+    await asAlice.mutation(api.versions.createSnapshot, { documentId: docId });
+    await asAlice.mutation(api.workspaces.deleteWorkspace, {
+      workspaceId: wsId,
+    });
+    const remainingDocs = await t.run(async (ctx) =>
+      ctx.db
+        .query("documents")
+        .withIndex("by_workspace_and_updated", (q) => q.eq("workspaceId", wsId))
+        .collect(),
+    );
+    expect(remainingDocs).toHaveLength(0);
+    const remainingVersions = await t.run(async (ctx) =>
+      ctx.db.query("versions").collect(),
+    );
+    expect(remainingVersions).toHaveLength(0);
+    const remainingMembers = await t.run(async (ctx) =>
+      ctx.db
+        .query("workspaceMembers")
+        .withIndex("by_workspace", (q) => q.eq("workspaceId", wsId))
+        .collect(),
+    );
+    expect(remainingMembers).toHaveLength(0);
+    // Personal workspaces can't be deleted.
+    const personalId = await asAlice.mutation(
+      api.workspaces.ensureMinePersonal,
+      {},
+    );
+    await expect(
+      asAlice.mutation(api.workspaces.deleteWorkspace, {
+        workspaceId: personalId,
+      }),
+    ).rejects.toThrow(/personal/i);
+  });
+
   test("versions.list requires membership; restore requires editor", async () => {
     const t = setupTest();
     const alice = await t.run(async (ctx) =>

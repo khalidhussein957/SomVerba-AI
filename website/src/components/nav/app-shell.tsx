@@ -1,5 +1,7 @@
 "use client";
 
+import { api } from "@convex/_generated/api";
+import { useMutation } from "convex/react";
 import { useEffect, type ReactNode } from "react";
 import { AppSidebar } from "@/components/nav/app-sidebar";
 import { hydrateUIStore, useUIStore } from "@/stores/ui";
@@ -19,12 +21,23 @@ type Props = {
  */
 export function AppShell({ children, section }: Props) {
   const focusMode = useUIStore((s) => s.focusMode);
+  const ensureMinePersonal = useMutation(api.workspaces.ensureMinePersonal);
   // Hydrate persisted panel prefs once we mount on the client. Kept
   // here (not in the root layout) so landing/auth pages don't pay for
   // a localStorage read they'll never use.
   useEffect(() => {
     hydrateUIStore();
   }, []);
+  // Ensure the caller has a personal workspace + any legacy documents
+  // are backfilled into it. Idempotent server-side, so calling on
+  // every dashboard mount is safe. Errors are swallowed — if the
+  // network is down or the mutation fails, the user's next explicit
+  // action (create doc, open editor) will retry via its own code path.
+  useEffect(() => {
+    void ensureMinePersonal().catch(() => {
+      /* provisioning is best-effort on mount */
+    });
+  }, [ensureMinePersonal]);
   return (
     <div
       className={cn(

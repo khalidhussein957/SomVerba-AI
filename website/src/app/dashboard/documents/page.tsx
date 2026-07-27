@@ -8,17 +8,21 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { useUIStore } from "@/stores/ui";
 
 export default function DocumentsPage() {
   const router = useRouter();
   const documents = useQuery(api.documents.list);
   const createDoc = useMutation(api.documents.create);
+  const activeWorkspaceId = useUIStore((s) => s.activeWorkspaceId);
   const [creating, setCreating] = useState(false);
 
   const onCreate = async () => {
     setCreating(true);
     try {
-      const id = await createDoc({});
+      const id = await createDoc(
+        activeWorkspaceId ? { workspaceId: activeWorkspaceId } : {},
+      );
       router.push(`/dashboard/documents/${id}`);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Could not create.");

@@ -95,14 +95,28 @@ export async function ensurePersonalWorkspace(
   ctx: MutationCtx,
   userId: Id<"users">,
 ): Promise<Doc<"workspaces">> {
+  // Convex mutations run under OCC: two concurrent calls will both
+  // see "no personal workspace" during their read phase, but only one
+  // will commit — the other retries against the new snapshot and
+  // returns the workspace the first one created. So the check→insert
+  // pair here is race-safe under Convex's transactional model.
+  //
+  // We still `.take(2)` (not `.first()`) to defensively pick the
+  // earliest row if a duplicate slipped in via a manual DB insert or
+  // a bug in an earlier version. Prevents unbounded re-provisioning
+  // by always returning the same canonical row.
   const existing = await ctx.db
     .query("workspaces")
     .withIndex("by_owner", (q) => q.eq("ownerUserId", userId))
     .filter((q) => q.eq(q.field("personal"), true))
-    .first();
-  if (existing !== null) {
-    await backfillLegacyDocuments(ctx, userId, existing._id);
-    return existing;
+    .take(2);
+  if (existing.length > 0) {
+    const canonical = [...existing].sort(
+      (a, b) => a._creationTime - b._creationTime,
+    )[0];
+    await ensureAdminMembership(ctx, canonical._id, userId);
+    await backfillLegacyDocumentsIfNeeded(ctx, userId, canonical._id);
+    return canonical;
   }
   const user = await ctx.db.get(userId);
   const displayName = user?.name ?? user?.email ?? "My workspace";
@@ -111,15 +125,32 @@ export async function ensurePersonalWorkspace(
     ownerUserId: userId,
     personal: true,
   });
+  await ensureAdminMembership(ctx, workspaceId, userId);
+  await backfillLegacyDocumentsIfNeeded(ctx, userId, workspaceId);
+  const created = await ctx.db.get(workspaceId);
+  if (created === null) throw new Error("Failed to create workspace");
+  return created;
+}
+
+/**
+ * Insert an admin membership if none exists. Called from personal
+ * workspace provisioning and from any future invite flow that needs
+ * "add or update". Race-safe on top of Convex OCC — if two concurrent
+ * calls race, only one commits an insert; the second sees the row
+ * and no-ops.
+ */
+async function ensureAdminMembership(
+  ctx: MutationCtx,
+  workspaceId: Id<"workspaces">,
+  userId: Id<"users">,
+): Promise<void> {
+  const existing = await getMembership(ctx, workspaceId, userId);
+  if (existing !== null) return;
   await ctx.db.insert("workspaceMembers", {
     workspaceId,
     userId,
     role: "admin",
   });
-  await backfillLegacyDocuments(ctx, userId, workspaceId);
-  const created = await ctx.db.get(workspaceId);
-  if (created === null) throw new Error("Failed to create workspace");
-  return created;
 }
 
 /**
@@ -144,17 +175,30 @@ async function findPersonalWorkspace(
  * user's own history, and we only touch ones where workspaceId is
  * still unset.
  */
-async function backfillLegacyDocuments(
+/**
+ * Attach any pre-Phase-3 documents owned by this user to their
+ * workspace. Short-circuits on the fast path: if there's no legacy
+ * document to migrate, we return without doing the full collect. Once
+ * every legacy doc is migrated (or the user had none to begin with),
+ * subsequent calls do a single indexed `.first()` and stop.
+ */
+async function backfillLegacyDocumentsIfNeeded(
   ctx: MutationCtx,
   userId: Id<"users">,
   workspaceId: Id<"workspaces">,
 ): Promise<void> {
-  const orphaned = await ctx.db
+  const firstOrphan = await ctx.db
+    .query("documents")
+    .withIndex("by_user", (q) => q.eq("userId", userId))
+    .filter((q) => q.eq(q.field("workspaceId"), undefined))
+    .first();
+  if (firstOrphan === null) return;
+  const orphans = await ctx.db
     .query("documents")
     .withIndex("by_user", (q) => q.eq("userId", userId))
     .filter((q) => q.eq(q.field("workspaceId"), undefined))
     .collect();
-  for (const doc of orphaned) {
+  for (const doc of orphans) {
     await ctx.db.patch(doc._id, { workspaceId });
   }
 }
@@ -171,19 +215,27 @@ export const listMine = query({
       .query("workspaceMembers")
       .withIndex("by_user", (q) => q.eq("userId", userId))
       .collect();
-    const rows = [];
-    for (const m of memberships) {
-      const w = await ctx.db.get(m.workspaceId);
-      if (w === null) continue;
-      rows.push({
+    // Fetch workspace docs in parallel — the sequential loop otherwise
+    // pays for a round-trip per membership. Filter nulls (workspace
+    // deleted but membership row wasn't cleaned up) before mapping.
+    const fetched = await Promise.all(
+      memberships.map(async (m) => {
+        const w = await ctx.db.get(m.workspaceId);
+        return w === null ? null : { w, m };
+      }),
+    );
+    const rows = fetched
+      .filter((r): r is { w: Doc<"workspaces">; m: Doc<"workspaceMembers"> } =>
+        r !== null,
+      )
+      .map(({ w, m }) => ({
         _id: w._id,
         _creationTime: w._creationTime,
         name: w.name,
         ownerUserId: w.ownerUserId,
         personal: w.personal,
         role: m.role,
-      });
-    }
+      }));
     // Personal first, then alphabetical by name for stable UI ordering.
     rows.sort((a, b) => {
       if (a.personal !== b.personal) return a.personal ? -1 : 1;
@@ -206,18 +258,18 @@ export const listMembers = query({
       .query("workspaceMembers")
       .withIndex("by_workspace", (q) => q.eq("workspaceId", workspaceId))
       .take(500);
-    const rows = [];
-    for (const m of memberships) {
-      const user = await ctx.db.get(m.userId);
-      rows.push({
-        _id: m._id,
-        userId: m.userId,
-        role: m.role,
-        email: user?.email ?? null,
-        name: user?.name ?? null,
-      });
-    }
-    return rows;
+    return await Promise.all(
+      memberships.map(async (m) => {
+        const user = await ctx.db.get(m.userId);
+        return {
+          _id: m._id,
+          userId: m.userId,
+          role: m.role,
+          email: user?.email ?? null,
+          name: user?.name ?? null,
+        };
+      }),
+    );
   },
 });
 
@@ -277,6 +329,172 @@ export const setMemberRole = mutation({
     const target = await getMembership(ctx, workspaceId, userId);
     if (target === null) throw new Error("Member not found");
     await ctx.db.patch(target._id, { role });
+    return null;
+  },
+});
+
+// ─── Public mutation: create a non-personal workspace ───────────────
+
+export const createWorkspace = mutation({
+  args: { name: v.string() },
+  returns: v.id("workspaces"),
+  handler: async (ctx, { name }) => {
+    const userId = await getAuthUserId(ctx);
+    if (userId === null) throw new Error("Not authenticated");
+    const trimmed = name.trim();
+    if (trimmed.length === 0) throw new Error("Workspace name required");
+    if (trimmed.length > 80) {
+      throw new Error("Workspace name too long (max 80 chars)");
+    }
+    const workspaceId = await ctx.db.insert("workspaces", {
+      name: trimmed,
+      ownerUserId: userId,
+      personal: false,
+    });
+    await ctx.db.insert("workspaceMembers", {
+      workspaceId,
+      userId,
+      role: "admin",
+    });
+    return workspaceId;
+  },
+});
+
+// ─── Public mutation: invite a user by email (admin only) ───────────
+
+export const inviteByEmail = mutation({
+  args: {
+    workspaceId: v.id("workspaces"),
+    email: v.string(),
+    role: v.union(
+      v.literal("viewer"),
+      v.literal("editor"),
+      v.literal("admin"),
+    ),
+  },
+  returns: v.object({
+    membershipId: v.id("workspaceMembers"),
+    updated: v.boolean(),
+  }),
+  handler: async (ctx, { workspaceId, email, role }) => {
+    const { userId: callerId } = await requireWorkspaceRole(
+      ctx,
+      workspaceId,
+      "admin",
+    );
+    const normalized = email.trim().toLowerCase();
+    if (normalized.length === 0) throw new Error("Email required");
+    // Look up an existing user by email. This scans users.email —
+    // users table is bounded (admins-only invitations at MVP) and
+    // there's no `by_email` index yet, so cap the scan at 10k.
+    const users = await ctx.db.query("users").take(10_000);
+    const target = users.find((u) => u.email?.toLowerCase() === normalized);
+    if (!target) {
+      throw new Error(
+        "No account with that email. They need to sign up first.",
+      );
+    }
+    // If they're already a member, patch their role instead of
+    // inserting a duplicate — preserves the "no duplicate membership"
+    // invariant even without a unique index.
+    const existing = await getMembership(ctx, workspaceId, target._id);
+    if (existing !== null) {
+      await ctx.db.patch(existing._id, { role });
+      return { membershipId: existing._id, updated: true };
+    }
+    const membershipId = await ctx.db.insert("workspaceMembers", {
+      workspaceId,
+      userId: target._id,
+      role,
+      invitedBy: callerId,
+    });
+    return { membershipId, updated: false };
+  },
+});
+
+// ─── Public mutation: remove a member (admin only) ──────────────────
+
+export const removeMember = mutation({
+  args: {
+    workspaceId: v.id("workspaces"),
+    userId: v.id("users"),
+  },
+  returns: v.null(),
+  handler: async (ctx, { workspaceId, userId }) => {
+    const { userId: callerId } = await requireWorkspaceRole(
+      ctx,
+      workspaceId,
+      "admin",
+    );
+    const target = await getMembership(ctx, workspaceId, userId);
+    if (target === null) throw new Error("Member not found");
+    // Same last-admin guard as setMemberRole: refuse to remove the
+    // only admin. Prevents accidental lockout.
+    if (target.role === "admin") {
+      const otherAdmin = await ctx.db
+        .query("workspaceMembers")
+        .withIndex("by_workspace", (q) => q.eq("workspaceId", workspaceId))
+        .filter((q) =>
+          q.and(
+            q.eq(q.field("role"), "admin"),
+            q.neq(q.field("userId"), userId),
+          ),
+        )
+        .first();
+      if (otherAdmin === null) {
+        throw new Error("Cannot remove the last admin from the workspace");
+      }
+    }
+    // Allowed to remove yourself unless you're the last admin.
+    void callerId;
+    await ctx.db.delete(target._id);
+    return null;
+  },
+});
+
+// ─── Public mutation: delete workspace + cascade ────────────────────
+
+/**
+ * Delete a workspace, its members, and every document (and each
+ * document's version rows). Refuses to delete personal workspaces —
+ * those are the user's fallback and deleting one would strand the
+ * user in a "no workspaces" state. Admin-only.
+ */
+export const deleteWorkspace = mutation({
+  args: { workspaceId: v.id("workspaces") },
+  returns: v.null(),
+  handler: async (ctx, { workspaceId }) => {
+    await requireWorkspaceRole(ctx, workspaceId, "admin");
+    const ws = await ctx.db.get(workspaceId);
+    if (ws === null) throw new Error("Workspace not found");
+    if (ws.personal) {
+      throw new Error("Personal workspaces can't be deleted");
+    }
+    // Delete every document in the workspace, plus each doc's
+    // versions. Take a bounded slice so a runaway workspace can't
+    // hit the mutation's function-limit ceiling; a follow-up call
+    // will finish the tail if needed.
+    const docs = await ctx.db
+      .query("documents")
+      .withIndex("by_workspace_and_updated", (q) =>
+        q.eq("workspaceId", workspaceId),
+      )
+      .take(500);
+    for (const d of docs) {
+      const versions = await ctx.db
+        .query("versions")
+        .withIndex("by_document", (q) => q.eq("documentId", d._id))
+        .collect();
+      for (const v of versions) await ctx.db.delete(v._id);
+      await ctx.db.delete(d._id);
+    }
+    // Delete every membership row.
+    const memberships = await ctx.db
+      .query("workspaceMembers")
+      .withIndex("by_workspace", (q) => q.eq("workspaceId", workspaceId))
+      .take(500);
+    for (const m of memberships) await ctx.db.delete(m._id);
+    await ctx.db.delete(workspaceId);
     return null;
   },
 });

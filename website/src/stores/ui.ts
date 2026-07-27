@@ -1,3 +1,4 @@
+import type { Id } from "@convex/_generated/dataModel";
 import { create } from "zustand";
 import { persist, createJSONStorage } from "zustand/middleware";
 
@@ -23,12 +24,17 @@ type UIState = {
   editorPanelOpen: boolean;
   editorPanelTab: EditorRightTab;
   focusMode: boolean;
+  // The workspace the sidebar is currently pointed at. Null means
+  // "use personal (auto-resolved on the server)". Persisted so a
+  // page reload doesn't drop the user's workspace context.
+  activeWorkspaceId: Id<"workspaces"> | null;
 
   setEditorPanelOpen: (open: boolean) => void;
   toggleEditorPanel: () => void;
   setEditorPanelTab: (tab: EditorRightTab) => void;
   toggleFocusMode: () => void;
   setFocusMode: (on: boolean) => void;
+  setActiveWorkspaceId: (id: Id<"workspaces"> | null) => void;
 };
 
 export const useUIStore = create<UIState>()(
@@ -37,6 +43,7 @@ export const useUIStore = create<UIState>()(
       editorPanelOpen: true,
       editorPanelTab: "grammar",
       focusMode: false,
+      activeWorkspaceId: null,
 
       setEditorPanelOpen: (open) => set({ editorPanelOpen: open }),
       toggleEditorPanel: () =>
@@ -44,6 +51,7 @@ export const useUIStore = create<UIState>()(
       setEditorPanelTab: (tab) => set({ editorPanelTab: tab }),
       toggleFocusMode: () => set((s) => ({ focusMode: !s.focusMode })),
       setFocusMode: (on) => set({ focusMode: on }),
+      setActiveWorkspaceId: (id) => set({ activeWorkspaceId: id }),
     }),
     {
       name: "somverba:ui",
@@ -54,6 +62,7 @@ export const useUIStore = create<UIState>()(
       partialize: (state) => ({
         editorPanelOpen: state.editorPanelOpen,
         editorPanelTab: state.editorPanelTab,
+        activeWorkspaceId: state.activeWorkspaceId,
       }),
       // Do not hydrate from storage until we're on the client, or
       // Next.js will render the server default and immediately swap

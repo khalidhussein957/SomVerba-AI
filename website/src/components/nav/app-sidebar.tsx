@@ -11,6 +11,7 @@ import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { adminNav, userNav } from "@/lib/nav-items";
+import { WorkspaceSwitcher } from "@/components/nav/workspace-switcher";
 
 type Props = {
   section: "user" | "admin";
@@ -118,6 +119,8 @@ export function AppSidebar({ section }: Props) {
             </span>
           </Link>
         </div>
+
+        {section === "user" && <WorkspaceSwitcher />}
 
         <div className="px-5 pt-5">
           <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-muted-foreground">
