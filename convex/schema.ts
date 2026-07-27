@@ -163,6 +163,43 @@ export default defineSchema({
     updatedAt: v.number(),
   }).index("by_user", ["userId"]),
 
+  // User- or workspace-uploaded files (PDF, DOCX). Convex file
+  // storage holds the actual bytes; this row records metadata + the
+  // processing pipeline status. Every file is scoped to a workspace
+  // so members share and access is gated by workspace role. A
+  // successful processing pass populates one or more researchSources
+  // rows with extracted text so the AI context builder can pull
+  // them in.
+  files: defineTable({
+    workspaceId: v.id("workspaces"),
+    userId: v.id("users"), // uploader (audit)
+    storageId: v.id("_storage"),
+    name: v.string(),
+    contentType: v.string(),
+    size: v.number(),
+    // Processing pipeline state — see convex/files.ts + ai/fileProcess.ts.
+    //   pending  → just uploaded, waiting for extraction to run
+    //   processing → extraction started
+    //   done     → text extracted, researchSources created
+    //   failed   → extraction failed; check errorMessage
+    processingStatus: v.union(
+      v.literal("pending"),
+      v.literal("processing"),
+      v.literal("done"),
+      v.literal("failed"),
+    ),
+    errorMessage: v.optional(v.string()),
+    extractedChars: v.optional(v.number()),
+    // If processing landed one or more researchSources rows, we
+    // record the count here so the UI can link back.
+    sourceCount: v.optional(v.number()),
+    updatedAt: v.number(),
+  })
+    .index("by_workspace", ["workspaceId"])
+    .index("by_workspace_and_updated", ["workspaceId", "updatedAt"])
+    .index("by_user", ["userId"])
+    .index("by_storage", ["storageId"]),
+
   // Research sources associated with a workspace or a specific
   // document. Populated by Phase 5's file ingestion + citations
   // pipelines. Kept here as a schema stub so Phase 4 context-aware
@@ -175,12 +212,48 @@ export default defineSchema({
     title: v.string(),
     url: v.optional(v.string()),
     // Extracted plain-text content; capped at 8000 chars per row so
-    // one huge source can't blow the AI prompt's context window.
+    // one huge source can't blow the AI prompt's context window. When
+    // a source is bigger than the cap, the file-processing pipeline
+    // splits it across multiple rows sharing the same `fileId`.
     content: v.string(),
+    // Optional link back to a file. Set when the source came from a
+    // user upload; undefined when it came from external research
+    // search (Crossref/OpenAlex/etc.).
+    fileId: v.optional(v.id("files")),
+    // 0-based chunk index if this row is one of many for the same
+    // source (long PDFs chunk into multiple researchSources).
+    chunkIndex: v.optional(v.number()),
+
+    // Citation metadata (CSL-JSON-ish flattened). All optional; the
+    // citation engine renders what's present and complains via
+    // "missing citation" warnings when a formatter needs a field
+    // that isn't set.
+    authors: v.optional(v.array(v.string())),
+    year: v.optional(v.number()),
+    doi: v.optional(v.string()),
+    journal: v.optional(v.string()),
+    publisher: v.optional(v.string()),
+    volume: v.optional(v.string()),
+    issue: v.optional(v.string()),
+    pages: v.optional(v.string()),
+    // Where the source came from: user's file, or an external search
+    // provider. Used in the UI to badge sources by origin.
+    origin: v.optional(
+      v.union(
+        v.literal("upload"),
+        v.literal("crossref"),
+        v.literal("openalex"),
+        v.literal("arxiv"),
+        v.literal("semantic-scholar"),
+        v.literal("manual"),
+      ),
+    ),
     updatedAt: v.number(),
   })
     .index("by_workspace", ["workspaceId"])
-    .index("by_document", ["documentId"]),
+    .index("by_document", ["documentId"])
+    .index("by_file", ["fileId"])
+    .index("by_doi", ["doi"]),
 
   // AI Assistant chat conversations. Each user has zero or more
   // conversations, each with an ordered list of messages. Messages

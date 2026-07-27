@@ -6,7 +6,9 @@
     "@convex-dev/rate-limiter": "^0.3.2",
     "@google/genai": "^2.13.0",
     "convex": "^1.42.3",
-    "openai": "^6.49.0"
+    "mammoth": "^1.12.0",
+    "openai": "^6.49.0",
+    "pdf-parse": "^2.4.5"
   },
   "scripts": {
     "dev:convex": "convex dev",
@@ -15,6 +17,7 @@
   },
   "devDependencies": {
     "@edge-runtime/vm": "^5.0.0",
+    "@types/pdf-parse": "^1.1.5",
     "convex-test": "^0.0.54",
     "vitest": "^4.1.10"
   }

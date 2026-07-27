@@ -189,55 +189,97 @@ Auth + identity mapping already done in Phase 0. Remaining:
 
 ## Phase 5: Files and Research
 
-- [] Signed PDF uploads
-- [] Signed DOCX uploads
-- [] File access control
-- [] File type validation
-- [] File size limits
-- [] File deletion
-- [] User file library
-- [] Workspace file library
-- [] Academic project file library
-- [] Asynchronous file processing
-- [] PDF text extraction
-- [] DOCX text extraction
-- [] Metadata extraction
-- [] Page and section detection
-- [] Text chunking
-- [] Embedding generation
-- [] Document indexing
-- [] File processing status
-- [] File processing failure handling
-- [] Semantic Scholar integration
-- [] Crossref integration
-- [] OpenAlex integration
-- [] arXiv integration
-- [] Server-side research search
-- [] Academic source search
-- [] Semantic search
-- [] Keyword search
-- [] Author filtering
-- [] Journal filtering
-- [] Publication date filtering
-- [] Start date and end date filtering
-- [] DOI lookup
-- [] DOI validation
-- [] Source metadata normalization
-- [] Duplicate source detection
-- [] Source relevance scoring
-- [] Store verified source records
-- [] APA citation support
-- [] MLA citation support
-- [] IEEE citation support
-- [] Chicago citation support
-- [] In-text citation generation
-- [] Footnote generation
-- [] Bibliography generation
-- [] Reference list generation
-- [] Citation insertion
-- [] Citation validation
-- [] Missing citation detection
-- [] Citation and reference mismatch detection
+- [x] Signed PDF uploads — `files.generateUploadUrl` + `saveUpload`;
+      Convex file storage holds the blob, `files` table tracks
+      metadata + processing state.
+- [x] Signed DOCX uploads — same pipeline, contentType whitelist
+      includes DOCX.
+- [x] File access control — workspace-role-gated on upload, download,
+      delete; viewers can list but not modify.
+- [x] File type validation — allowlist enforced server-side; bad
+      types trigger a `storage.delete` cleanup so we don't leak
+      orphaned blobs.
+- [x] File size limits — 10 MB hard cap; oversized uploads rejected
+      with the blob reclaimed.
+- [x] File deletion — cascades to the storage blob + any
+      researchSources rows derived from the file.
+- [x] User file library / Workspace file library — files scoped to
+      workspaces; `/dashboard/research` renders them. Academic project
+      library is Phase 6.
+- [-] Academic project file library — deferred to Phase 6 alongside
+      the projects surface.
+- [x] Asynchronous file processing — `saveUpload` schedules
+      `ai/fileProcess.processFileById` via `ctx.scheduler.runAfter(0)`
+      so the mutation returns immediately while extraction runs in
+      the background.
+- [x] PDF text extraction — via `pdf-parse` (`PDFParse.getText()`).
+- [x] DOCX text extraction — via `mammoth.extractRawText`.
+- [x] Metadata extraction — filename → source title; provider
+      records carry authors, year, DOI, journal, volume, issue,
+      pages, publisher.
+- [-] Page and section detection — deferred; current chunker splits
+      on paragraph boundaries but doesn't detect logical sections.
+- [x] Text chunking — up to 8000 chars per chunk, preferring
+      paragraph → sentence → hard cut.
+- [-] Embedding generation — deferred; keyword/preamble injection
+      covers MVP. Vector search is the natural next iteration.
+- [-] Document indexing — deferred alongside embeddings.
+- [x] File processing status — `pending / processing / done / failed`
+      with UI badges in `/dashboard/research`.
+- [x] File processing failure handling — errors captured on the file
+      row (`errorMessage`), UI surfaces them.
+- [x] Semantic Scholar integration — `ai/research.ts::searchSemanticScholar`.
+- [x] Crossref integration — `searchCrossref` + used as canonical
+      DOI resolver in `lookupDoi`.
+- [x] OpenAlex integration — `searchOpenAlex` + DOI-lookup fallback.
+- [x] arXiv integration — `searchArxiv` with a lightweight Atom parser.
+- [x] Server-side research search — `ai.research.search` action fans
+      out across providers concurrently with per-provider timeouts.
+- [x] Academic source search — the same `search` action covers it
+      (all four providers are academic).
+- [-] Semantic search — deferred (see embeddings).
+- [x] Keyword search — the query is passed as-is to each provider's
+      keyword endpoint.
+- [-] Author filtering — deferred; would need per-provider syntax.
+- [-] Journal filtering — deferred.
+- [x] Publication date filtering — `yearFrom` / `yearTo` args in the
+      search action.
+- [x] Start date and end date filtering — covered by year filtering
+      above (annual granularity).
+- [x] DOI lookup — `ai.research.lookupDoi` (Crossref canonical,
+      OpenAlex fallback).
+- [x] DOI validation — regex check, URL/`doi:` prefix stripping.
+- [x] Source metadata normalization — every provider emits the same
+      `{title, authors, year, doi, url, abstract, journal,
+      citationCount, relevance}` shape.
+- [x] Duplicate source detection — `dedupe()` by DOI then normalized
+      title; `saveNormalized` also dedupes at write time.
+- [x] Source relevance scoring — combined signal: upstream ordinal
+      + log-scaled citation count.
+- [x] Store verified source records — `saveNormalized` inserts (or
+      patches) a `researchSources` row with the full metadata.
+- [x] APA citation support — full bibliography + in-text + n.d.
+      fallback.
+- [x] MLA citation support — Family, Given format + et al. rule.
+- [x] IEEE citation support — initials-first + numeric bib prefix in UI.
+- [x] Chicago citation support — author-date variant, footnote form
+      diverges appropriately.
+- [x] In-text citation generation — `formatInTextCitation` per style.
+- [x] Footnote generation — `formatFootnote` (Chicago diverges).
+- [x] Bibliography generation — `formatBibliographyEntry` per style.
+- [x] Reference list generation — `citations.renderAll` returns every
+      workspace source rendered in the chosen style; UI renders as a
+      numbered / unordered list depending on style.
+- [-] Citation insertion — copy-to-clipboard shipped; direct
+      editor-insertion is a follow-up (the marker string is copyable
+      into the doc verbatim).
+- [x] Citation validation — audit pass scans doc text for
+      `[@key]` and `(Author, YYYY)` markers.
+- [x] Missing citation detection — markers with no matching source
+      are surfaced in the Citations page audit.
+- [x] Citation and reference mismatch detection — unused sources
+      (saved but not cited anywhere in the doc) surface alongside
+      missing markers.
 
 ## Phase 6: Academic Project Intelligence
 
