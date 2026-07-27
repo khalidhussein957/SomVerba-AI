@@ -40,7 +40,9 @@ export type RewriteIntent =
   | "shorten"
   | "expand"
   | "tone"
-  | "ask";
+  | "ask"
+  | "continue"
+  | "outline";
 
 export type ActiveSuggestion = {
   intent: RewriteIntent;
@@ -105,30 +107,56 @@ const AI_ACTIONS: {
   label: string;
   hint: string;
   icon: React.ComponentType<{ className?: string }>;
+  requiresSelection: boolean;
 }[] = [
   {
     intent: "improve",
     label: "Improve",
     hint: "Sharper phrasing, same meaning",
     icon: Sparkles,
+    requiresSelection: true,
   },
   {
     intent: "fix",
     label: "Fix",
     hint: "Grammar, spelling, punctuation only",
     icon: Check,
+    requiresSelection: true,
   },
   {
     intent: "rewrite",
     label: "Rewrite",
     hint: "Fresh phrasing, same length",
     icon: RefreshCw,
+    requiresSelection: true,
   },
   {
     intent: "shorten",
     label: "Shorten",
     hint: "Trim to 30–50% shorter",
     icon: Wand2,
+    requiresSelection: true,
+  },
+  {
+    intent: "expand",
+    label: "Expand",
+    hint: "Add supporting substance",
+    icon: RefreshCw,
+    requiresSelection: true,
+  },
+  {
+    intent: "continue",
+    label: "Continue",
+    hint: "Write more from the cursor",
+    icon: Sparkles,
+    requiresSelection: false,
+  },
+  {
+    intent: "outline",
+    label: "Outline → prose",
+    hint: "Turn selected outline into paragraphs",
+    icon: Wand2,
+    requiresSelection: true,
   },
 ];
 
@@ -389,15 +417,18 @@ function AiTab({
         <p className="mt-1 text-xs text-muted-foreground">
           {hasSelection
             ? "Pick an action to transform your selected text."
-            : "Select some text in the editor to unlock rewrites."}
+            : "Continue works from the cursor. Others need a selection."}
         </p>
         <div className="mt-3 grid grid-cols-2 gap-2">
-          {AI_ACTIONS.map(({ intent, label, hint, icon: Icon }) => (
+          {AI_ACTIONS.map(({ intent, label, hint, icon: Icon, requiresSelection }) => {
+            const disabled =
+              loading !== null || (requiresSelection && !hasSelection);
+            return (
             <button
               key={intent}
               type="button"
               onClick={() => onRun(intent)}
-              disabled={!hasSelection || loading !== null}
+              disabled={disabled}
               className={cn(
                 "flex flex-col items-start gap-1 rounded-lg border border-border bg-background p-3 text-left transition",
                 "hover:border-primary/40 hover:bg-primary/5",
@@ -414,7 +445,8 @@ function AiTab({
               </span>
               <span className="text-[10px] text-muted-foreground">{hint}</span>
             </button>
-          ))}
+            );
+          })}
         </div>
       </div>
 

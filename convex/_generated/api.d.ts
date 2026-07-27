@@ -9,12 +9,20 @@
  */
 
 import type * as admin from "../admin.js";
+import type * as ai_chat from "../ai/chat.js";
+import type * as ai_chatStream from "../ai/chatStream.js";
 import type * as ai_grammar from "../ai/grammar.js";
 import type * as ai_log from "../ai/log.js";
+import type * as ai_pricing from "../ai/pricing.js";
+import type * as ai_prompts from "../ai/prompts.js";
 import type * as ai_providers from "../ai/providers.js";
 import type * as ai_quota from "../ai/quota.js";
 import type * as ai_rewrite from "../ai/rewrite.js";
+import type * as ai_context from "../ai/context.js";
+import type * as ai_stream from "../ai/stream.js";
+import type * as aiContext from "../aiContext.js";
 import type * as auth from "../auth.js";
+import type * as chat from "../chat.js";
 import type * as documents from "../documents.js";
 import type * as extension from "../extension.js";
 import type * as http from "../http.js";
@@ -22,9 +30,11 @@ import type * as otp_ResendOTPEmailVerification from "../otp/ResendOTPEmailVerif
 import type * as otp_ResendOTPPasswordReset from "../otp/ResendOTPPasswordReset.js";
 import type * as plans from "../plans.js";
 import type * as rateLimiter from "../rateLimiter.js";
+import type * as researchSources from "../researchSources.js";
 import type * as users from "../users.js";
 import type * as versions from "../versions.js";
 import type * as workspaces from "../workspaces.js";
+import type * as writingProfile from "../writingProfile.js";
 
 import type {
   ApiFromModules,
@@ -34,12 +44,20 @@ import type {
 
 declare const fullApi: ApiFromModules<{
   admin: typeof admin;
+  "ai/chat": typeof ai_chat;
+  "ai/chatStream": typeof ai_chatStream;
   "ai/grammar": typeof ai_grammar;
   "ai/log": typeof ai_log;
+  "ai/pricing": typeof ai_pricing;
+  "ai/prompts": typeof ai_prompts;
   "ai/providers": typeof ai_providers;
   "ai/quota": typeof ai_quota;
   "ai/rewrite": typeof ai_rewrite;
+  "ai/context": typeof ai_context;
+  "ai/stream": typeof ai_stream;
+  aiContext: typeof aiContext;
   auth: typeof auth;
+  chat: typeof chat;
   documents: typeof documents;
   extension: typeof extension;
   http: typeof http;
@@ -47,9 +65,11 @@ declare const fullApi: ApiFromModules<{
   "otp/ResendOTPPasswordReset": typeof otp_ResendOTPPasswordReset;
   plans: typeof plans;
   rateLimiter: typeof rateLimiter;
+  researchSources: typeof researchSources;
   users: typeof users;
   versions: typeof versions;
   workspaces: typeof workspaces;
+  writingProfile: typeof writingProfile;
 }>;
 
 /**

@@ -20,6 +20,13 @@ export const logRequest = internalMutation({
     latencyMs: v.number(),
     status: v.union(v.literal("success"), v.literal("error")),
     errorMessage: v.optional(v.string()),
+    // Prompt version tracking so regressions correlate with a specific
+    // template revision. Optional so pre-Phase-4 rows still validate.
+    promptId: v.optional(v.string()),
+    promptVersion: v.optional(v.number()),
+    // Estimated cost in micro-USD, computed from per-model pricing
+    // in convex/ai/pricing.ts. Optional for backwards compat.
+    costMicroUsd: v.optional(v.number()),
   },
   returns: v.null(),
   handler: async (ctx, args) => {

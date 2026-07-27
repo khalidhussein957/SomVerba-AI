@@ -27,7 +27,7 @@ const SEED_PLANS = [
     smallThresholdChars: 500,
     smallModel: "openrouter/google/gemini-2.5-flash-lite",
     largeModel: "openrouter/google/gemini-2.5-flash",
-    allowedIntents: ["improve", "fix", "shorten", "tone"],
+    allowedIntents: ["improve", "fix", "shorten", "tone", "chat"],
   },
   {
     key: "pro",
@@ -46,6 +46,9 @@ const SEED_PLANS = [
       "tone",
       "rewrite",
       "ask",
+      "continue",
+      "outline",
+      "chat",
     ],
   },
   {
@@ -65,6 +68,9 @@ const SEED_PLANS = [
       "tone",
       "rewrite",
       "ask",
+      "continue",
+      "outline",
+      "chat",
     ],
   },
 ] as const;

@@ -213,6 +213,10 @@ const dashboardStats = v.object({
   totalPlans: v.number(),
   aiRequestsToday: v.number(),
   aiErrorsToday: v.number(),
+  // Total estimated cost of today's AI requests in micro-USD. Zero
+  // when no priced requests landed today; UI formats as $0.00.
+  aiCostTodayMicroUsd: v.number(),
+  aiCostMonthMicroUsd: v.number(),
 });
 
 export const getDashboardStats = query({
@@ -222,21 +226,28 @@ export const getDashboardStats = query({
     await requireAdmin(ctx);
     const users = await ctx.db.query("users").take(10_000);
     const plans = await ctx.db.query("plans").collect();
+    const now = Date.now();
     const dayStart = (() => {
       const d = new Date();
       d.setUTCHours(0, 0, 0, 0);
       return d.getTime();
     })();
-    const recent = await ctx.db
+    const monthStart = now - 30 * 24 * 60 * 60 * 1000;
+    const monthRows = await ctx.db
       .query("aiRequests")
-      .withIndex("by_creation_time", (q) => q.gte("_creationTime", dayStart))
-      .take(10_000);
-    const errors = recent.filter((r) => r.status === "error").length;
+      .withIndex("by_creation_time", (q) => q.gte("_creationTime", monthStart))
+      .take(50_000);
+    const today = monthRows.filter((r) => r._creationTime >= dayStart);
+    const errors = today.filter((r) => r.status === "error").length;
+    const sumCost = (rows: typeof monthRows) =>
+      rows.reduce((acc, r) => acc + (r.costMicroUsd ?? 0), 0);
     return {
       totalUsers: users.length,
       totalPlans: plans.length,
-      aiRequestsToday: recent.length,
+      aiRequestsToday: today.length,
       aiErrorsToday: errors,
+      aiCostTodayMicroUsd: sumCost(today),
+      aiCostMonthMicroUsd: sumCost(monthRows),
     };
   },
 });
@@ -283,5 +294,78 @@ export const recentAiErrors = query({
       });
     }
     return results;
+  },
+});
+
+/**
+ * One-shot migration: union the Phase 4 intents (chat / continue /
+ * outline) into every existing plan row's allowedIntents. Idempotent —
+ * running it twice leaves the same set. Needed because our seed data
+ * only fires on empty tables; deployments with plans already seeded
+ * before Phase 4 landed will otherwise never grant users access to the
+ * new intents until an admin ticks them by hand per plan.
+ *
+ * Free tier: adds "chat" only (continue/outline stay Pro+).
+ * Pro / Academic: adds all three.
+ */
+export const migratePhase4Intents = mutation({
+  args: {},
+  returns: v.object({ updated: v.number() }),
+  handler: async (ctx) => {
+    await requireAdmin(ctx);
+    const plans = await ctx.db.query("plans").collect();
+    let updated = 0;
+    for (const plan of plans) {
+      const additions = plan.key === "free"
+        ? ["chat"]
+        : ["chat", "continue", "outline"];
+      const merged = Array.from(new Set([...plan.allowedIntents, ...additions]));
+      if (merged.length !== plan.allowedIntents.length) {
+        await ctx.db.patch(plan._id, { allowedIntents: merged });
+        updated++;
+      }
+    }
+    return { updated };
+  },
+});
+
+/**
+ * Admin-only view of every workspace's system prompt. Lets platform
+ * admins spot workspace admins who've written broken or off-brand
+ * instructions that are shaping every AI output for their team.
+ * Bounded at 200 workspaces; realistic MVP scale.
+ */
+export const listWorkspacesWithPrompts = query({
+  args: {},
+  returns: v.array(
+    v.object({
+      _id: v.id("workspaces"),
+      name: v.string(),
+      personal: v.boolean(),
+      ownerEmail: v.union(v.string(), v.null()),
+      systemPrompt: v.optional(v.string()),
+      memberCount: v.number(),
+    }),
+  ),
+  handler: async (ctx) => {
+    await requireAdmin(ctx);
+    const workspaces = await ctx.db.query("workspaces").take(200);
+    return await Promise.all(
+      workspaces.map(async (w) => {
+        const owner = await ctx.db.get(w.ownerUserId);
+        const members = await ctx.db
+          .query("workspaceMembers")
+          .withIndex("by_workspace", (q) => q.eq("workspaceId", w._id))
+          .take(500);
+        return {
+          _id: w._id,
+          name: w.name,
+          personal: w.personal,
+          ownerEmail: owner?.email ?? null,
+          systemPrompt: w.systemPrompt,
+          memberCount: members.length,
+        };
+      }),
+    );
   },
 });

@@ -31,6 +31,7 @@ const workspaceShape = v.object({
   name: v.string(),
   ownerUserId: v.id("users"),
   personal: v.boolean(),
+  systemPrompt: v.optional(v.string()),
   role: v.union(v.literal("viewer"), v.literal("editor"), v.literal("admin")),
 });
 
@@ -234,6 +235,7 @@ export const listMine = query({
         name: w.name,
         ownerUserId: w.ownerUserId,
         personal: w.personal,
+        systemPrompt: w.systemPrompt,
         role: m.role,
       }));
     // Personal first, then alphabetical by name for stable UI ordering.
@@ -495,6 +497,33 @@ export const deleteWorkspace = mutation({
       .take(500);
     for (const m of memberships) await ctx.db.delete(m._id);
     await ctx.db.delete(workspaceId);
+    return null;
+  },
+});
+
+// ─── Public mutation: update workspace-level AI instructions ────────
+
+const WORKSPACE_SYSTEM_PROMPT_MAX = 2000;
+
+export const updateSystemPrompt = mutation({
+  args: {
+    workspaceId: v.id("workspaces"),
+    systemPrompt: v.string(),
+  },
+  returns: v.null(),
+  handler: async (ctx, { workspaceId, systemPrompt }) => {
+    await requireWorkspaceRole(ctx, workspaceId, "admin");
+    const trimmed = systemPrompt.trim();
+    if (trimmed.length > WORKSPACE_SYSTEM_PROMPT_MAX) {
+      throw new Error(
+        `System prompt too long (${WORKSPACE_SYSTEM_PROMPT_MAX} chars max)`,
+      );
+    }
+    // Store undefined when blanked so the context builder can cheaply
+    // check "is there a workspace prompt?" via a single truthy test.
+    await ctx.db.patch(workspaceId, {
+      systemPrompt: trimmed.length === 0 ? undefined : trimmed,
+    });
     return null;
   },
 });
