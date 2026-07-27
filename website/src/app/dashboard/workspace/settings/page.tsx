@@ -3,7 +3,15 @@
 import { api } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
 import { useMutation, useQuery } from "convex/react";
-import { Building2, Loader2, Plus, Trash2, UserMinus } from "lucide-react";
+import {
+  Building2,
+  Loader2,
+  Plus,
+  Save,
+  Sparkles,
+  Trash2,
+  UserMinus,
+} from "lucide-react";
 import { useSearchParams } from "next/navigation";
 import { useState } from "react";
 import { toast } from "sonner";
@@ -112,7 +120,11 @@ export default function WorkspacePage() {
       )}
 
       {active && (
-        <WorkspaceAdmin workspace={active} onDeleted={() => setActive(null)} />
+        <WorkspaceAdmin
+          key={active._id}
+          workspace={active}
+          onDeleted={() => setActive(null)}
+        />
       )}
     </div>
   );
@@ -126,6 +138,7 @@ function WorkspaceAdmin({
     _id: Id<"workspaces">;
     name: string;
     personal: boolean;
+    systemPrompt?: string;
     role: Role;
   };
   onDeleted: () => void;
@@ -137,11 +150,35 @@ function WorkspaceAdmin({
   const setRole = useMutation(api.workspaces.setMemberRole);
   const removeMember = useMutation(api.workspaces.removeMember);
   const deleteWorkspace = useMutation(api.workspaces.deleteWorkspace);
+  const updateSystemPrompt = useMutation(api.workspaces.updateSystemPrompt);
 
   const [inviteEmail, setInviteEmail] = useState("");
   const [inviteRole, setInviteRole] = useState<Role>("editor");
   const [inviting, setInviting] = useState(false);
+  // Initialize from the current workspace value. The parent passes
+  // `key={workspace._id}` so switching workspaces remounts this
+  // component and reruns useState with the fresh initial value —
+  // avoids a stream→state useEffect the lint rule flags.
+  const [systemPromptDraft, setSystemPromptDraft] = useState(
+    workspace.systemPrompt ?? "",
+  );
+  const [savingPrompt, setSavingPrompt] = useState(false);
   const canManage = workspace.role === "admin";
+
+  const onSavePrompt = async () => {
+    setSavingPrompt(true);
+    try {
+      await updateSystemPrompt({
+        workspaceId: workspace._id,
+        systemPrompt: systemPromptDraft,
+      });
+      toast.success("Workspace instructions saved.");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed.");
+    } finally {
+      setSavingPrompt(false);
+    }
+  };
 
   const onInvite = async () => {
     const trimmed = inviteEmail.trim();
@@ -183,6 +220,50 @@ function WorkspaceAdmin({
 
   return (
     <div className="space-y-6">
+      {canManage && (
+        <div className="rounded-2xl border border-border bg-card p-5">
+          <div className="flex items-center gap-2">
+            <Sparkles className="size-4 text-primary" />
+            <p className="text-sm font-semibold text-foreground">
+              Workspace AI instructions
+            </p>
+          </div>
+          <p className="mt-1 text-xs text-muted-foreground">
+            Free-form guidance prepended to every rewrite + chat request
+            from this workspace. Great for team style guides, tone
+            preferences, or project vocabulary.
+          </p>
+          <textarea
+            value={systemPromptDraft}
+            onChange={(e) => setSystemPromptDraft(e.target.value)}
+            placeholder="e.g. Use plain, direct language. Cite sources when referenced. Prefer active voice."
+            maxLength={2000}
+            rows={4}
+            className="mt-3 w-full rounded-md border border-input bg-background px-3 py-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/40"
+          />
+          <div className="mt-2 flex items-center justify-between">
+            <p className="text-[11px] text-muted-foreground">
+              {systemPromptDraft.length} / 2000
+            </p>
+            <Button
+              size="sm"
+              onClick={() => void onSavePrompt()}
+              disabled={
+                savingPrompt ||
+                systemPromptDraft === (workspace.systemPrompt ?? "")
+              }
+            >
+              {savingPrompt ? (
+                <Loader2 className="size-4 animate-spin" />
+              ) : (
+                <Save className="size-4" />
+              )}
+              Save instructions
+            </Button>
+          </div>
+        </div>
+      )}
+
       {canManage && (
         <div className="rounded-2xl border border-border bg-card p-5">
           <p className="text-sm font-semibold text-foreground">

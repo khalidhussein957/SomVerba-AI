@@ -25,6 +25,14 @@ export default defineSchema({
     latencyMs: v.number(),
     status: v.union(v.literal("success"), v.literal("error")),
     errorMessage: v.optional(v.string()),
+    // Version tracking for prompt regressions. Optional so pre-Phase-4
+    // rows that never carried a prompt id still validate.
+    promptId: v.optional(v.string()),
+    promptVersion: v.optional(v.number()),
+    // Estimated cost in micro-USD (1 USD = 1_000_000). Computed from
+    // the per-model pricing table in convex/ai/pricing.ts. Zero when
+    // the model isn't in the table; optional for legacy rows.
+    costMicroUsd: v.optional(v.number()),
   }).index("by_user", ["userId"]),
 
   // Admin-editable plan configuration. Nothing about pricing/quotas/models
@@ -86,6 +94,10 @@ export default defineSchema({
     name: v.string(),
     ownerUserId: v.id("users"),
     personal: v.boolean(),
+    // Workspace-level AI instructions prepended to every rewrite +
+    // chat request from this workspace. Capped at 2000 chars in code
+    // so a runaway prompt can't blow past provider context limits.
+    systemPrompt: v.optional(v.string()),
   }).index("by_owner", ["ownerUserId"]),
 
   // Role each user has inside a workspace.
@@ -108,6 +120,92 @@ export default defineSchema({
     .index("by_workspace", ["workspaceId"])
     .index("by_user", ["userId"])
     .index("by_workspace_and_user", ["workspaceId", "userId"]),
+
+  // Per-user AI personalisation. Feeds every rewrite + chat request
+  // with the user's role, academic level, preferred tone, document
+  // type, and free-form custom instructions. Optional across the
+  // board — a fresh user starts with nothing set, and the AI falls
+  // back to generic behaviour until they configure it.
+  writingProfiles: defineTable({
+    userId: v.id("users"),
+    role: v.optional(v.string()),
+    academicLevel: v.optional(
+      v.union(
+        v.literal("high-school"),
+        v.literal("undergrad"),
+        v.literal("masters"),
+        v.literal("phd"),
+        v.literal("professional"),
+      ),
+    ),
+    defaultTone: v.optional(
+      v.union(
+        v.literal("professional"),
+        v.literal("casual"),
+        v.literal("academic"),
+        v.literal("friendly"),
+        v.literal("confident"),
+        v.literal("concise"),
+      ),
+    ),
+    documentType: v.optional(
+      v.union(
+        v.literal("essay"),
+        v.literal("memo"),
+        v.literal("report"),
+        v.literal("thesis"),
+        v.literal("blog"),
+        v.literal("email"),
+        v.literal("other"),
+      ),
+    ),
+    customInstructions: v.optional(v.string()),
+    updatedAt: v.number(),
+  }).index("by_user", ["userId"]),
+
+  // Research sources associated with a workspace or a specific
+  // document. Populated by Phase 5's file ingestion + citations
+  // pipelines. Kept here as a schema stub so Phase 4 context-aware
+  // prompt injection can already read from the table — Phase 5 adds
+  // the UI + ingestion side.
+  researchSources: defineTable({
+    workspaceId: v.id("workspaces"),
+    documentId: v.optional(v.id("documents")),
+    userId: v.id("users"),
+    title: v.string(),
+    url: v.optional(v.string()),
+    // Extracted plain-text content; capped at 8000 chars per row so
+    // one huge source can't blow the AI prompt's context window.
+    content: v.string(),
+    updatedAt: v.number(),
+  })
+    .index("by_workspace", ["workspaceId"])
+    .index("by_document", ["documentId"]),
+
+  // AI Assistant chat conversations. Each user has zero or more
+  // conversations, each with an ordered list of messages. Messages
+  // live in their own table so a long chat doesn't rewrite the whole
+  // conversation row on every reply (per convex/_generated/ai/guidelines
+  // rules on unbounded arrays inside documents).
+  conversations: defineTable({
+    userId: v.id("users"),
+    title: v.string(),
+    updatedAt: v.number(),
+  })
+    .index("by_user", ["userId"])
+    .index("by_user_and_updated", ["userId", "updatedAt"]),
+
+  chatMessages: defineTable({
+    conversationId: v.id("conversations"),
+    userId: v.id("users"), // author (user's own userId for role=user; owner for role=assistant)
+    role: v.union(v.literal("user"), v.literal("assistant")),
+    content: v.string(),
+    model: v.optional(v.string()),
+    inputTokens: v.optional(v.number()),
+    outputTokens: v.optional(v.number()),
+  })
+    .index("by_conversation", ["conversationId"])
+    .index("by_conversation_and_time", ["conversationId", "_creationTime"]),
 
   // Point-in-time snapshots of a document. Autosnapshot fires from
   // `documents.updateContent` (throttled to at most one per N minutes),

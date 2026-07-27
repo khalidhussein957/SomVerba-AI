@@ -128,56 +128,311 @@ Auth + identity mapping already done in Phase 0. Remaining:
       arrays on documents, no user identifiers accepted as args for
       authorization.
 
-## Phase 4: AI Layer
+## Phase 4: AI Layer (COMPLETE)
 
 - [x] Provider-neutral interface (**seeded in Phase 1**)
-- [ ] Generation, rewriting, analysis, streaming implementations
-- [ ] Prompt versioning + model configuration in code
-- [ ] Track input tokens, output tokens, feature, model, estimated cost per
-      request in `aiRequests`
-- [ ] Quotas, rate limits, retries, failure states (extends existing
-      `@convex-dev/rate-limiter` setup used for extension tokens)
-- [ ] Grammar and rewrite engines shipped first, then tone, then chat
+- [x] Generation, rewriting, analysis, streaming implementations —
+      `generateText`, `generateTextWithFallback`, `generateTextStream`
+      across Anthropic, OpenAI, Gemini, OpenRouter. Streaming rewrite
+      via `/ai/rewrite/stream` httpAction with SSE; editor renders
+      partials live through `useStreamingRewrite`.
+- [x] Prompt versioning + model configuration in code —
+      `convex/ai/prompts.ts` with versioned ids
+      (`grammar.check.v1`, `rewrite.improve.v1`, …); every aiRequests
+      row logs `promptId` + `promptVersion`.
+- [x] Track input tokens, output tokens, feature, model, estimated
+      cost per request in `aiRequests` — new `costMicroUsd` column,
+      per-model pricing in `convex/ai/pricing.ts`, cost totals on
+      `/admin/ai-usage`.
+- [x] Quotas, rate limits, retries, failure states — carried from
+      Phase 1's `checkAndConsume` + rate limiter + provider fallback;
+      streaming path uses the same gates and refunds quota on error.
+- [x] Grammar → rewrite → tone → chat — chat action + `conversations`
+      + `chatMessages` tables + `/dashboard/ai-assistant` page.
+- [x] Context-aware AI generation using document and project context —
+      `buildContextPreamble` in `convex/ai/context.ts` assembles
+      writing profile + workspace system prompt + surrounding
+      document text + research sources; injected into rewrite,
+      grammar, and chat via `internal.aiContext.buildPreambleForUser`.
+- [x] Academic writing generation with configurable user profile —
+      `writingProfiles` table (role, academic level, tone, doc type,
+      custom instructions); Settings page form; every AI action
+      surfaces these to the model.
+- [x] Role-aware writing behavior — `writingProfiles.role` string
+      injected as "About the writer: Role: {role}…".
+- [x] Academic level-aware writing behavior — `academicLevel` enum
+      mapped to human-readable ("undergraduate", "master's", "PhD") in
+      the preamble.
+- [x] Document type-aware generation — `documentType` enum
+      (essay / memo / report / thesis / blog / email / other)
+      surfaced to the model.
+- [x] Section-by-section generation — rewrite intent "outline"
+      + `rewrite.outline.v1` prompt expands an outline into prose,
+      preserving structure (each top-level bullet becomes a paragraph).
+- [x] Continue writing from document context — rewrite intent
+      "continue" + `rewrite.continue.v1` prompt; editor sends the
+      trailing ~2000 chars before the cursor and inserts the
+      continuation on Accept.
+- [x] Outline-aware generation — same "outline" intent as above,
+      wired into the AI tab as "Outline → prose".
+- [x] Research-aware generation — `researchSources` table + CRUD +
+      workspace-scoped read; context preamble optionally pulls up to
+      3 sources (500 chars each) into every rewrite/chat request when
+      `includeResearch: true`. Phase 5 will add the ingestion UI.
+- [x] User instruction memory — `writingProfiles.customInstructions`
+      (free-form, 2000 chars) surfaced in the preamble on every AI
+      call; persists across sessions.
+- [x] Project-level AI instructions — `workspaces.systemPrompt`
+      (admin-only, 2000 chars) surfaced in the preamble whenever the
+      rewrite/grammar target belongs to that workspace; workspace
+      settings page has the editor.
 
 ## Phase 5: Files and Research
 
-- [ ] Signed object-storage uploads (PDF, DOCX) via Convex file storage
-- [ ] Asynchronous processing jobs
-- [ ] Extract text, chunk content, generate embeddings
-- [ ] Research search through server-side actions
-      (Semantic Scholar, Crossref, OpenAlex, arXiv)
-- [ ] Store verified sources before generating citations
-- [ ] Support APA, MLA, IEEE, and Chicago formats
+- [] Signed PDF uploads
+- [] Signed DOCX uploads
+- [] File access control
+- [] File type validation
+- [] File size limits
+- [] File deletion
+- [] User file library
+- [] Workspace file library
+- [] Academic project file library
+- [] Asynchronous file processing
+- [] PDF text extraction
+- [] DOCX text extraction
+- [] Metadata extraction
+- [] Page and section detection
+- [] Text chunking
+- [] Embedding generation
+- [] Document indexing
+- [] File processing status
+- [] File processing failure handling
+- [] Semantic Scholar integration
+- [] Crossref integration
+- [] OpenAlex integration
+- [] arXiv integration
+- [] Server-side research search
+- [] Academic source search
+- [] Semantic search
+- [] Keyword search
+- [] Author filtering
+- [] Journal filtering
+- [] Publication date filtering
+- [] Start date and end date filtering
+- [] DOI lookup
+- [] DOI validation
+- [] Source metadata normalization
+- [] Duplicate source detection
+- [] Source relevance scoring
+- [] Store verified source records
+- [] APA citation support
+- [] MLA citation support
+- [] IEEE citation support
+- [] Chicago citation support
+- [] In-text citation generation
+- [] Footnote generation
+- [] Bibliography generation
+- [] Reference list generation
+- [] Citation insertion
+- [] Citation validation
+- [] Missing citation detection
+- [] Citation and reference mismatch detection
 
-## Phase 6: SaaS Operations
+## Phase 6: Academic Project Intelligence
 
-- [ ] Confirm billing provider (Stripe) and webhook contract
-- [ ] Plans, subscriptions, AI credits, feature limits (pricing already shown
-      in marketing at `/#pricing`)
-- [ ] Admin user, subscription, usage, and system controls
-- [ ] Product + AI usage analytics
-- [ ] Privacy, export, deletion, and abuse-monitoring workflows
+- [] Academic project creation
+- [] Academic project editing
+- [] Academic project deletion
+- [] Academic project archiving
+- [] Academic project duplication
+- [] Academic project dashboard
+- [] Academic project progress tracking
+- [] Academic role configuration
+- [] Custom academic role creation
+- [] Academic level configuration
+- [] Field of study configuration
+- [] Specialization configuration
+- [] Research interests configuration
+- [] Research title and topic
+- [] Research questions
+- [] Research objectives
+- [] Research hypothesis
+- [] Research date range
+- [] Research methodology
+- [] Document type selection
+- [] Target word count
+- [] Required source count
+- [] Source quality requirements
+- [] Required sections configuration
+- [] University guidelines
+- [] Supervisor instructions
+- [] Custom AI instructions
+- [] Academic project context
+- [] Research plan generation
+- [] Research plan editing
+- [] Research plan approval
+- [] Research progress tracking
+- [] AI-generated outline
+- [] Outline editing
+- [] Add outline sections
+- [] Delete outline sections
+- [] Reorder outline sections
+- [] Section word-count targets
+- [] Section objective generation
+- [] Section-by-section AI writing
+- [] Continue writing from project context
+- [] Generate individual sections
+- [] Rewrite individual sections
+- [] Expand individual sections
+- [] Shorten individual sections
+- [] Improve academic quality
+- [] Generate writing from selected sources
+- [] Source-to-claim relationship tracking
+- [] Evidence extraction from sources
+- [] Evidence-to-claim mapping
+- [] Source comparison
+- [] Supporting evidence detection
+- [] Conflicting evidence detection
+- [] Contradiction detection
+- [] Research gap detection
+- [] Unsupported claim detection
+- [] Weak evidence detection
+- [] Citation insertion from verified sources
+- [] Citation style enforcement
+- [] Reference list generation
+- [] Citation and reference synchronization
+- [] Academic document review
+- [] Grammar quality review
+- [] Academic tone review
+- [] Structure review
+- [] Logical flow review
+- [] Argument strength review
+- [] Citation completeness review
+- [] Research quality review
+- [] Final academic quality report
 
-## Phase 7: Expansion
+## Phase 7: SaaS Operations
 
-Note: the browser extension **shell** was built out of order — session
-bridge, auth, and popup UI already exist. What remains:
+- [] Confirm billing provider
+- [] Subscription system
+- [] Free plan
+- [] Pro plan
+- [] Academic plan
+- [] Team plan
+- [] Monthly billing
+- [] Yearly billing
+- [] Subscription upgrades
+- [] Subscription downgrades
+- [] Subscription cancellation
+- [] Failed payment handling
+- [] AI credit system
+- [] Token usage limits
+- [] Feature usage limits
+- [] Document limits
+- [] Research limits
+- [] File storage limits
+- [] Extension usage limits
+- [] Billing webhooks
+- [] Subscription status synchronization
+- [] User subscription management
+- [] Admin subscription management
+- [] Plan configuration
+- [] Quota configuration
+- [] Revenue analytics
+- [] AI usage analytics
+- [] Product analytics
+- [] System monitoring
+- [] Abuse monitoring
+- [] User data export
+- [] Account deletion
+- [] Document deletion
+- [] File deletion
+- [] Privacy controls
+- [] Data retention controls
 
-- [~] Plasmo browser extension as a separate client (shell shipped in
-      Phase 0; AI actions still mocked)
-- [ ] Text selection + contenteditable field integrations
-- [ ] Gmail, Google Docs, Notion, LinkedIn integrations, incrementally
-- [ ] Comments, collaboration, presence — after the single-user workflow is
-      stable
+## Phase 8: Browser Extension and Cross-App Integrations
 
-## Validation Checklist
+- [] Plasmo browser extension shell
+- [] Extension session bridge
+- [] Extension authentication
+- [] Extension popup
+- [] Production AI actions
+- [] Text selection integration
+- [] Input integration
+- [] Textarea integration
+- [] Contenteditable integration
+- [] Gmail integration
+- [] Google Docs integration
+- [] Notion integration
+- [] LinkedIn integration
+- [] General website integration
+- [] Grammar correction
+- [] Rewrite
+- [] Improve
+- [] Tone adjustment
+- [] Shorten
+- [] Expand
+- [] AI chat
+- [] Research selected text
+- [] Citation suggestions
+- [] Replace selected text
+- [] Preserve text formatting
+- [] Site-specific settings
+- [] Permission management
+- [] Minimal host permissions
+- [] Secure API communication
+- [] User-controlled activation
 
-- [x] Type checking + linting pass (`bun run lint`)
-- [x] Production web build succeeds (`bun run build`, 11 routes + proxy)
-- [x] Convex function + authorization tests pass (`bun run test`, 10/10)
-- [ ] AI actions handle loading, streaming, errors, and retries
-- [ ] Suggestions never overwrite text without user confirmation
-- [ ] Usage limits cannot be bypassed client-side
-      (currently only extension token mint is rate-limited)
-- [ ] Uploaded files are access-controlled
-- [ ] Citations originate from verified source records
+## Phase 9: Collaboration and Organizations
+
+- [] Shared documents
+- [] Comments
+- [] Mentions
+- [] Real-time presence
+- [] Real-time collaboration
+- [] Activity history
+- [] Document permissions
+- [] Organization workspaces
+- [] Team members
+- [] Team roles
+- [] Team invitations
+- [] Shared AI usage
+- [] Team analytics
+- [] Centralized billing
+- [] University workspaces
+- [] Faculty management
+- [] Student management
+- [] Supervisor access
+- [] Assignment workspaces
+- [] Institutional analytics
+
+## Phase 10: Advanced Intelligence
+
+- [] Personal writing style profile
+- [] User writing preferences
+- [] Custom vocabulary
+- [] Preferred sentence length
+- [] Preferred tone
+- [] Writing history analysis
+- [] Personalized writing suggestions
+- [] Long-document understanding
+- [] Cross-document context
+- [] Project memory
+- [] Workspace knowledge
+- [] Personal knowledge base
+- [] Semantic document search
+- [] Literature theme clustering
+- [] Advanced research gap detection
+- [] Advanced source comparison
+- [] Advanced contradiction detection
+- [] Evidence strength analysis
+- [] Argument strength analysis
+- [] Claim verification
+- [] Research timeline analysis
+- [] Writing quality score
+- [] Clarity score
+- [] Academic quality score
+- [] Citation completeness score
+- [] Argument strength score
+- [] Document consistency score

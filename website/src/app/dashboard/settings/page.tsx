@@ -1,14 +1,41 @@
 "use client";
 
 import { api } from "@convex/_generated/api";
-import { useQuery } from "convex/react";
-import { Loader2, Mail, Phone, User } from "lucide-react";
+import { useMutation, useQuery } from "convex/react";
+import { Loader2, Mail, Phone, Save, Sparkles, User } from "lucide-react";
+import { useState } from "react";
+import { toast } from "sonner";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+
+type AcademicLevel =
+  | "high-school"
+  | "undergrad"
+  | "masters"
+  | "phd"
+  | "professional";
+type Tone =
+  | "professional"
+  | "casual"
+  | "academic"
+  | "friendly"
+  | "confident"
+  | "concise";
+type DocType =
+  | "essay"
+  | "memo"
+  | "report"
+  | "thesis"
+  | "blog"
+  | "email"
+  | "other";
 
 export default function SettingsPage() {
   const user = useQuery(api.users.currentUser);
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-10">
       <div>
         <p className="text-xs font-semibold uppercase tracking-[0.24em] text-primary">
           Settings
@@ -17,21 +44,27 @@ export default function SettingsPage() {
           Your account
         </h1>
         <p className="mt-2 text-sm text-muted-foreground">
-          Basic profile info. Editable fields coming in a follow-up.
+          Personal info the app displays, plus the writing profile the AI
+          uses to tune every rewrite and chat reply.
         </p>
       </div>
 
-      {user === undefined ? (
-        <div className="flex items-center gap-2 text-sm text-muted-foreground">
-          <Loader2 className="size-4 animate-spin" /> Loading…
-        </div>
-      ) : (
-        <dl className="grid gap-3 rounded-2xl border border-border bg-card p-6 sm:grid-cols-3">
-          <Field icon={User} label="Name" value={user?.name ?? "—"} />
-          <Field icon={Mail} label="Email" value={user?.email ?? "—"} />
-          <Field icon={Phone} label="Phone" value={user?.phone ?? "—"} />
-        </dl>
-      )}
+      <section>
+        <h2 className="text-lg font-semibold">Profile</h2>
+        {user === undefined ? (
+          <div className="mt-4 flex items-center gap-2 text-sm text-muted-foreground">
+            <Loader2 className="size-4 animate-spin" /> Loading…
+          </div>
+        ) : (
+          <dl className="mt-4 grid gap-3 rounded-2xl border border-border bg-card p-6 sm:grid-cols-3">
+            <Field icon={User} label="Name" value={user?.name ?? "—"} />
+            <Field icon={Mail} label="Email" value={user?.email ?? "—"} />
+            <Field icon={Phone} label="Phone" value={user?.phone ?? "—"} />
+          </dl>
+        )}
+      </section>
+
+      <WritingProfileSection />
     </div>
   );
 }
@@ -51,6 +84,226 @@ function Field({
         <Icon className="size-3.5" /> {label}
       </dt>
       <dd className="mt-1.5 text-sm font-medium text-foreground">{value}</dd>
+    </div>
+  );
+}
+
+/**
+ * Writing profile section — feeds every AI action (rewrite, grammar,
+ * chat). All fields are optional; blanking a field re-hydrates the
+ * model's default behaviour for that dimension.
+ *
+ * The form is rendered as a child component with a `key` on the
+ * profile's creation time so useState initializers pick up the
+ * loaded profile without an effect (which the lint rule flags).
+ */
+function WritingProfileSection() {
+  const profile = useQuery(api.writingProfile.getMine);
+
+  return (
+    <section>
+      <div className="flex items-center gap-2">
+        <Sparkles className="size-4 text-primary" />
+        <h2 className="text-lg font-semibold">Writing profile</h2>
+      </div>
+      <p className="mt-1 text-sm text-muted-foreground">
+        Optional. Every field the AI knows about lets it produce more
+        tailored suggestions.
+      </p>
+
+      {profile === undefined ? (
+        <div className="mt-4 flex items-center gap-2 text-sm text-muted-foreground">
+          <Loader2 className="size-4 animate-spin" /> Loading profile…
+        </div>
+      ) : (
+        <WritingProfileForm
+          key={profile?._creationTime ?? "new"}
+          initial={profile}
+        />
+      )}
+    </section>
+  );
+}
+
+function WritingProfileForm({
+  initial,
+}: {
+  initial: {
+    role?: string;
+    academicLevel?: AcademicLevel;
+    defaultTone?: Tone;
+    documentType?: DocType;
+    customInstructions?: string;
+  } | null;
+}) {
+  const upsert = useMutation(api.writingProfile.upsertMine);
+  const [role, setRole] = useState(initial?.role ?? "");
+  const [academicLevel, setAcademicLevel] = useState<AcademicLevel | "">(
+    initial?.academicLevel ?? "",
+  );
+  const [defaultTone, setDefaultTone] = useState<Tone | "">(
+    initial?.defaultTone ?? "",
+  );
+  const [documentType, setDocumentType] = useState<DocType | "">(
+    initial?.documentType ?? "",
+  );
+  const [customInstructions, setCustomInstructions] = useState(
+    initial?.customInstructions ?? "",
+  );
+  const [saving, setSaving] = useState(false);
+
+  const onSave = async () => {
+    setSaving(true);
+    try {
+      await upsert({
+        role: role.trim() || undefined,
+        academicLevel: academicLevel || undefined,
+        defaultTone: defaultTone || undefined,
+        documentType: documentType || undefined,
+        customInstructions: customInstructions.trim() || undefined,
+      });
+      toast.success("Writing profile saved.");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Save failed.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div>
+      <div className="mt-4 grid gap-4 rounded-2xl border border-border bg-card p-6 sm:grid-cols-2">
+        <div className="grid gap-1.5 sm:col-span-2">
+          <Label htmlFor="role">Your role</Label>
+          <Input
+            id="role"
+            value={role}
+            onChange={(e) => setRole(e.target.value)}
+            placeholder="e.g. Graduate student, Marketing manager, Journalist"
+            maxLength={80}
+          />
+        </div>
+
+        <div className="grid gap-1.5">
+          <Label htmlFor="academic-level">Academic level</Label>
+          <select
+            id="academic-level"
+            value={academicLevel}
+            onChange={(e) =>
+              setAcademicLevel(e.target.value as AcademicLevel | "")
+            }
+            className="rounded-md border border-input bg-background px-3 py-2 text-sm"
+          >
+            <option value="">Not set</option>
+            <option value="high-school">High school</option>
+            <option value="undergrad">Undergraduate</option>
+            <option value="masters">Master&apos;s</option>
+            <option value="phd">PhD</option>
+            <option value="professional">Professional</option>
+          </select>
+        </div>
+
+        <div className="grid gap-1.5">
+          <Label htmlFor="default-tone">Preferred tone</Label>
+          <select
+            id="default-tone"
+            value={defaultTone}
+            onChange={(e) => setDefaultTone(e.target.value as Tone | "")}
+            className="rounded-md border border-input bg-background px-3 py-2 text-sm"
+          >
+            <option value="">Not set</option>
+            <option value="professional">Professional</option>
+            <option value="casual">Casual</option>
+            <option value="academic">Academic</option>
+            <option value="friendly">Friendly</option>
+            <option value="confident">Confident</option>
+            <option value="concise">Concise</option>
+          </select>
+        </div>
+
+        <div className="grid gap-1.5 sm:col-span-2">
+          <Label htmlFor="document-type">Usual document type</Label>
+          <select
+            id="document-type"
+            value={documentType}
+            onChange={(e) => setDocumentType(e.target.value as DocType | "")}
+            className="rounded-md border border-input bg-background px-3 py-2 text-sm"
+          >
+            <option value="">Not set</option>
+            <option value="essay">Essay</option>
+            <option value="memo">Memo</option>
+            <option value="report">Report</option>
+            <option value="thesis">Thesis</option>
+            <option value="blog">Blog post</option>
+            <option value="email">Email</option>
+            <option value="other">Other</option>
+          </select>
+        </div>
+
+        <div className="grid gap-1.5 sm:col-span-2">
+          <Label htmlFor="custom-instructions">Custom instructions</Label>
+          <textarea
+            id="custom-instructions"
+            value={customInstructions}
+            onChange={(e) => setCustomInstructions(e.target.value)}
+            placeholder="Free-form guidance, e.g. 'Prefer active voice, avoid corporate jargon, cite sources when relevant.'"
+            maxLength={2000}
+            rows={4}
+            className="rounded-md border border-input bg-background px-3 py-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/40"
+          />
+          <p className="text-[11px] text-muted-foreground">
+            {customInstructions.length} / 2000
+          </p>
+        </div>
+
+        <div className="sm:col-span-2 flex items-center gap-2">
+          <Button onClick={() => void onSave()} disabled={saving}>
+            {saving ? (
+              <Loader2 className="size-4 animate-spin" />
+            ) : (
+              <Save className="size-4" />
+            )}
+            Save profile
+          </Button>
+          <PreviewPreambleButton />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * "See what the AI knows about you" — fetches the exact preamble the
+ * rewrite/chat/grammar path would prepend to your requests and shows
+ * it in a details expander. Useful for debugging when the AI seems to
+ * ignore your profile settings.
+ */
+function PreviewPreambleButton() {
+  const preamble = useQuery(api.writingProfile.previewMyPreamble, {});
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="ms-auto flex flex-col items-end gap-2">
+      <Button
+        variant="outline"
+        size="sm"
+        onClick={() => setOpen((v) => !v)}
+        disabled={preamble === undefined}
+      >
+        <Sparkles className="size-3.5" />
+        {open ? "Hide preview" : "Preview AI context"}
+      </Button>
+      {open && preamble !== undefined && (
+        <div className="w-full max-w-md rounded-md border border-border bg-muted/40 p-3 text-left">
+          <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
+            What the AI sees on every request
+          </p>
+          <pre className="mt-2 max-h-64 overflow-y-auto whitespace-pre-wrap text-[11px] text-secondary-foreground">
+            {preamble.trim().length === 0
+              ? "(nothing — the AI runs with default behaviour)"
+              : preamble}
+          </pre>
+        </div>
+      )}
     </div>
   );
 }

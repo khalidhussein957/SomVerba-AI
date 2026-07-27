@@ -13,6 +13,7 @@ import {
   Minimize2,
   PanelRightClose,
   PanelRightOpen,
+  Sparkles,
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -21,6 +22,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useDebouncedCallback } from "@/lib/debounce";
+import { useStreamingRewrite } from "@/lib/use-streaming-rewrite";
 import { useUIStore } from "@/stores/ui";
 import { EditorToolbar } from "./editor-toolbar";
 import {
@@ -75,12 +77,24 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
   const doc = useQuery(api.documents.get, { id: docId });
   const updateContent = useMutation(api.documents.updateContent);
   const remove = useMutation(api.documents.remove);
-  const rewrite = useAction(api.ai.rewrite.run);
+  // Streaming rewrite: hits the /ai/rewrite/stream httpAction so tokens
+  // arrive live. The non-streaming `api.ai.rewrite.run` action still
+  // exists for the extension popup + tests that need a plain JSON
+  // response; the editor gets the snappier stream instead.
+  const streamingRewrite = useStreamingRewrite();
   const checkGrammar = useAction(api.ai.grammar.check);
 
   const [title, setTitle] = useState("");
   const [saveStatus, setSaveStatus] = useState<SaveStatus>("idle");
-  const [suggestion, setSuggestion] = useState<ActiveSuggestion | null>(null);
+  // `suggestionSeed` locks in the ProseMirror range (from/to) + the
+  // original text at the moment the user clicked an AI action. The
+  // rewritten text is derived below from the live streaming hook so
+  // partial tokens land in the UI without a stream→state useEffect
+  // dance (which the react-hooks/set-state-in-effect rule flags).
+  const [suggestionSeed, setSuggestionSeed] = useState<Omit<
+    ActiveSuggestion,
+    "rewritten"
+  > | null>(null);
   const [aiLoading, setAiLoading] = useState<RewriteIntent | null>(null);
   const [grammarLoading, setGrammarLoading] = useState(false);
   const [grammarIssues, setGrammarIssues] = useState<GrammarIssue[] | null>(
@@ -122,6 +136,17 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
   // silently blank the panel).
   const usage = useQuery(api.users.myUsage);
   const maxInputChars = usage?.maxInputChars ?? 1000;
+
+  // Workspace-level AI instructions: surface a badge in the editor
+  // header so members see when workspace admins have shaped the AI
+  // output for the whole workspace. Fetches the caller's workspace
+  // list (cached across editor loads) and resolves via doc.workspaceId.
+  const workspaces = useQuery(api.workspaces.listMine);
+  const workspaceSystemPrompt = (() => {
+    if (!doc?.workspaceId || !workspaces) return null;
+    const w = workspaces.find((w) => w._id === doc.workspaceId);
+    return w?.systemPrompt ?? null;
+  })();
 
   // Version history data + mutations. `versions.list` is reactive so
   // the History tab stays in sync as autosnapshots land. `fetchVersion`
@@ -218,7 +243,7 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
     setGrammarLoading(true);
     setTruncated(overLimit);
     try {
-      const res = await checkGrammar({ text });
+      const res = await checkGrammar({ text, documentId: docId });
       lastCheckedTextRef.current = text;
       setGrammarIssues(res.issues);
     } catch {
@@ -227,7 +252,7 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
       grammarLoadingRef.current = false;
       setGrammarLoading(false);
     }
-  }, [editor, checkGrammar, maxInputChars]);
+  }, [editor, checkGrammar, maxInputChars, docId]);
 
   const debouncedAutoCheck = useDebouncedCallback(
     () => void runGrammarCheck(),
@@ -355,45 +380,86 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
       toast.error("You have read-only access to this document.");
       return;
     }
-    const { from, to } = editor.state.selection;
-    if (from === to) {
-      toast.error("Select some text first.");
-      return;
+
+    // "continue" is special: it doesn't need a selection. Take the
+    // last ~2000 chars leading up to the cursor as the seed so the
+    // model can produce a natural continuation, and insert the
+    // generated text at the current cursor (not replacing anything).
+    let from: number;
+    let to: number;
+    let text: string;
+    if (intent === "continue") {
+      const cursor = editor.state.selection.to;
+      const docStart = Math.max(0, cursor - 2000);
+      text = editor.state.doc.textBetween(docStart, cursor, "\n\n");
+      if (text.trim().length === 0) {
+        toast.error("Write at least a sentence before continuing.");
+        return;
+      }
+      from = cursor;
+      to = cursor;
+    } else {
+      const sel = editor.state.selection;
+      if (sel.from === sel.to) {
+        toast.error("Select some text first.");
+        return;
+      }
+      text = editor.state.doc.textBetween(sel.from, sel.to, "\n\n");
+      if (!text.trim()) {
+        toast.error("Select some text first.");
+        return;
+      }
+      from = sel.from;
+      to = sel.to;
     }
-    const text = editor.state.doc.textBetween(from, to, "\n\n");
-    if (!text.trim()) {
-      toast.error("Select some text first.");
-      return;
-    }
+
     setAiLoading(intent);
-    // Ensure the panel is open on the AI tab so the user sees the result.
     setPanelOpen(true);
     setPanelTab("ai");
-    try {
-      const res = await rewrite({ text, intent });
-      setSuggestion({
-        intent,
-        original: text,
-        rewritten: res.text,
-        from,
-        to,
-      });
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "AI action failed.");
-    } finally {
-      setAiLoading(null);
+    // Seed the anchoring metadata (from/to/original); the rewritten
+    // string comes from the streaming hook and updates live below.
+    setSuggestionSeed({ intent, original: text, from, to });
+    await streamingRewrite.run({ text, intent, documentId: docId });
+    // If the stream ended without a seed reset (i.e. the user didn't
+    // Accept/Reject mid-stream) we can safely clear the loading flag.
+    setAiLoading(null);
+    if (streamingRewrite.status.kind === "error") {
+      toast.error(streamingRewrite.status.message);
+      setSuggestionSeed(null);
     }
   };
 
+  // Live-derive the suggestion pane's content from the stream. When
+  // done, prefer the final text (which has finalized token counts);
+  // during streaming, show partial tokens; when idle/error, no panel.
+  const suggestion: ActiveSuggestion | null =
+    suggestionSeed === null
+      ? null
+      : {
+          ...suggestionSeed,
+          rewritten:
+            streamingRewrite.status.kind === "done"
+              ? streamingRewrite.status.text
+              : streamingRewrite.partial,
+        };
+
   const acceptSuggestion = () => {
     if (!editor || !suggestion) return;
+    // Continue: insert at the CURRENT cursor position, not the position
+    // captured when the user clicked the button. Otherwise text the
+    // user typed during the stream ends up behind the continuation.
+    // For rewrites (from !== to), the recorded range is the original
+    // selection to replace — use it verbatim.
+    const isContinue = suggestion.intent === "continue";
+    const from = isContinue ? editor.state.selection.to : suggestion.from;
+    const to = isContinue ? editor.state.selection.to : suggestion.to;
     editor
       .chain()
       .focus()
-      .setTextSelection({ from: suggestion.from, to: suggestion.to })
+      .setTextSelection({ from, to })
       .insertContent(suggestion.rewritten)
       .run();
-    setSuggestion(null);
+    setSuggestionSeed(null);
   };
 
   const applyIssue = (issue: GrammarIssue) => {
@@ -524,7 +590,7 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
       // Clear stale state: pending AI rewrite (whose from/to now
       // point at nonsense positions in the restored doc), cached
       // grammar text, and any expanded preview.
-      setSuggestion(null);
+      setSuggestionSeed(null);
       setAiLoading(null);
       lastCheckedTextRef.current = "";
       setGrammarIssues(null);
@@ -661,6 +727,15 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
               Read-only
             </span>
           )}
+          {workspaceSystemPrompt && (
+            <span
+              className="inline-flex items-center gap-1.5 rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-primary"
+              title={`Workspace admin's instructions are applied to every AI action here:\n\n${workspaceSystemPrompt.length > 200 ? `${workspaceSystemPrompt.slice(0, 200)}…` : workspaceSystemPrompt}`}
+            >
+              <Sparkles className="size-3" />
+              Workspace AI on
+            </span>
+          )}
           <Button
             variant="outline"
             size="sm"
@@ -741,7 +816,7 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
               onRunAi={(intent) => void runAiOnSelection(intent)}
               activeSuggestion={suggestion}
               onAcceptSuggestion={acceptSuggestion}
-              onRejectSuggestion={() => setSuggestion(null)}
+              onRejectSuggestion={() => setSuggestionSeed(null)}
               versions={versions}
               onSaveVersion={(label) => void onSaveVersion(label)}
               onRestoreVersion={(id) => requestRestore(id)}

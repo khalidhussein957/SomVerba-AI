@@ -1,0 +1,211 @@
+/**
+ * Central registry of every prompt SomVerba sends to an LLM.
+ *
+ * Every prompt has an `id`, a `version`, and a pair of message
+ * templates (system + user). Both id AND version are logged to
+ * `aiRequests` on every call so we can:
+ *
+ *   - correlate quality regressions with prompt changes
+ *   - A/B different prompt versions from the admin surface later
+ *   - reproduce past outputs deterministically for debugging
+ *
+ * When editing a prompt: BUMP THE VERSION. Never rewrite text under
+ * an existing version — the log audit trail depends on
+ * (id, version) → template being immutable.
+ */
+
+export type PromptId =
+  | "grammar.check.v1"
+  | "rewrite.improve.v1"
+  | "rewrite.rewrite.v1"
+  | "rewrite.fix.v1"
+  | "rewrite.shorten.v1"
+  | "rewrite.expand.v1"
+  | "rewrite.tone.v1"
+  | "rewrite.ask.v1"
+  | "rewrite.continue.v1"
+  | "rewrite.outline.v1";
+
+export type PromptEntry = {
+  id: PromptId;
+  version: number;
+  system: string;
+  /**
+   * Renders the user message. Receives the passage of text plus an
+   * optional hint (used by tone + ask intents).
+   */
+  user: (text: string, hint?: string) => string;
+};
+
+/**
+ * Cheap deterministic hash of a prompt's `system` template. Used to
+ * detect the "someone edited the template without bumping the
+ * version" footgun the review flagged — call `assertPromptHash(id,
+ * expectedHash)` from a test and CI will fail on drift. Cyrb53-ish
+ * mixer: 32 bits, fine for detecting typos + accidental changes.
+ */
+export function hashPromptSystem(text: string): number {
+  let h1 = 0xdeadbeef;
+  let h2 = 0x41c6ce57;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 2654435761);
+    h2 = Math.imul(h2 ^ ch, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507);
+  h1 ^= Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507);
+  h2 ^= Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return (h2 >>> 0) ^ (h1 >>> 0);
+}
+
+const GRAMMAR_SYSTEM = `You are a real-time writing assistant. Given a passage, return a JSON object with an "issues" array covering BOTH errors and improvements. Each issue has:
+  - original: the exact text substring to change (must appear verbatim in the input)
+  - suggestion: the improved replacement
+  - explanation: one short sentence explaining the change
+  - category: one of "grammar" | "spelling" | "clarity" | "style" | "other"
+
+Cover all of these categories in a single pass:
+- grammar: subject-verb agreement, tense, article use, pronoun mismatches
+- spelling: misspelled words, typos
+- clarity: awkward or unclear phrasing that a reader would stumble on
+- style: wordy, weak, or passive constructions that can be tightened or strengthened
+- other: anything else worth improving
+
+Rules:
+- Return ONLY valid JSON, no preamble, no code fences.
+- If the text has no issues, return {"issues": []}.
+- Keep each suggestion focused on the smallest span that needs to change.
+- Do not fabricate issues; only include real ones.
+- Each "original" must exist byte-for-byte in the input text (case-sensitive).
+- Order issues by their position in the passage (earliest first).
+- Limit to at most 20 issues per pass to keep responses fast.`;
+
+export const PROMPTS: Record<PromptId, PromptEntry> = {
+  "grammar.check.v1": {
+    id: "grammar.check.v1",
+    version: 1,
+    system: GRAMMAR_SYSTEM,
+    user: (text) => `Passage to check:\n\n${text}`,
+  },
+  "rewrite.improve.v1": {
+    id: "rewrite.improve.v1",
+    version: 1,
+    system:
+      "You are a precise writing editor. Return ONLY the improved text, with no preamble, no quotes, and no commentary.",
+    user: (text) =>
+      `Improve this text so it reads more clearly and confidently while keeping the author's voice and length:\n\n${text}`,
+  },
+  "rewrite.rewrite.v1": {
+    id: "rewrite.rewrite.v1",
+    version: 1,
+    system:
+      "You are a writing assistant. Return ONLY the rewritten text, with no preamble.",
+    user: (text) =>
+      `Rewrite this text in a fresh way while keeping the same meaning and length:\n\n${text}`,
+  },
+  "rewrite.fix.v1": {
+    id: "rewrite.fix.v1",
+    version: 1,
+    system:
+      "You are a copy editor. Return ONLY the corrected text. Do not paraphrase; only fix grammar, spelling, and punctuation.",
+    user: (text) =>
+      `Fix grammar, spelling, and punctuation without changing meaning or style:\n\n${text}`,
+  },
+  "rewrite.shorten.v1": {
+    id: "rewrite.shorten.v1",
+    version: 1,
+    system:
+      "You are a writing assistant. Return ONLY the shortened text, with no preamble.",
+    user: (text) =>
+      `Shorten this text by 30-50% while keeping the key idea and tone:\n\n${text}`,
+  },
+  "rewrite.expand.v1": {
+    id: "rewrite.expand.v1",
+    version: 1,
+    system:
+      "You are a writing assistant. Return ONLY the expanded text, with no preamble.",
+    user: (text) =>
+      `Expand this text with a bit more supporting detail. Do not pad; add real substance:\n\n${text}`,
+  },
+  "rewrite.tone.v1": {
+    id: "rewrite.tone.v1",
+    version: 1,
+    system:
+      "You are a writing assistant. Return ONLY the tone-adjusted text, with no preamble.",
+    user: (text, hint) =>
+      `Rewrite this text with a ${hint || "professional"} tone, keeping meaning intact:\n\n${text}`,
+  },
+  "rewrite.ask.v1": {
+    id: "rewrite.ask.v1",
+    version: 1,
+    system:
+      "You are a writing assistant that applies the user's instruction to the given text. Return ONLY the resulting text.",
+    user: (text, hint) =>
+      `Instruction: ${hint || "Improve this"}\n\nText:\n\n${text}`,
+  },
+  "rewrite.continue.v1": {
+    id: "rewrite.continue.v1",
+    version: 1,
+    system:
+      "You are a writing assistant. Continue the passage the user gives you in the same voice, tone, and register. Return ONLY the continuation — no preamble, no repetition of the input.",
+    user: (text) =>
+      `Continue this passage naturally. Pick up mid-sentence if that's where it ends. Aim for 2–4 sentences unless a clear thought needs more room.\n\n${text}`,
+  },
+  "rewrite.outline.v1": {
+    id: "rewrite.outline.v1",
+    version: 1,
+    system:
+      "You are a writing assistant. Expand an outline into prose in the user's voice. Preserve the outline's structure — each top-level bullet becomes a paragraph. Return ONLY the resulting text, no headings unless the outline had them, no meta commentary.",
+    user: (text, hint) =>
+      `Expand this outline into prose${hint ? ` (${hint})` : ""}. Keep it clear and grounded; don't add points that aren't implied by the outline.\n\nOutline:\n\n${text}`,
+  },
+};
+
+/**
+ * Look up a prompt by id, guaranteed non-null. Throws if the id is
+ * unknown so calling code can't silently degrade to an empty prompt.
+ */
+export function getPrompt(id: PromptId): PromptEntry {
+  const p = PROMPTS[id];
+  if (!p) throw new Error(`Unknown prompt id: ${id}`);
+  return p;
+}
+
+/**
+ * Convenience: given a rewrite intent, return the current prompt id.
+ * When we bump versions we edit this map, not every call site.
+ */
+export type RewriteIntent =
+  | "improve"
+  | "rewrite"
+  | "fix"
+  | "shorten"
+  | "expand"
+  | "tone"
+  | "ask"
+  | "continue"
+  | "outline";
+
+export function promptIdForRewriteIntent(intent: RewriteIntent): PromptId {
+  switch (intent) {
+    case "improve":
+      return "rewrite.improve.v1";
+    case "rewrite":
+      return "rewrite.rewrite.v1";
+    case "fix":
+      return "rewrite.fix.v1";
+    case "shorten":
+      return "rewrite.shorten.v1";
+    case "expand":
+      return "rewrite.expand.v1";
+    case "tone":
+      return "rewrite.tone.v1";
+    case "ask":
+      return "rewrite.ask.v1";
+    case "continue":
+      return "rewrite.continue.v1";
+    case "outline":
+      return "rewrite.outline.v1";
+  }
+}

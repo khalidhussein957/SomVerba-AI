@@ -5,6 +5,8 @@ import { v } from "convex/values";
 import { internal } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
 import { action } from "../_generated/server";
+import { estimateCostMicroUsd } from "./pricing";
+import { getPrompt } from "./prompts";
 import {
   classifyProviderError,
   friendlyErrorMessage,
@@ -34,27 +36,10 @@ const issueSchema = v.object({
   ),
 });
 
-const SYSTEM = `You are a real-time writing assistant. Given a passage, return a JSON object with an "issues" array covering BOTH errors and improvements. Each issue has:
-  - original: the exact text substring to change (must appear verbatim in the input)
-  - suggestion: the improved replacement
-  - explanation: one short sentence explaining the change
-  - category: one of "grammar" | "spelling" | "clarity" | "style" | "other"
-
-Cover all of these categories in a single pass:
-- grammar: subject-verb agreement, tense, article use, pronoun mismatches
-- spelling: misspelled words, typos
-- clarity: awkward or unclear phrasing that a reader would stumble on
-- style: wordy, weak, or passive constructions that can be tightened or strengthened
-- other: anything else worth improving
-
-Rules:
-- Return ONLY valid JSON, no preamble, no code fences.
-- If the text has no issues, return {"issues": []}.
-- Keep each suggestion focused on the smallest span that needs to change.
-- Do not fabricate issues; only include real ones.
-- Each "original" must exist byte-for-byte in the input text (case-sensitive).
-- Order issues by their position in the passage (earliest first).
-- Limit to at most 20 issues per pass to keep responses fast.`;
+// Prompt template lives in convex/ai/prompts.ts under `grammar.check.v1`
+// so we can bump versions without editing this file and log which
+// version produced each request.
+const PROMPT = getPrompt("grammar.check.v1");
 
 function safeParseIssues(raw: string): Array<{
   original: string;
@@ -104,6 +89,11 @@ export const check = action({
   args: {
     text: v.string(),
     extensionToken: v.optional(v.string()),
+    // Optional document + workspace anchors so the grammar pass can
+    // consider the writer's profile + workspace instructions when
+    // scoring "clarity" / "style" suggestions.
+    documentId: v.optional(v.id("documents")),
+    workspaceId: v.optional(v.id("workspaces")),
   },
   returns: v.object({
     issues: v.array(issueSchema),
@@ -142,11 +132,26 @@ export const check = action({
       intent: "fix",
     });
 
+    // Grammar picks up per-user tone/level preferences via the same
+    // preamble the rewrite path uses. Skipped for extension callers
+    // since they have no doc/workspace anchor.
+    let contextPreamble = "";
+    if (args.extensionToken === undefined) {
+      contextPreamble = await ctx.runQuery(
+        internal.aiContext.buildPreambleForUser,
+        {
+          userId,
+          documentId: args.documentId,
+          workspaceId: args.workspaceId,
+        },
+      );
+    }
+
     const start = Date.now();
     try {
       const result = await generateTextWithFallback({
-        system: SYSTEM,
-        prompt: `Passage to check:\n\n${args.text}`,
+        system: contextPreamble + PROMPT.system,
+        prompt: PROMPT.user(args.text),
         model: gate.model,
         maxTokens: 1024,
       });
@@ -166,6 +171,8 @@ export const check = action({
           latencyMs: 0,
           status: "error",
           errorMessage: `${attempt.kind}: ${attempt.message}`.slice(0, 500),
+          promptId: PROMPT.id,
+          promptVersion: PROMPT.version,
         });
       }
 
@@ -178,6 +185,13 @@ export const check = action({
         outputTokens: result.outputTokens,
         latencyMs,
         status: "success",
+        promptId: PROMPT.id,
+        promptVersion: PROMPT.version,
+        costMicroUsd: estimateCostMicroUsd(
+          result.model,
+          result.inputTokens,
+          result.outputTokens,
+        ),
       });
 
       return {
@@ -224,6 +238,8 @@ export const check = action({
           latencyMs,
           status: "error",
           errorMessage: raw.slice(0, 500),
+          promptId: PROMPT.id,
+          promptVersion: PROMPT.version,
         });
       }
       // Always throw a friendly, sanitized message. Raw provider errors

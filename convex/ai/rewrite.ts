@@ -5,6 +5,8 @@ import { v } from "convex/values";
 import { internal } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
 import { action } from "../_generated/server";
+import { estimateCostMicroUsd } from "./pricing";
+import { getPrompt, promptIdForRewriteIntent } from "./prompts";
 import {
   classifyProviderError,
   friendlyErrorMessage,
@@ -20,56 +22,12 @@ const intentLiteral = v.union(
   v.literal("expand"),
   v.literal("tone"),
   v.literal("ask"),
+  v.literal("continue"),
+  v.literal("outline"),
 );
-type Intent = typeof intentLiteral.type;
-
-const PROMPTS: Record<
-  Intent,
-  { system: string; user: (text: string, hint?: string) => string }
-> = {
-  improve: {
-    system:
-      "You are a precise writing editor. Return ONLY the improved text, with no preamble, no quotes, and no commentary.",
-    user: (t) =>
-      `Improve this text so it reads more clearly and confidently while keeping the author's voice and length:\n\n${t}`,
-  },
-  rewrite: {
-    system:
-      "You are a writing assistant. Return ONLY the rewritten text, with no preamble.",
-    user: (t) =>
-      `Rewrite this text in a fresh way while keeping the same meaning and length:\n\n${t}`,
-  },
-  fix: {
-    system:
-      "You are a copy editor. Return ONLY the corrected text. Do not paraphrase; only fix grammar, spelling, and punctuation.",
-    user: (t) =>
-      `Fix grammar, spelling, and punctuation without changing meaning or style:\n\n${t}`,
-  },
-  shorten: {
-    system:
-      "You are a writing assistant. Return ONLY the shortened text, with no preamble.",
-    user: (t) =>
-      `Shorten this text by 30-50% while keeping the key idea and tone:\n\n${t}`,
-  },
-  expand: {
-    system:
-      "You are a writing assistant. Return ONLY the expanded text, with no preamble.",
-    user: (t) =>
-      `Expand this text with a bit more supporting detail. Do not pad; add real substance:\n\n${t}`,
-  },
-  tone: {
-    system:
-      "You are a writing assistant. Return ONLY the tone-adjusted text, with no preamble.",
-    user: (t, hint) =>
-      `Rewrite this text with a ${hint || "professional"} tone, keeping meaning intact:\n\n${t}`,
-  },
-  ask: {
-    system:
-      "You are a writing assistant that applies the user's instruction to the given text. Return ONLY the resulting text.",
-    user: (t, hint) =>
-      `Instruction: ${hint || "Improve this"}\n\nText:\n\n${t}`,
-  },
-};
+// Prompts live in convex/ai/prompts.ts under versioned ids
+// ("rewrite.improve.v1", etc.) so we can bump versions without
+// touching this file and log which template produced each output.
 
 export const run = action({
   args: {
@@ -77,6 +35,14 @@ export const run = action({
     intent: intentLiteral,
     hint: v.optional(v.string()),
     extensionToken: v.optional(v.string()),
+    // Optional context anchors. When present, the server pulls the
+    // caller's writing profile + workspace system prompt + surrounding
+    // document text and prepends them to the base SYSTEM message so
+    // the model's output is aware of who's writing, in which project,
+    // and what surrounds the selection.
+    documentId: v.optional(v.id("documents")),
+    workspaceId: v.optional(v.id("workspaces")),
+    includeResearch: v.optional(v.boolean()),
   },
   returns: v.object({
     text: v.string(),
@@ -118,14 +84,39 @@ export const run = action({
     });
     const { model, tier, planKey } = gate;
 
-    const prompt = PROMPTS[args.intent];
+    const prompt = getPrompt(promptIdForRewriteIntent(args.intent));
+
+    // Assemble the context preamble server-side (writing profile +
+    // workspace system prompt + surrounding doc text + research
+    // sources). Empty string when nothing's configured, so the base
+    // SYSTEM message stays the fast path. Skipped for extension
+    // callers since they have no document context anyway.
+    let contextPreamble = "";
+    if (args.extensionToken === undefined) {
+      contextPreamble = await ctx.runQuery(
+        internal.aiContext.buildPreambleForUser,
+        {
+          userId,
+          documentId: args.documentId,
+          workspaceId: args.workspaceId,
+          includeResearch: args.includeResearch ?? false,
+          // Continue already sends the tail of the doc as its prompt
+          // input — repeating it via the context preamble wastes
+          // tokens without helping the model.
+          documentContextChars:
+            args.intent === "continue" ? 0 : undefined,
+        },
+      );
+    }
+
     const start = Date.now();
     try {
       const result = await generateTextWithFallback({
-        system: prompt.system,
+        system: contextPreamble + prompt.system,
         prompt: prompt.user(text, args.hint),
         model,
-        maxTokens: args.intent === "expand" ? 1500 : 1024,
+        maxTokens:
+          args.intent === "expand" || args.intent === "outline" ? 2000 : 1024,
       });
       const latencyMs = Date.now() - start;
 
@@ -142,6 +133,8 @@ export const run = action({
           latencyMs: 0,
           status: "error",
           errorMessage: `${attempt.kind}: ${attempt.message}`.slice(0, 500),
+          promptId: prompt.id,
+          promptVersion: prompt.version,
         });
       }
 
@@ -154,6 +147,13 @@ export const run = action({
         outputTokens: result.outputTokens,
         latencyMs,
         status: "success",
+        promptId: prompt.id,
+        promptVersion: prompt.version,
+        costMicroUsd: estimateCostMicroUsd(
+          result.model,
+          result.inputTokens,
+          result.outputTokens,
+        ),
       });
 
       return {
@@ -184,6 +184,8 @@ export const run = action({
             latencyMs: 0,
             status: "error",
             errorMessage: `${attempt.kind}: ${attempt.message}`.slice(0, 500),
+            promptId: prompt.id,
+            promptVersion: prompt.version,
           });
         }
       } else {
@@ -198,6 +200,8 @@ export const run = action({
           latencyMs,
           status: "error",
           errorMessage: raw.slice(0, 500),
+          promptId: prompt.id,
+          promptVersion: prompt.version,
         });
       }
       throw new Error(friendlyErrorMessage(primaryKind));

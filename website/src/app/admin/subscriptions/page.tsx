@@ -18,6 +18,8 @@ const ALL_INTENTS = [
   "expand",
   "tone",
   "ask",
+  "continue",
+  "outline",
 ] as const;
 
 export default function AdminSubscriptionsPage() {
