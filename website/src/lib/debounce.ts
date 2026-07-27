@@ -1,17 +1,28 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 
 /**
  * Fire `fn` at most every `waitMs` milliseconds, after activity stops.
- * The returned function is stable across renders; `fn` may be captured
- * from a stale closure inside long timers, which is fine for our
- * autosave use case (we always want the latest args, and the fn itself
- * only closes over stable Convex mutation handles).
+ * The returned object exposes:
+ *   - `call(args)`: schedule/reset the timer with the given args
+ *   - `flush()`  : if a call is pending, run it now (and clear the timer)
+ *   - `cancel()` : if a call is pending, drop it
+ *
+ * Both flush and cancel let callers (e.g. the editor's restore flow)
+ * ensure a pending save has landed — or been thrown away — before
+ * running a mutation that would otherwise race with it.
  */
+export type DebouncedCallable<Args extends unknown[]> = {
+  (...args: Args): void;
+  flush: () => void;
+  cancel: () => void;
+};
+
 export function useDebouncedCallback<Args extends unknown[]>(
   fn: (...args: Args) => void,
   waitMs: number,
-) {
+): DebouncedCallable<Args> {
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingArgsRef = useRef<Args | null>(null);
   const fnRef = useRef(fn);
 
   // Keep the ref pointing at the latest fn without touching it during
@@ -26,10 +37,33 @@ export function useDebouncedCallback<Args extends unknown[]>(
     };
   }, []);
 
-  return (...args: Args) => {
-    if (timerRef.current) clearTimeout(timerRef.current);
-    timerRef.current = setTimeout(() => {
-      fnRef.current(...args);
-    }, waitMs);
-  };
+  return useMemo(() => {
+    const debounced = (...args: Args) => {
+      if (timerRef.current) clearTimeout(timerRef.current);
+      pendingArgsRef.current = args;
+      timerRef.current = setTimeout(() => {
+        timerRef.current = null;
+        const a = pendingArgsRef.current;
+        pendingArgsRef.current = null;
+        if (a) fnRef.current(...a);
+      }, waitMs);
+    };
+    debounced.flush = () => {
+      if (timerRef.current) {
+        clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+      const a = pendingArgsRef.current;
+      pendingArgsRef.current = null;
+      if (a) fnRef.current(...a);
+    };
+    debounced.cancel = () => {
+      if (timerRef.current) {
+        clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+      pendingArgsRef.current = null;
+    };
+    return debounced;
+  }, [waitMs]);
 }

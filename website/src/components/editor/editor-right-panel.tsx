@@ -1,0 +1,826 @@
+"use client";
+
+import type { Id } from "@convex/_generated/dataModel";
+import type { EditorRightTab } from "@/stores/ui";
+import {
+  BookOpen,
+  Check,
+  Clock,
+  History,
+  Loader2,
+  RefreshCw,
+  RotateCcw,
+  Save,
+  Sparkles,
+  Wand2,
+  X,
+} from "lucide-react";
+import { useMemo, useState } from "react";
+import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
+
+export type GrammarCategory =
+  | "grammar"
+  | "spelling"
+  | "clarity"
+  | "style"
+  | "other";
+
+export type GrammarIssue = {
+  original: string;
+  suggestion: string;
+  explanation: string;
+  category: GrammarCategory;
+};
+
+export type RewriteIntent =
+  | "improve"
+  | "rewrite"
+  | "fix"
+  | "shorten"
+  | "expand"
+  | "tone"
+  | "ask";
+
+export type ActiveSuggestion = {
+  intent: RewriteIntent;
+  original: string;
+  rewritten: string;
+  from: number;
+  to: number;
+};
+
+// Single source of truth lives in stores/ui.ts so the persisted
+// Zustand slice and the panel props can't drift apart.
+export type { EditorRightTab } from "@/stores/ui";
+
+export const HISTORY_BADGE_CAP = 50;
+
+export type VersionSummary = {
+  _id: Id<"versions">;
+  _creationTime: number;
+  documentId: Id<"documents">;
+  title: string;
+  source: "auto" | "manual" | "restore-checkpoint";
+  label?: string;
+};
+
+type Props = {
+  activeTab: EditorRightTab;
+  onTabChange: (t: EditorRightTab) => void;
+  onClose: () => void;
+
+  // Grammar tab
+  grammarLoading: boolean;
+  grammarIssues: GrammarIssue[] | null;
+  onApplyIssue: (issue: GrammarIssue) => void;
+  onDismissIssue: (issue: GrammarIssue) => void;
+
+  // AI tab
+  hasSelection: boolean;
+  aiLoading: RewriteIntent | null;
+  onRunAi: (intent: RewriteIntent) => void;
+  activeSuggestion: ActiveSuggestion | null;
+  onAcceptSuggestion: () => void;
+  onRejectSuggestion: () => void;
+
+  // History tab
+  versions: VersionSummary[] | undefined;
+  onSaveVersion: (label?: string) => void;
+  onRestoreVersion: (versionId: Id<"versions">) => void;
+  onPreviewVersion: (versionId: Id<"versions">) => void;
+  previewingVersionId: Id<"versions"> | null;
+  previewContent: { title: string; html: string; text: string } | null;
+  previewMode: "formatted" | "diff";
+  onSetPreviewMode: (mode: "formatted" | "diff") => void;
+  diffChunks:
+    | { added?: boolean; removed?: boolean; value: string }[]
+    | null;
+  savingVersion: boolean;
+  restoringVersionId: Id<"versions"> | null;
+};
+
+const AI_ACTIONS: {
+  intent: Exclude<RewriteIntent, "ask" | "tone">;
+  label: string;
+  hint: string;
+  icon: React.ComponentType<{ className?: string }>;
+}[] = [
+  {
+    intent: "improve",
+    label: "Improve",
+    hint: "Sharper phrasing, same meaning",
+    icon: Sparkles,
+  },
+  {
+    intent: "fix",
+    label: "Fix",
+    hint: "Grammar, spelling, punctuation only",
+    icon: Check,
+  },
+  {
+    intent: "rewrite",
+    label: "Rewrite",
+    hint: "Fresh phrasing, same length",
+    icon: RefreshCw,
+  },
+  {
+    intent: "shorten",
+    label: "Shorten",
+    hint: "Trim to 30–50% shorter",
+    icon: Wand2,
+  },
+];
+
+export function EditorRightPanel(props: Props) {
+  const {
+    activeTab,
+    onTabChange,
+    onClose,
+    grammarLoading,
+    grammarIssues,
+    onApplyIssue,
+    onDismissIssue,
+    hasSelection,
+    aiLoading,
+    onRunAi,
+    activeSuggestion,
+    onAcceptSuggestion,
+    onRejectSuggestion,
+    versions,
+    onSaveVersion,
+    onRestoreVersion,
+    onPreviewVersion,
+    previewingVersionId,
+    previewContent,
+    previewMode,
+    onSetPreviewMode,
+    diffChunks,
+    savingVersion,
+    restoringVersionId,
+  } = props;
+
+  const grammarCount = grammarIssues?.length ?? 0;
+
+  return (
+    <aside className="flex h-full flex-col overflow-hidden rounded-2xl border border-border bg-card">
+      <div className="flex items-center justify-between border-b border-border px-3 py-2">
+        <div className="flex items-center gap-1">
+          <TabButton
+            active={activeTab === "grammar"}
+            onClick={() => onTabChange("grammar")}
+            icon={BookOpen}
+            label="Grammar"
+            badge={grammarLoading ? "…" : grammarCount || null}
+          />
+          <TabButton
+            active={activeTab === "ai"}
+            onClick={() => onTabChange("ai")}
+            icon={Sparkles}
+            label="AI"
+          />
+          <TabButton
+            active={activeTab === "history"}
+            onClick={() => onTabChange("history")}
+            icon={History}
+            label="History"
+            badge={
+              versions === undefined
+                ? null
+                : versions.length >= HISTORY_BADGE_CAP
+                  ? `${HISTORY_BADGE_CAP}+`
+                  : versions.length || null
+            }
+          />
+        </div>
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          onClick={onClose}
+          aria-label="Hide suggestions panel"
+        >
+          <X className="size-4" />
+        </Button>
+      </div>
+
+      <div className="flex-1 overflow-y-auto">
+        {activeTab === "grammar" && (
+          <GrammarTab
+            loading={grammarLoading}
+            issues={grammarIssues}
+            onApply={onApplyIssue}
+            onDismiss={onDismissIssue}
+          />
+        )}
+        {activeTab === "ai" && (
+          <AiTab
+            hasSelection={hasSelection}
+            loading={aiLoading}
+            onRun={onRunAi}
+            active={activeSuggestion}
+            onAccept={onAcceptSuggestion}
+            onReject={onRejectSuggestion}
+          />
+        )}
+        {activeTab === "history" && (
+          <HistoryTab
+            versions={versions}
+            onSave={onSaveVersion}
+            onRestore={onRestoreVersion}
+            onPreview={onPreviewVersion}
+            previewingId={previewingVersionId}
+            preview={previewContent}
+            previewMode={previewMode}
+            onSetPreviewMode={onSetPreviewMode}
+            diffChunks={diffChunks}
+            saving={savingVersion}
+            restoringId={restoringVersionId}
+          />
+        )}
+      </div>
+    </aside>
+  );
+}
+
+function TabButton({
+  active,
+  onClick,
+  icon: Icon,
+  label,
+  badge,
+}: {
+  active: boolean;
+  onClick: () => void;
+  icon: React.ComponentType<{ className?: string }>;
+  label: string;
+  badge?: number | string | null;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={cn(
+        "inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition",
+        active
+          ? "bg-primary/10 text-primary"
+          : "text-muted-foreground hover:bg-muted hover:text-foreground",
+      )}
+    >
+      <Icon className="size-3.5" />
+      {label}
+      {badge !== null && badge !== undefined && (
+        <span
+          className={cn(
+            "min-w-5 rounded-full px-1.5 text-[10px] font-bold",
+            active
+              ? "bg-primary text-primary-foreground"
+              : "bg-muted-foreground/20 text-muted-foreground",
+          )}
+        >
+          {badge}
+        </span>
+      )}
+    </button>
+  );
+}
+
+function GrammarTab({
+  loading,
+  issues,
+  onApply,
+  onDismiss,
+}: {
+  loading: boolean;
+  issues: GrammarIssue[] | null;
+  onApply: (i: GrammarIssue) => void;
+  onDismiss: (i: GrammarIssue) => void;
+}) {
+  const categoryTone: Record<GrammarCategory, string> = useMemo(
+    () => ({
+      grammar: "text-primary",
+      spelling: "text-destructive",
+      clarity: "text-primary",
+      style: "text-muted-foreground",
+      other: "text-muted-foreground",
+    }),
+    [],
+  );
+
+  if (loading && (!issues || issues.length === 0)) {
+    return (
+      <div className="flex flex-col items-center justify-center gap-2 p-8 text-sm text-muted-foreground">
+        <Loader2 className="size-4 animate-spin" />
+        Scanning your writing…
+      </div>
+    );
+  }
+
+  if (!issues || issues.length === 0) {
+    return (
+      <div className="flex flex-col items-center gap-2 p-8 text-center text-sm text-muted-foreground">
+        <Check className="size-5 text-primary" />
+        <p className="font-medium text-foreground">Looks clean.</p>
+        <p className="text-xs">
+          Live suggestions will appear here as you write.
+        </p>
+      </div>
+    );
+  }
+
+  return (
+    <ul className="divide-y divide-border">
+      {issues.map((issue, i) => (
+        <li key={i} className="grid gap-2 px-4 py-4">
+          <div className="flex items-center gap-2">
+            <span
+              className={`text-[10px] font-semibold uppercase tracking-[0.16em] ${categoryTone[issue.category]}`}
+            >
+              {issue.category}
+            </span>
+          </div>
+          <p className="text-xs text-muted-foreground">{issue.explanation}</p>
+          <div className="grid gap-1 text-sm">
+            <p className="whitespace-pre-wrap rounded-md bg-muted p-2 text-secondary-foreground line-through">
+              {issue.original}
+            </p>
+            <p className="whitespace-pre-wrap rounded-md bg-primary/10 p-2 font-medium text-foreground">
+              {issue.suggestion}
+            </p>
+          </div>
+          <div className="flex gap-2">
+            <Button size="sm" onClick={() => onApply(issue)}>
+              <Check className="size-3.5" /> Apply
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => onDismiss(issue)}
+            >
+              Dismiss
+            </Button>
+          </div>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function AiTab({
+  hasSelection,
+  loading,
+  onRun,
+  active,
+  onAccept,
+  onReject,
+}: {
+  hasSelection: boolean;
+  loading: RewriteIntent | null;
+  onRun: (i: RewriteIntent) => void;
+  active: ActiveSuggestion | null;
+  onAccept: () => void;
+  onReject: () => void;
+}) {
+  return (
+    <div className="grid gap-4 p-4">
+      <div>
+        <p className="text-xs font-semibold uppercase tracking-[0.14em] text-muted-foreground">
+          Rewrite selection
+        </p>
+        <p className="mt-1 text-xs text-muted-foreground">
+          {hasSelection
+            ? "Pick an action to transform your selected text."
+            : "Select some text in the editor to unlock rewrites."}
+        </p>
+        <div className="mt-3 grid grid-cols-2 gap-2">
+          {AI_ACTIONS.map(({ intent, label, hint, icon: Icon }) => (
+            <button
+              key={intent}
+              type="button"
+              onClick={() => onRun(intent)}
+              disabled={!hasSelection || loading !== null}
+              className={cn(
+                "flex flex-col items-start gap-1 rounded-lg border border-border bg-background p-3 text-left transition",
+                "hover:border-primary/40 hover:bg-primary/5",
+                "disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:border-border disabled:hover:bg-background",
+              )}
+            >
+              <span className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                {loading === intent ? (
+                  <Loader2 className="size-3.5 animate-spin text-primary" />
+                ) : (
+                  <Icon className="size-3.5 text-primary" />
+                )}
+                {label}
+              </span>
+              <span className="text-[10px] text-muted-foreground">{hint}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {active && (
+        <div className="rounded-lg border border-primary/30 bg-primary/5 p-3">
+          <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-primary">
+            {active.intent} suggestion
+          </p>
+          <div className="mt-3 grid gap-2 text-sm">
+            <div>
+              <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
+                Original
+              </p>
+              <p className="mt-1 whitespace-pre-wrap rounded-md bg-background p-2 text-secondary-foreground">
+                {active.original}
+              </p>
+            </div>
+            <div>
+              <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-primary">
+                Rewritten
+              </p>
+              <p className="mt-1 whitespace-pre-wrap rounded-md bg-background p-2 font-medium text-foreground">
+                {active.rewritten}
+              </p>
+            </div>
+          </div>
+          <div className="mt-3 flex gap-2">
+            <Button size="sm" onClick={onAccept}>
+              <Check className="size-3.5" /> Accept
+            </Button>
+            <Button size="sm" variant="outline" onClick={onReject}>
+              <X className="size-3.5" /> Reject
+            </Button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+const SOURCE_LABEL: Record<VersionSummary["source"], string> = {
+  auto: "Autosave",
+  manual: "Saved",
+  "restore-checkpoint": "Before restore",
+};
+
+function HistoryTab({
+  versions,
+  onSave,
+  onRestore,
+  onPreview,
+  previewingId,
+  preview,
+  previewMode,
+  onSetPreviewMode,
+  diffChunks,
+  saving,
+  restoringId,
+}: {
+  versions: VersionSummary[] | undefined;
+  onSave: (label?: string) => void;
+  onRestore: (id: Id<"versions">) => void;
+  onPreview: (id: Id<"versions">) => void;
+  previewingId: Id<"versions"> | null;
+  preview: { title: string; html: string; text: string } | null;
+  previewMode: "formatted" | "diff";
+  onSetPreviewMode: (m: "formatted" | "diff") => void;
+  diffChunks:
+    | { added?: boolean; removed?: boolean; value: string }[]
+    | null;
+  saving: boolean;
+  restoringId: Id<"versions"> | null;
+}) {
+  const [label, setLabel] = useState("");
+  const groups = useMemo(() => groupVersionsByDay(versions ?? []), [versions]);
+
+  const submitSave = () => {
+    onSave(label.trim() || undefined);
+    setLabel("");
+  };
+
+  return (
+    <div className="grid gap-3 p-3">
+      <div className="rounded-lg border border-border bg-muted/40 p-3">
+        <p className="text-xs font-semibold text-foreground">Save a version</p>
+        <p className="mt-1 text-[11px] text-muted-foreground">
+          Bookmark the current state so you can return to it later. Autosave
+          keeps its own timeline every 5 minutes.
+        </p>
+        <input
+          type="text"
+          value={label}
+          onChange={(e) => setLabel(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              submitSave();
+            }
+          }}
+          placeholder="Optional label (e.g. Final draft)"
+          className="mt-3 w-full rounded-md border border-input bg-background px-2.5 py-1.5 text-xs outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/40"
+        />
+        <Button
+          size="sm"
+          className="mt-2 w-full"
+          onClick={submitSave}
+          disabled={saving}
+        >
+          {saving ? (
+            <Loader2 className="size-3.5 animate-spin" />
+          ) : (
+            <Save className="size-3.5" />
+          )}
+          {saving ? "Saving…" : "Save version"}
+        </Button>
+      </div>
+
+      {versions === undefined && (
+        <div className="flex items-center justify-center gap-2 py-6 text-sm text-muted-foreground">
+          <Loader2 className="size-4 animate-spin" />
+          Loading history…
+        </div>
+      )}
+
+      {versions && versions.length === 0 && (
+        <div className="rounded-lg border border-dashed border-border p-6 text-center text-xs text-muted-foreground">
+          No versions yet. One will appear after your first edit.
+        </div>
+      )}
+
+      {groups.map((group) => (
+        <div key={group.key} className="grid gap-2">
+          <p className="ps-1 pt-1 text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
+            {group.label}
+          </p>
+          <ul className="grid gap-2">
+            {group.items.map((v) => (
+              <li
+                key={v._id}
+                className="rounded-lg border border-border bg-background"
+              >
+                <button
+                  type="button"
+                  onClick={() => onPreview(v._id)}
+                  className={cn(
+                    "flex w-full items-start justify-between gap-2 p-3 text-left transition hover:bg-muted",
+                    previewingId === v._id && "bg-muted",
+                  )}
+                >
+                  <div className="min-w-0">
+                    <p className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.14em] text-primary">
+                      <Clock className="size-3" />
+                      {SOURCE_LABEL[v.source]}
+                    </p>
+                    <p className="mt-1 truncate text-sm font-medium text-foreground">
+                      {v.title || "Untitled"}
+                    </p>
+                    <p className="text-[11px] text-muted-foreground">
+                      {formatVersionTime(v._creationTime)}
+                    </p>
+                    {v.label && (
+                      <p className="mt-1 text-[11px] italic text-muted-foreground">
+                        “{v.label}”
+                      </p>
+                    )}
+                  </div>
+                </button>
+                {previewingId === v._id && (
+                  <div className="border-t border-border p-3">
+                    {preview === null ? (
+                      <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                        <Loader2 className="size-3 animate-spin" /> Loading
+                        preview…
+                      </div>
+                    ) : (
+                      <>
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
+                              Preview
+                            </p>
+                            <p className="mt-0.5 truncate text-sm font-medium">
+                              {preview.title || "Untitled"}
+                            </p>
+                          </div>
+                          <div className="flex items-center gap-0.5 rounded-md border border-border bg-background p-0.5">
+                            <PreviewModeButton
+                              active={previewMode === "formatted"}
+                              onClick={() => onSetPreviewMode("formatted")}
+                              label="Formatted"
+                            />
+                            <PreviewModeButton
+                              active={previewMode === "diff"}
+                              onClick={() => onSetPreviewMode("diff")}
+                              label="Diff"
+                            />
+                          </div>
+                        </div>
+                        {previewMode === "formatted" ? (
+                          <FormattedPreview
+                            html={preview.html}
+                            emptyText={
+                              preview.text.trim().length === 0
+                                ? "(empty)"
+                                : null
+                            }
+                          />
+                        ) : (
+                          <DiffView chunks={diffChunks} />
+                        )}
+                      </>
+                    )}
+                    <Button
+                      size="sm"
+                      className="mt-3 w-full"
+                      disabled={restoringId !== null}
+                      onClick={() => onRestore(v._id)}
+                    >
+                      {restoringId === v._id ? (
+                        <Loader2 className="size-3.5 animate-spin" />
+                      ) : (
+                        <RotateCcw className="size-3.5" />
+                      )}
+                      Restore this version
+                    </Button>
+                  </div>
+                )}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/**
+ * Bucket versions into Today / Yesterday / Earlier (grouped further by
+ * date) so the list scans easily even with many entries.
+ */
+function groupVersionsByDay(
+  versions: VersionSummary[],
+): { key: string; label: string; items: VersionSummary[] }[] {
+  const startOfDay = (ts: number) => {
+    const d = new Date(ts);
+    d.setHours(0, 0, 0, 0);
+    return d.getTime();
+  };
+  const todayStart = startOfDay(Date.now());
+  const yesterdayStart = todayStart - 24 * 60 * 60 * 1000;
+  const buckets = new Map<
+    string,
+    { key: string; label: string; items: VersionSummary[]; order: number }
+  >();
+  for (const v of versions) {
+    const dayStart = startOfDay(v._creationTime);
+    let key: string;
+    let label: string;
+    let order: number;
+    if (dayStart === todayStart) {
+      key = "today";
+      label = "Today";
+      order = 0;
+    } else if (dayStart === yesterdayStart) {
+      key = "yesterday";
+      label = "Yesterday";
+      order = 1;
+    } else {
+      key = String(dayStart);
+      label = new Date(dayStart).toLocaleDateString(undefined, {
+        weekday: "short",
+        month: "short",
+        day: "numeric",
+      });
+      order = 2 + (todayStart - dayStart);
+    }
+    const b = buckets.get(key);
+    if (b) b.items.push(v);
+    else buckets.set(key, { key, label, items: [v], order });
+  }
+  return [...buckets.values()].sort((a, b) => a.order - b.order);
+}
+
+function formatVersionTime(ts: number): string {
+  const diff = Date.now() - ts;
+  const mins = Math.round(diff / 60_000);
+  if (mins < 1) return "just now";
+  if (mins < 60) return `${mins} min ago`;
+  const hrs = Math.round(mins / 60);
+  if (hrs < 24) return `${hrs} hr ago`;
+  const days = Math.round(hrs / 24);
+  if (days < 30) return `${days} day${days === 1 ? "" : "s"} ago`;
+  return new Date(ts).toLocaleDateString();
+}
+
+function PreviewModeButton({
+  active,
+  onClick,
+  label,
+}: {
+  active: boolean;
+  onClick: () => void;
+  label: string;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={cn(
+        "rounded px-2 py-0.5 text-[10px] font-semibold transition",
+        active
+          ? "bg-primary text-primary-foreground"
+          : "text-muted-foreground hover:text-foreground",
+      )}
+    >
+      {label}
+    </button>
+  );
+}
+
+/**
+ * Renders the version's HTML in a scrollable, prose-styled panel.
+ * The HTML is produced server-side via Tiptap's `generateHTML` from
+ * the same JSON stored in `versions.contentJson`, so it's trusted:
+ * anything a user could type into their own editor gets rendered as
+ * their own editor renders it. No sanitisation library needed because
+ * Tiptap emits a fixed set of tags for a fixed set of extensions.
+ */
+function FormattedPreview({
+  html,
+  emptyText,
+}: {
+  html: string;
+  emptyText: string | null;
+}) {
+  if (emptyText) {
+    return (
+      <p className="mt-2 rounded-md bg-muted p-2 text-xs italic text-muted-foreground">
+        {emptyText}
+      </p>
+    );
+  }
+  return (
+    <div
+      className="prose prose-sm mt-2 max-h-64 max-w-none overflow-y-auto rounded-md bg-muted p-3 text-secondary-foreground [&_a]:text-primary [&_h1]:text-base [&_h2]:text-sm [&_h3]:text-sm [&_p]:my-1 [&_table]:w-full [&_th]:border [&_th]:border-border [&_th]:px-1 [&_th]:py-0.5 [&_td]:border [&_td]:border-border [&_td]:px-1 [&_td]:py-0.5"
+      dangerouslySetInnerHTML={{ __html: html }}
+    />
+  );
+}
+
+/**
+ * Word-level diff between the version and the current draft. Chunks
+ * with `added` render green (present in current, absent in version),
+ * `removed` render red strike-through (present in version, absent in
+ * current), everything else neutral. If there are no changes at all,
+ * show a friendly no-op state instead of an empty block.
+ */
+function DiffView({
+  chunks,
+}: {
+  chunks: { added?: boolean; removed?: boolean; value: string }[] | null;
+}) {
+  if (chunks === null) {
+    return (
+      <p className="mt-2 rounded-md bg-muted p-2 text-xs text-muted-foreground">
+        Diff unavailable.
+      </p>
+    );
+  }
+  const hasChanges = chunks.some((c) => c.added || c.removed);
+  if (!hasChanges) {
+    return (
+      <p className="mt-2 rounded-md bg-primary/5 p-2 text-xs text-primary">
+        No text changes vs. current draft.
+      </p>
+    );
+  }
+  return (
+    <div className="mt-2 max-h-64 overflow-y-auto whitespace-pre-wrap rounded-md bg-muted p-3 text-xs leading-5">
+      {chunks.map((chunk, i) => {
+        if (chunk.added) {
+          return (
+            <span
+              key={i}
+              className="rounded-sm bg-primary/20 text-foreground"
+            >
+              {chunk.value}
+            </span>
+          );
+        }
+        if (chunk.removed) {
+          return (
+            <span
+              key={i}
+              className="rounded-sm bg-destructive/15 text-destructive line-through"
+            >
+              {chunk.value}
+            </span>
+          );
+        }
+        return (
+          <span key={i} className="text-secondary-foreground">
+            {chunk.value}
+          </span>
+        );
+      })}
+    </div>
+  );
+}

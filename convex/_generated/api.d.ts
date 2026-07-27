@@ -23,6 +23,7 @@ import type * as otp_ResendOTPPasswordReset from "../otp/ResendOTPPasswordReset.
 import type * as plans from "../plans.js";
 import type * as rateLimiter from "../rateLimiter.js";
 import type * as users from "../users.js";
+import type * as versions from "../versions.js";
 
 import type {
   ApiFromModules,
@@ -46,6 +47,7 @@ declare const fullApi: ApiFromModules<{
   plans: typeof plans;
   rateLimiter: typeof rateLimiter;
   users: typeof users;
+  versions: typeof versions;
 }>;
 
 /**

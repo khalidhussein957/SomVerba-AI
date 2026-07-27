@@ -1,16 +1,17 @@
 "use client";
 
+import { Dialog } from "@base-ui/react/dialog";
 import { api } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
-import { useAction, useMutation, useQuery } from "convex/react";
+import { useAction, useConvex, useMutation, useQuery } from "convex/react";
 import {
+  AlertTriangle,
   BookOpen,
-  Check,
   Loader2,
-  RefreshCw,
-  Sparkles,
-  Wand2,
-  X,
+  Maximize2,
+  Minimize2,
+  PanelRightClose,
+  PanelRightOpen,
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -19,47 +20,53 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useDebouncedCallback } from "@/lib/debounce";
+import { useUIStore } from "@/stores/ui";
+import { EditorToolbar } from "./editor-toolbar";
+import {
+  EditorRightPanel,
+  type ActiveSuggestion,
+  type GrammarIssue,
+  type RewriteIntent,
+} from "./editor-right-panel";
 
+import { generateHTML } from "@tiptap/core";
 import Placeholder from "@tiptap/extension-placeholder";
+import { Table } from "@tiptap/extension-table";
+import TableCell from "@tiptap/extension-table-cell";
+import TableHeader from "@tiptap/extension-table-header";
+import TableRow from "@tiptap/extension-table-row";
+import TextAlign from "@tiptap/extension-text-align";
 import { EditorContent, useEditor } from "@tiptap/react";
-import { BubbleMenu } from "@tiptap/react/menus";
 import StarterKit from "@tiptap/starter-kit";
+import { diffWordsWithSpace } from "diff";
 
 type SaveStatus = "idle" | "saving" | "retrying" | "saved" | "error";
-type GrammarCategory = "grammar" | "spelling" | "clarity" | "style" | "other";
-type GrammarIssue = {
-  original: string;
-  suggestion: string;
-  explanation: string;
-  category: GrammarCategory;
-};
 
-type RewriteIntent =
-  | "improve"
-  | "rewrite"
-  | "fix"
-  | "shorten"
-  | "expand"
-  | "tone"
-  | "ask";
-
-type Suggestion = {
-  intent: RewriteIntent;
-  original: string;
-  rewritten: string;
-  from: number;
-  to: number;
-} | null;
-
-const quickActions: {
-  intent: Exclude<RewriteIntent, "ask" | "tone">;
-  label: string;
-  icon: React.ComponentType<{ className?: string }>;
-}[] = [
-  { intent: "improve", label: "Improve", icon: Sparkles },
-  { intent: "fix", label: "Fix", icon: Check },
-  { intent: "rewrite", label: "Rewrite", icon: RefreshCw },
-  { intent: "shorten", label: "Shorten", icon: Wand2 },
+// Shared extension list — used by the live editor and by generateHTML
+// when rendering historical versions in the preview. Kept as a module
+// constant so the two surfaces can't drift and generateHTML doesn't
+// pay for a fresh array allocation on every preview open.
+const EDITOR_EXTENSIONS = [
+  StarterKit.configure({
+    link: {
+      openOnClick: false,
+      autolink: true,
+      HTMLAttributes: {
+        class: "text-primary underline underline-offset-4",
+        rel: "noopener noreferrer",
+        target: "_blank",
+      },
+    },
+  }),
+  TextAlign.configure({ types: ["heading", "paragraph"] }),
+  Table.configure({
+    resizable: true,
+    HTMLAttributes: { class: "sv-table" },
+  }),
+  TableRow,
+  TableHeader,
+  TableCell,
+  Placeholder.configure({ placeholder: "Start writing…" }),
 ];
 
 export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
@@ -72,39 +79,86 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
 
   const [title, setTitle] = useState("");
   const [saveStatus, setSaveStatus] = useState<SaveStatus>("idle");
-  const [suggestion, setSuggestion] = useState<Suggestion>(null);
+  const [suggestion, setSuggestion] = useState<ActiveSuggestion | null>(null);
   const [aiLoading, setAiLoading] = useState<RewriteIntent | null>(null);
   const [grammarLoading, setGrammarLoading] = useState(false);
   const [grammarIssues, setGrammarIssues] = useState<GrammarIssue[] | null>(
     null,
   );
+  // Panel open + active tab live in the Zustand UI store so they
+  // persist across navigation and document switches. Read individual
+  // slices instead of the whole store to avoid re-rendering on every
+  // unrelated UI-state change.
+  const panelOpen = useUIStore((s) => s.editorPanelOpen);
+  const setPanelOpen = useUIStore((s) => s.setEditorPanelOpen);
+  const panelTab = useUIStore((s) => s.editorPanelTab);
+  const setPanelTab = useUIStore((s) => s.setEditorPanelTab);
+  const focusMode = useUIStore((s) => s.focusMode);
+  const toggleFocusMode = useUIStore((s) => s.toggleFocusMode);
+  const [hasSelection, setHasSelection] = useState(false);
+  const [truncated, setTruncated] = useState(false);
+  const [savingVersion, setSavingVersion] = useState(false);
+  const [restoringVersionId, setRestoringVersionId] =
+    useState<Id<"versions"> | null>(null);
+  const [pendingRestoreId, setPendingRestoreId] =
+    useState<Id<"versions"> | null>(null);
+  const [previewingVersionId, setPreviewingVersionId] =
+    useState<Id<"versions"> | null>(null);
+  const [previewContent, setPreviewContent] = useState<{
+    title: string;
+    html: string;
+    text: string;
+  } | null>(null);
+  const [previewMode, setPreviewMode] = useState<"formatted" | "diff">(
+    "formatted",
+  );
   const initialized = useRef(false);
   const lastCheckedTextRef = useRef<string>("");
   const grammarLoadingRef = useRef(false);
 
+  // Fetch the caller's plan so we can right-size the auto-check payload
+  // (Free tops out at 1000 chars — sending the whole doc would 400 and
+  // silently blank the panel).
+  const usage = useQuery(api.users.myUsage);
+  const maxInputChars = usage?.maxInputChars ?? 1000;
+
+  // Version history data + mutations. `versions.list` is reactive so
+  // the History tab stays in sync as autosnapshots land. `fetchVersion`
+  // is a one-shot query action for the preview panel.
+  const versions = useQuery(api.versions.list, { documentId: docId });
+  const createSnapshot = useMutation(api.versions.createSnapshot);
+  const restoreVersion = useMutation(api.versions.restore);
+  const convex = useConvex();
+  const fetchVersion = useCallback(
+    (args: { versionId: Id<"versions"> }) =>
+      convex.query(api.versions.get, args),
+    [convex],
+  );
+
   const editor = useEditor({
-    extensions: [
-      StarterKit,
-      Placeholder.configure({
-        placeholder: "Start writing…",
-      }),
-    ],
+    // StarterKit v3 already bundles Link + Underline — we configure them
+    // through StarterKit.configure({ link: {...} }) instead of registering
+    // separately, to avoid the "duplicate extension name" warning that
+    // would otherwise drop our config silently.
+    extensions: EDITOR_EXTENSIONS,
     content: undefined,
     // Tiptap 3 requires this flag for SSR-safe hydration.
     immediatelyRender: false,
     editorProps: {
       attributes: {
         class:
-          "prose prose-neutral dark:prose-invert max-w-none min-h-[60vh] focus:outline-none px-8 py-10 text-lg leading-8",
+          "prose prose-neutral max-w-none min-h-[60vh] focus:outline-none px-8 py-10 text-lg leading-8 " +
+          "prose-headings:tracking-tight prose-a:text-primary " +
+          "prose-table:my-4 " +
+          "[&_table]:w-full [&_table]:border-collapse " +
+          "[&_th]:border [&_th]:border-border [&_th]:bg-muted [&_th]:px-2 [&_th]:py-1 [&_th]:text-left " +
+          "[&_td]:border [&_td]:border-border [&_td]:px-2 [&_td]:py-1",
       },
     },
   });
 
   const persist = useCallback(
     async (patch: { title?: string; contentJson?: string }) => {
-      // 3-attempt retry with 500ms / 1s / 2s backoff. Only surface a
-      // toast after all attempts have failed so a flakey network doesn't
-      // spam the user.
       const backoffMs = [500, 1000, 2000];
       let lastError: unknown = null;
       for (let attempt = 0; attempt < 3; attempt++) {
@@ -139,17 +193,135 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
     500,
   );
 
+  const runGrammarCheck = useCallback(async () => {
+    if (!editor) return;
+    if (grammarLoadingRef.current) return;
+    const fullText = editor.state.doc.textBetween(
+      0,
+      editor.state.doc.content.size,
+      "\n\n",
+    );
+    if (fullText.trim().length < 5) {
+      setTruncated(false);
+      return;
+    }
+    // Right-size for the caller's plan. If the doc is longer than the
+    // plan allows in one request, send a tail window (the piece the user
+    // is most likely editing) and flag it so the panel can say so.
+    const overLimit = fullText.length > maxInputChars;
+    const text = overLimit
+      ? fullText.slice(fullText.length - maxInputChars)
+      : fullText;
+    if (text === lastCheckedTextRef.current) return;
+    grammarLoadingRef.current = true;
+    setGrammarLoading(true);
+    setTruncated(overLimit);
+    try {
+      const res = await checkGrammar({ text });
+      lastCheckedTextRef.current = text;
+      setGrammarIssues(res.issues);
+    } catch {
+      /* auto-check errors stay silent to avoid toast spam. */
+    } finally {
+      grammarLoadingRef.current = false;
+      setGrammarLoading(false);
+    }
+  }, [editor, checkGrammar, maxInputChars]);
+
+  const debouncedAutoCheck = useDebouncedCallback(
+    () => void runGrammarCheck(),
+    1200,
+  );
+
+  // Load document once; kick off an initial suggestion pass only if
+  // the panel is showing grammar (no point burning quota to fill a
+  // hidden tab).
+  useEffect(() => {
+    if (!editor || !doc || initialized.current) return;
+    initialized.current = true;
+    setTitle(doc.title);
+    try {
+      const content = JSON.parse(doc.contentJson);
+      editor.commands.setContent(content, { emitUpdate: false });
+    } catch {
+      editor.commands.setContent(
+        { type: "doc", content: [{ type: "paragraph" }] },
+        { emitUpdate: false },
+      );
+    }
+    if (panelOpen && panelTab === "grammar") debouncedAutoCheck();
+  }, [editor, doc, debouncedAutoCheck, panelOpen, panelTab]);
+
+  // Debounced autosave + auto-check on every edit. The auto-check is
+  // gated on the panel being open on the grammar tab — otherwise we'd
+  // hammer the AI provider (and burn Free-plan quota) filling a panel
+  // no one is looking at.
   useEffect(() => {
     if (!editor) return;
     const handler = () => {
       const json = JSON.stringify(editor.getJSON());
       debouncedSaveContent(json);
+      if (panelOpen && panelTab === "grammar") debouncedAutoCheck();
     };
     editor.on("update", handler);
     return () => {
       editor.off("update", handler);
     };
-  }, [editor, debouncedSaveContent]);
+  }, [editor, debouncedSaveContent, debouncedAutoCheck, panelOpen, panelTab]);
+
+  // Kick a check when the user opens/switches to the grammar tab so
+  // they see current suggestions instead of a stale (or empty) panel.
+  // Deferred to next tick so the setState calls inside runGrammarCheck
+  // don't cascade renders during this effect's commit phase.
+  useEffect(() => {
+    if (!editor) return;
+    if (!panelOpen || panelTab !== "grammar") return;
+    const id = setTimeout(() => {
+      void runGrammarCheck();
+    }, 0);
+    return () => clearTimeout(id);
+  }, [editor, panelOpen, panelTab, runGrammarCheck]);
+
+  // Track whether the user has a selection so the AI tab can enable
+  // its buttons only when there's something to rewrite.
+  useEffect(() => {
+    if (!editor) return;
+    const handler = () => {
+      const { from, to } = editor.state.selection;
+      setHasSelection(from !== to);
+    };
+    editor.on("selectionUpdate", handler);
+    return () => {
+      editor.off("selectionUpdate", handler);
+    };
+  }, [editor]);
+
+  // Keyboard shortcuts. Held at the window level (not the editor) so
+  // they work even when focus is outside the ProseMirror instance.
+  // - Escape                exits focus mode (escape hatch)
+  // - Ctrl/Cmd + \          toggles the suggestions panel
+  // - Ctrl/Cmd + Shift + F  toggles focus mode
+  useEffect(() => {
+    const handler = (e: KeyboardEvent) => {
+      const mod = e.ctrlKey || e.metaKey;
+      if (e.key === "Escape" && focusMode) {
+        e.preventDefault();
+        toggleFocusMode();
+        return;
+      }
+      if (mod && e.key === "\\") {
+        e.preventDefault();
+        setPanelOpen(!panelOpen);
+        return;
+      }
+      if (mod && e.shiftKey && (e.key === "F" || e.key === "f")) {
+        e.preventDefault();
+        toggleFocusMode();
+      }
+    };
+    window.addEventListener("keydown", handler);
+    return () => window.removeEventListener("keydown", handler);
+  }, [focusMode, panelOpen, setPanelOpen, toggleFocusMode]);
 
   const onDelete = async () => {
     if (!window.confirm("Delete this document? This can't be undone.")) return;
@@ -174,6 +346,9 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
       return;
     }
     setAiLoading(intent);
+    // Ensure the panel is open on the AI tab so the user sees the result.
+    setPanelOpen(true);
+    setPanelTab("ai");
     try {
       const res = await rewrite({ text, intent });
       setSuggestion({
@@ -201,98 +376,27 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
     setSuggestion(null);
   };
 
-  const runGrammarCheck = useCallback(
-    async (opts: { silent?: boolean } = {}) => {
-      if (!editor) return;
-      if (grammarLoadingRef.current) return;
-      const text = editor.state.doc.textBetween(
-        0,
-        editor.state.doc.content.size,
-        "\n\n",
-      );
-      if (text.trim().length < 5) {
-        if (!opts.silent) {
-          toast.error("Write a bit more before checking grammar.");
-        }
-        return;
-      }
-      if (text === lastCheckedTextRef.current) {
-        if (!opts.silent) toast.success("Nothing new to check.");
-        return;
-      }
-      grammarLoadingRef.current = true;
-      setGrammarLoading(true);
-      try {
-        const res = await checkGrammar({ text });
-        lastCheckedTextRef.current = text;
-        setGrammarIssues(res.issues);
-        if (!opts.silent) {
-          if (res.issues.length === 0) {
-            toast.success("Looks clean. No issues found.");
-          } else {
-            toast.success(
-              `Found ${res.issues.length} issue${res.issues.length === 1 ? "" : "s"}.`,
-            );
-          }
-        }
-      } catch (err) {
-        if (!opts.silent) {
-          toast.error(
-            err instanceof Error ? err.message : "Grammar check failed.",
-          );
-        }
-      } finally {
-        grammarLoadingRef.current = false;
-        setGrammarLoading(false);
-      }
-    },
-    [editor, checkGrammar],
-  );
-
-  // Real-time suggestions: fires 1.2s after the user stops typing,
-  // covers grammar + spelling + clarity + style in a single pass.
-  // Identical-text cache means a stalled cursor doesn't re-hit the API.
-  const debouncedAutoCheck = useDebouncedCallback(
-    () => void runGrammarCheck({ silent: true }),
-    1200,
-  );
-
-  // Load document content into the editor once, then kick off the
-  // first suggestion pass so the panel populates without waiting for
-  // the first keystroke.
-  useEffect(() => {
-    if (!editor || !doc || initialized.current) return;
-    initialized.current = true;
-    setTitle(doc.title);
-    try {
-      const content = JSON.parse(doc.contentJson);
-      editor.commands.setContent(content, { emitUpdate: false });
-    } catch {
-      editor.commands.setContent(
-        { type: "doc", content: [{ type: "paragraph" }] },
-        { emitUpdate: false },
-      );
-    }
-    debouncedAutoCheck();
-  }, [editor, doc, debouncedAutoCheck]);
-  useEffect(() => {
-    if (!editor) return;
-    const handler = () => debouncedAutoCheck();
-    editor.on("update", handler);
-    return () => {
-      editor.off("update", handler);
-    };
-  }, [editor, debouncedAutoCheck]);
-
-
   const applyIssue = (issue: GrammarIssue) => {
-    if (!editor) return;
+    if (!editor || !grammarIssues) return;
     const text = editor.state.doc.textBetween(
       0,
       editor.state.doc.content.size,
       "\n\n",
     );
-    const idx = text.indexOf(issue.original);
+    // Sequential match: if the same phrase appears N times, walk the
+    // issue list from the top and consume matches left-to-right so the
+    // Nth "the the" issue replaces the Nth occurrence, not always the
+    // first one.
+    const priorSameOriginal = grammarIssues
+      .slice(0, grammarIssues.indexOf(issue))
+      .filter((i) => i.original === issue.original).length;
+    let searchFrom = 0;
+    let idx = -1;
+    for (let n = 0; n <= priorSameOriginal; n++) {
+      idx = text.indexOf(issue.original, searchFrom);
+      if (idx < 0) break;
+      searchFrom = idx + issue.original.length;
+    }
     if (idx < 0) {
       toast.error("Can't locate that text anymore. It may have been edited.");
       setGrammarIssues((prev) =>
@@ -300,15 +404,25 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
       );
       return;
     }
-    // Text offsets map roughly to ProseMirror positions +1 for the doc
-    // node; walk the doc to find the actual node range for accuracy.
     const from = findPositionForTextOffset(editor.state.doc, idx);
     const to = from + issue.original.length;
+    // Preserve marks: read whatever marks sit at the target position
+    // (bold, italic, link, etc.) and re-apply them to the replacement
+    // text so a fix doesn't strip formatting.
+    const $from = editor.state.doc.resolve(from);
+    const marks = $from.marks().map((m) => ({
+      type: m.type.name,
+      attrs: m.attrs,
+    }));
     editor
       .chain()
       .focus()
       .setTextSelection({ from, to })
-      .insertContent(issue.suggestion)
+      .insertContent(
+        marks.length > 0
+          ? { type: "text", text: issue.suggestion, marks }
+          : issue.suggestion,
+      )
       .run();
     setGrammarIssues((prev) => (prev ? prev.filter((i) => i !== issue) : prev));
   };
@@ -316,6 +430,140 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
   const dismissIssue = (issue: GrammarIssue) => {
     setGrammarIssues((prev) => (prev ? prev.filter((i) => i !== issue) : prev));
   };
+
+  const onSaveVersion = async (label?: string) => {
+    setSavingVersion(true);
+    try {
+      // Cancel any pending debounced autosave, then flush the current
+      // editor state synchronously so the snapshot captures exactly
+      // what the user sees. If the flush fails, DON'T snapshot —
+      // otherwise the version row would hold the server's stale
+      // content while the user thinks they saved what's on-screen.
+      if (editor) {
+        debouncedSaveContent.cancel();
+        debouncedSaveTitle.cancel();
+        const json = JSON.stringify(editor.getJSON());
+        await updateContent({ id: docId, contentJson: json, title });
+      }
+      await createSnapshot({ documentId: docId, ...(label ? { label } : {}) });
+      toast.success(label ? `Saved "${label}".` : "Version saved.");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Save failed.");
+    } finally {
+      setSavingVersion(false);
+    }
+  };
+
+  const requestRestore = (versionId: Id<"versions">) => {
+    setPendingRestoreId(versionId);
+  };
+
+  const confirmRestore = async () => {
+    const versionId = pendingRestoreId;
+    if (!versionId) return;
+    setPendingRestoreId(null);
+    setRestoringVersionId(versionId);
+    try {
+      // Cancel any in-flight autosave so it can't clobber the
+      // restored content 800ms later. Also cancel the auto grammar
+      // check — the restored content will trigger a fresh one on
+      // load and we don't want a stale request in flight.
+      debouncedSaveContent.cancel();
+      debouncedSaveTitle.cancel();
+      debouncedAutoCheck.cancel();
+      await restoreVersion({ versionId });
+      // Rehydrate the editor directly from the version's saved
+      // content instead of waiting for the reactive `doc` query to
+      // trigger the load-content effect (which had a race window
+      // where `initialized.current = false` might run AFTER the
+      // effect had already fired with the new doc). Fetching the
+      // version explicitly guarantees we're rendering exactly what
+      // the user restored to.
+      const version = await fetchVersion({ versionId });
+      if (version !== null && editor) {
+        setTitle(version.title);
+        try {
+          editor.commands.setContent(JSON.parse(version.contentJson), {
+            emitUpdate: false,
+          });
+        } catch {
+          editor.commands.setContent(
+            { type: "doc", content: [{ type: "paragraph" }] },
+            { emitUpdate: false },
+          );
+        }
+      }
+      // Clear stale state: pending AI rewrite (whose from/to now
+      // point at nonsense positions in the restored doc), cached
+      // grammar text, and any expanded preview.
+      setSuggestion(null);
+      setAiLoading(null);
+      lastCheckedTextRef.current = "";
+      setGrammarIssues(null);
+      setPreviewingVersionId(null);
+      setPreviewContent(null);
+      toast.success("Version restored.");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Restore failed.");
+    } finally {
+      setRestoringVersionId(null);
+    }
+  };
+
+  const onPreviewVersion = async (versionId: Id<"versions">) => {
+    // Clicking the same row again collapses the preview.
+    if (previewingVersionId === versionId) {
+      setPreviewingVersionId(null);
+      setPreviewContent(null);
+      return;
+    }
+    setPreviewingVersionId(versionId);
+    setPreviewContent(null);
+    setPreviewMode("formatted");
+    try {
+      const v = await fetchVersion({ versionId });
+      if (v === null) {
+        toast.error("Version not found.");
+        setPreviewingVersionId(null);
+        return;
+      }
+      // Render formatted HTML using the same extension set the editor
+      // uses so the preview matches what the doc actually looks like.
+      // Fall back to plain text if the JSON is malformed (e.g. from a
+      // pre-v3 snapshot that couldn't parse).
+      let html = "";
+      try {
+        html = generateHTML(JSON.parse(v.contentJson), EDITOR_EXTENSIONS);
+      } catch {
+        html = `<p>${escapeHtml(extractPlainText(v.contentJson))}</p>`;
+      }
+      setPreviewContent({
+        title: v.title,
+        html,
+        text: extractPlainText(v.contentJson),
+      });
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Preview failed.");
+      setPreviewingVersionId(null);
+    }
+  };
+
+  /**
+   * Compute a word-level diff between the currently-loaded version
+   * (in `previewContent.text`) and what's in the live editor. Returned
+   * as an array of change chunks so the panel can render each with
+   * the right color: green add, red strike-through remove, neutral
+   * equal. Memoized on inputs so scrolling doesn't recompute.
+   */
+  const diffChunks = useMemo(() => {
+    if (!editor || previewContent === null) return null;
+    const currentText = editor.state.doc.textBetween(
+      0,
+      editor.state.doc.content.size,
+      "\n\n",
+    );
+    return diffWordsWithSpace(previewContent.text, currentText);
+  }, [editor, previewContent]);
 
   if (doc === undefined) {
     return (
@@ -341,6 +589,8 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
     );
   }
 
+  const grammarCount = grammarIssues?.length ?? 0;
+
   return (
     <div className="grid gap-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -352,7 +602,7 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
         </Link>
         <div className="flex items-center gap-3 text-xs text-muted-foreground">
           <SaveIndicator status={saveStatus} />
-          <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+          <span className="inline-flex items-center gap-1.5">
             {grammarLoading ? (
               <>
                 <Loader2 className="size-3 animate-spin text-primary" />
@@ -365,6 +615,47 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
               </>
             )}
           </span>
+          {truncated && (
+            <span
+              className="inline-flex items-center gap-1.5 rounded-full bg-destructive/10 px-2 py-0.5 text-[10px] font-semibold text-destructive"
+              title={`Your plan allows ${maxInputChars} chars per check. Only the most recent ${maxInputChars} chars are being checked.`}
+            >
+              <AlertTriangle className="size-3" />
+              Checking last {maxInputChars} chars
+            </span>
+          )}
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={toggleFocusMode}
+            aria-label={focusMode ? "Exit focus mode" : "Enter focus mode"}
+            title={focusMode ? "Exit focus mode" : "Enter focus mode"}
+          >
+            {focusMode ? (
+              <Minimize2 className="size-4" />
+            ) : (
+              <Maximize2 className="size-4" />
+            )}
+            {focusMode ? "Exit focus" : "Focus"}
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setPanelOpen(!panelOpen)}
+            aria-label={panelOpen ? "Hide suggestions" : "Show suggestions"}
+          >
+            {panelOpen ? (
+              <PanelRightClose className="size-4" />
+            ) : (
+              <PanelRightOpen className="size-4" />
+            )}
+            {panelOpen ? "Hide" : "Show"}
+            {!panelOpen && grammarCount > 0 && (
+              <span className="ms-1 rounded-full bg-primary px-1.5 text-[10px] font-bold text-primary-foreground">
+                {grammarCount}
+              </span>
+            )}
+          </Button>
           <Button variant="outline" size="sm" onClick={onDelete}>
             Delete
           </Button>
@@ -381,58 +672,157 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
         className="h-14 rounded-none border-0 bg-transparent px-8 text-3xl font-semibold tracking-tight shadow-none focus-visible:ring-0"
       />
 
-      <div className="relative overflow-hidden rounded-2xl border border-border bg-card">
-        {editor && (
-          <BubbleMenu
-            editor={editor}
-            className="flex items-center gap-1 rounded-xl border border-border bg-popover p-1 shadow-lg"
-          >
-            {quickActions.map(({ intent, label, icon: Icon }) => (
-              <button
-                key={intent}
-                type="button"
-                onClick={() => void runAiOnSelection(intent)}
-                disabled={aiLoading !== null}
-                className="inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-semibold text-foreground transition hover:bg-muted disabled:opacity-50"
-              >
-                {aiLoading === intent ? (
-                  <Loader2 className="size-3.5 animate-spin" />
-                ) : (
-                  <Icon className="size-3.5 text-primary" />
-                )}
-                {label}
-              </button>
-            ))}
-          </BubbleMenu>
+      <div
+        className={
+          panelOpen
+            ? "grid gap-6 lg:grid-cols-[minmax(0,1fr)_22rem]"
+            : "grid gap-6"
+        }
+      >
+        <div className="grid min-w-0 gap-3">
+          <EditorToolbar editor={editor} />
+          <div className="relative overflow-hidden rounded-2xl border border-border bg-card">
+            <EditorContent editor={editor} />
+          </div>
+        </div>
+
+        {panelOpen && (
+          <div className="lg:sticky lg:top-6 lg:h-[calc(100svh-6rem)]">
+            <EditorRightPanel
+              activeTab={panelTab}
+              onTabChange={setPanelTab}
+              onClose={() => setPanelOpen(false)}
+              grammarLoading={grammarLoading}
+              grammarIssues={grammarIssues}
+              onApplyIssue={applyIssue}
+              onDismissIssue={dismissIssue}
+              hasSelection={hasSelection}
+              aiLoading={aiLoading}
+              onRunAi={(intent) => void runAiOnSelection(intent)}
+              activeSuggestion={suggestion}
+              onAcceptSuggestion={acceptSuggestion}
+              onRejectSuggestion={() => setSuggestion(null)}
+              versions={versions}
+              onSaveVersion={(label) => void onSaveVersion(label)}
+              onRestoreVersion={(id) => requestRestore(id)}
+              onPreviewVersion={(id) => void onPreviewVersion(id)}
+              previewingVersionId={previewingVersionId}
+              previewContent={previewContent}
+              previewMode={previewMode}
+              onSetPreviewMode={setPreviewMode}
+              diffChunks={diffChunks}
+              savingVersion={savingVersion}
+              restoringVersionId={restoringVersionId}
+            />
+          </div>
         )}
-        <EditorContent editor={editor} />
       </div>
 
-      {suggestion && (
-        <SuggestionPanel
-          suggestion={suggestion}
-          onAccept={acceptSuggestion}
-          onReject={() => setSuggestion(null)}
-        />
-      )}
-
-      {grammarIssues && (
-        <GrammarIssuesPanel
-          issues={grammarIssues}
-          onApply={applyIssue}
-          onDismiss={dismissIssue}
-          onClose={() => setGrammarIssues(null)}
-        />
-      )}
+      <RestoreConfirmDialog
+        open={pendingRestoreId !== null}
+        onCancel={() => setPendingRestoreId(null)}
+        onConfirm={() => void confirmRestore()}
+      />
     </div>
   );
 }
 
 /**
+ * Confirmation before restoring. Wraps base-ui's Dialog so users see a
+ * proper themed prompt instead of the browser's blocking window.confirm.
+ * Auto-checkpoint of current state before restore is explained here so
+ * users know the operation is undoable.
+ */
+function RestoreConfirmDialog({
+  open,
+  onCancel,
+  onConfirm,
+}: {
+  open: boolean;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  return (
+    <Dialog.Root
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) onCancel();
+      }}
+    >
+      <Dialog.Portal>
+        <Dialog.Backdrop className="fixed inset-0 z-50 bg-foreground/40 backdrop-blur-sm" />
+        <Dialog.Popup className="fixed left-1/2 top-1/2 z-50 w-[92vw] max-w-md -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-border bg-card p-6 shadow-2xl">
+          <Dialog.Title className="text-lg font-semibold text-foreground">
+            Restore this version?
+          </Dialog.Title>
+          <Dialog.Description className="mt-2 text-sm text-muted-foreground">
+            Your current draft will be captured as a checkpoint first, so
+            you can roll back the restore from the History tab if needed.
+          </Dialog.Description>
+          <div className="mt-6 flex justify-end gap-2">
+            <Button variant="outline" size="sm" onClick={onCancel}>
+              Cancel
+            </Button>
+            <Button size="sm" onClick={onConfirm}>
+              Restore
+            </Button>
+          </div>
+        </Dialog.Popup>
+      </Dialog.Portal>
+    </Dialog.Root>
+  );
+}
+
+/**
+ * Extract plain text from a Tiptap ProseMirror JSON document. Used
+ * both for the diff view (comparing a version to the current draft)
+ * and as a fallback when HTML rendering fails.
+ */
+/** Escape user text for safe embedding in an HTML template. */
+function escapeHtml(s: string): string {
+  return s
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function extractPlainText(contentJson: string): string {
+  try {
+    const parsed = JSON.parse(contentJson) as unknown;
+    return walkNode(parsed).trim();
+  } catch {
+    return "";
+  }
+}
+
+function walkNode(node: unknown): string {
+  if (!node || typeof node !== "object") return "";
+  const n = node as {
+    type?: string;
+    text?: string;
+    content?: unknown[];
+  };
+  if (n.type === "text" && typeof n.text === "string") return n.text;
+  if (!Array.isArray(n.content)) return "";
+  const parts = n.content.map((c) => walkNode(c));
+  const isBlock =
+    n.type === "doc" ||
+    n.type === "paragraph" ||
+    n.type === "heading" ||
+    n.type === "blockquote" ||
+    n.type === "bulletList" ||
+    n.type === "orderedList" ||
+    n.type === "listItem" ||
+    n.type === "codeBlock";
+  return parts.join(isBlock ? "\n\n" : "");
+}
+
+/**
  * Best-effort mapping from a raw text offset (returned by
  * doc.textBetween) to a ProseMirror position. Walks the doc's text
- * nodes and accumulates length. Not perfect for docs with hard breaks
- * that use "\n\n" as separator, but good enough for the common case.
+ * nodes and accumulates length.
  */
 function findPositionForTextOffset(
   doc: import("@tiptap/pm/model").Node,
@@ -479,134 +869,5 @@ function SaveIndicator({ status }: { status: SaveStatus }) {
         map.label
       )}
     </span>
-  );
-}
-
-function GrammarIssuesPanel({
-  issues,
-  onApply,
-  onDismiss,
-  onClose,
-}: {
-  issues: GrammarIssue[];
-  onApply: (i: GrammarIssue) => void;
-  onDismiss: (i: GrammarIssue) => void;
-  onClose: () => void;
-}) {
-  const categoryTone: Record<GrammarCategory, string> = useMemo(
-    () => ({
-      grammar: "text-primary",
-      spelling: "text-destructive",
-      clarity: "text-primary",
-      style: "text-muted-foreground",
-      other: "text-muted-foreground",
-    }),
-    [],
-  );
-
-  if (issues.length === 0) {
-    return (
-      <div className="flex items-center justify-between rounded-2xl border border-primary/20 bg-primary/5 p-4">
-        <div className="flex items-center gap-3 text-sm">
-          <Check className="size-4 text-primary" />
-          Looks clean. Live suggestions will appear here as you write.
-        </div>
-      </div>
-    );
-  }
-
-  return (
-    <div className="rounded-2xl border border-border bg-card">
-      <div className="flex items-center justify-between border-b border-border px-5 py-3">
-        <div className="flex items-center gap-2 text-sm font-semibold">
-          <BookOpen className="size-4 text-primary" />
-          {issues.length} live suggestion{issues.length === 1 ? "" : "s"}
-        </div>
-        <Button size="sm" variant="outline" onClick={onClose}>
-          <X className="size-3.5" /> Hide
-        </Button>
-      </div>
-      <ul className="divide-y divide-border">
-        {issues.map((issue, i) => (
-          <li key={i} className="grid gap-2 px-5 py-4">
-            <div className="flex items-center gap-2">
-              <span
-                className={`text-[10px] font-semibold uppercase tracking-[0.16em] ${categoryTone[issue.category]}`}
-              >
-                {issue.category}
-              </span>
-              <span className="text-xs text-muted-foreground">
-                {issue.explanation}
-              </span>
-            </div>
-            <div className="grid gap-1 text-sm sm:grid-cols-2">
-              <p className="whitespace-pre-wrap rounded-md bg-muted p-2 text-secondary-foreground line-through">
-                {issue.original}
-              </p>
-              <p className="whitespace-pre-wrap rounded-md bg-primary/10 p-2 font-medium text-foreground">
-                {issue.suggestion}
-              </p>
-            </div>
-            <div className="flex gap-2">
-              <Button size="sm" onClick={() => onApply(issue)}>
-                <Check className="size-3.5" /> Apply
-              </Button>
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => onDismiss(issue)}
-              >
-                Dismiss
-              </Button>
-            </div>
-          </li>
-        ))}
-      </ul>
-    </div>
-  );
-}
-
-function SuggestionPanel({
-  suggestion,
-  onAccept,
-  onReject,
-}: {
-  suggestion: NonNullable<Suggestion>;
-  onAccept: () => void;
-  onReject: () => void;
-}) {
-  return (
-    <div className="rounded-2xl border border-primary/30 bg-primary/5 p-5">
-      <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.14em] text-primary">
-        <Sparkles className="size-3.5" />
-        Suggested {suggestion.intent}
-      </div>
-      <div className="mt-4 grid gap-4 sm:grid-cols-2">
-        <div>
-          <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
-            Original
-          </p>
-          <p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-secondary-foreground">
-            {suggestion.original}
-          </p>
-        </div>
-        <div>
-          <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-primary">
-            Rewritten
-          </p>
-          <p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-foreground">
-            {suggestion.rewritten}
-          </p>
-        </div>
-      </div>
-      <div className="mt-5 flex flex-wrap gap-2">
-        <Button size="sm" onClick={onAccept}>
-          <Check className="size-4" /> Accept
-        </Button>
-        <Button size="sm" variant="outline" onClick={onReject}>
-          <X className="size-4" /> Reject
-        </Button>
-      </div>
-    </div>
   );
 }

@@ -68,4 +68,24 @@ export default defineSchema({
   })
     .index("by_user", ["userId"])
     .index("by_user_and_updated", ["userId", "updatedAt"]),
+
+  // Point-in-time snapshots of a document. Autosnapshot fires from
+  // `documents.updateContent` (throttled to at most one per N minutes),
+  // and users can create manual snapshots or restore from any past one.
+  // `source` records how the snapshot was born so the History UI can
+  // label rows and users can spot restore checkpoints.
+  versions: defineTable({
+    documentId: v.id("documents"),
+    userId: v.id("users"),
+    title: v.string(),
+    contentJson: v.string(),
+    source: v.union(
+      v.literal("auto"),
+      v.literal("manual"),
+      v.literal("restore-checkpoint"),
+    ),
+    label: v.optional(v.string()),
+  })
+    .index("by_document_and_time", ["documentId", "_creationTime"])
+    .index("by_document", ["documentId"]),
 });

@@ -7,6 +7,7 @@ import {
   type MutationCtx,
   type QueryCtx,
 } from "./_generated/server";
+import { deleteAllVersions, maybeAutoSnapshot } from "./versions";
 
 /**
  * User-owned documents backing the Tiptap editor. Every read + write
@@ -113,6 +114,19 @@ export const updateContent = mutation({
   returns: v.null(),
   handler: async (ctx, { id, title, contentJson }) => {
     const doc = await loadOwned(ctx, id);
+    // Take an autosnapshot BEFORE patching so the version captures the
+    // "old" state (i.e. restoring the version rolls back to what the
+    // doc looked like before this edit). Throttled inside the helper.
+    // Wrapped in try/catch so a snapshot failure (e.g. transient
+    // storage error) never blocks the user's edit from persisting —
+    // the edit itself is the priority; version history is best-effort.
+    if (contentJson !== undefined) {
+      try {
+        await maybeAutoSnapshot(ctx, doc, contentJson);
+      } catch (err) {
+        console.error("Autosnapshot failed (edit will still save):", err);
+      }
+    }
     const patch: Partial<Doc<"documents">> = { updatedAt: Date.now() };
     if (title !== undefined) patch.title = title.trim() || "Untitled";
     if (contentJson !== undefined) patch.contentJson = contentJson;
@@ -126,6 +140,8 @@ export const remove = mutation({
   returns: v.null(),
   handler: async (ctx, { id }) => {
     const doc = await loadOwned(ctx, id);
+    // Clean up dependent version rows first so we don't orphan them.
+    await deleteAllVersions(ctx, doc._id);
     await ctx.db.delete(doc._id);
     return null;
   },
