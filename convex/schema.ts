@@ -57,17 +57,57 @@ export default defineSchema({
     largeCount: v.number(),
   }).index("by_user_and_month", ["userId", "monthYear"]),
 
-  // Documents owned by a user. contentJson is a Tiptap ProseMirror doc
-  // serialized to string — small enough to inline until we outgrow the
-  // 1 MB row limit, then we'll split content into blocks.
+  // Documents live inside a workspace. Ownership + read/write access is
+  // resolved through workspaceMembers with roles (viewer / editor /
+  // admin). `userId` is retained as the creator for audit + display
+  // (e.g. "created by Alice"), but authorization goes through the
+  // workspace, not this field.
+  //
+  // `workspaceId` is optional to allow a zero-downtime backfill: rows
+  // created before Phase 3 land with the field unset and get filled in
+  // by ensurePersonalWorkspaceAndBackfill on the owner's next request.
+  // Once the backfill is confirmed done in prod, this can be tightened
+  // to required.
   documents: defineTable({
     userId: v.id("users"),
+    workspaceId: v.optional(v.id("workspaces")),
     title: v.string(),
     contentJson: v.string(),
     updatedAt: v.number(),
   })
     .index("by_user", ["userId"])
-    .index("by_user_and_updated", ["userId", "updatedAt"]),
+    .index("by_user_and_updated", ["userId", "updatedAt"])
+    .index("by_workspace_and_updated", ["workspaceId", "updatedAt"]),
+
+  // A shared surface for one-or-more users. Every user has at least one
+  // "personal" workspace (auto-created on first document interaction);
+  // additional workspaces are created explicitly for team use.
+  workspaces: defineTable({
+    name: v.string(),
+    ownerUserId: v.id("users"),
+    personal: v.boolean(),
+  }).index("by_owner", ["ownerUserId"]),
+
+  // Role each user has inside a workspace.
+  //   viewer  → read documents + versions
+  //   editor  → read + create/update documents + versions
+  //   admin   → editor + manage members and delete the workspace
+  // The unique (workspaceId, userId) shape is enforced by the code path,
+  // not the schema — Convex has no built-in unique constraint. The
+  // by_workspace_and_user index makes the check O(log n).
+  workspaceMembers: defineTable({
+    workspaceId: v.id("workspaces"),
+    userId: v.id("users"),
+    role: v.union(
+      v.literal("viewer"),
+      v.literal("editor"),
+      v.literal("admin"),
+    ),
+    invitedBy: v.optional(v.id("users")),
+  })
+    .index("by_workspace", ["workspaceId"])
+    .index("by_user", ["userId"])
+    .index("by_workspace_and_user", ["workspaceId", "userId"]),
 
   // Point-in-time snapshots of a document. Autosnapshot fires from
   // `documents.updateContent` (throttled to at most one per N minutes),

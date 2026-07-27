@@ -75,23 +75,58 @@ was not in the original phasing but shipped alongside the marketing push.
 - [x] Multi-plan admin surface (`/admin`) already lets you change every
       quota, model, and allowed intent per plan (Phase 4 preview).
 
-## Phase 2: Editor Vertical Slice
+## Phase 2: Editor Vertical Slice (COMPLETE)
 
-- [ ] Tiptap features: headings, lists, links, tables, text decorations
-- [ ] Selected-text AI actions (call Phase 1 engines)
-- [ ] Suggestion popups with accept/reject behaviour
-- [ ] Zustand for local UI state; Convex for document + server state
-- [ ] Document tables: `documents`, `versions`, ownership + indexes
+- [x] Tiptap features: headings, lists, links, tables, text decorations
+      — StarterKit v3 (with inline Link + Underline config), TextAlign,
+      Table (+ row/cell/header). Formatting toolbar with headings, marks,
+      alignment, lists, link popover (http/https validated), table insert
+      + row/col operations, undo/redo.
+- [x] Selected-text AI actions (call Phase 1 engines) — AI tab of the
+      right-side panel offers Improve / Fix / Rewrite / Shorten on the
+      current selection, plus tone + ask via the extension flow.
+- [x] Suggestion popups with accept/reject behaviour — active suggestion
+      renders in the AI tab with Accept / Reject; grammar issues render
+      in the Grammar tab with per-issue Apply / Dismiss and preserve
+      marks + sequential matching on apply.
+- [x] Zustand for local UI state; Convex for document + server state —
+      `stores/ui.ts` persists editor panel open + active tab in
+      localStorage with SSR-safe hydration in `AppShell`; focus mode
+      lives in-memory only.
+- [x] Document tables: `documents`, `versions`, ownership + indexes —
+      documents with `by_user_and_updated`, versions with
+      `by_document_and_time` and source enum (auto / manual /
+      restore-checkpoint). Throttled autosnapshot, prune policy, cascade
+      delete, restore leaves a checkpoint. Preview via Tiptap
+      `generateHTML` + word-level diff vs current draft.
 
-## Phase 3: Convex Foundation (extend)
+## Phase 3: Convex Foundation (COMPLETE)
 
 Auth + identity mapping already done in Phase 0. Remaining:
 
-- [ ] `workspaces`, `documents`, `versions`, `aiRequests`, `usage` tables
-- [ ] Role-based access control (viewer / editor / admin)
-- [ ] Bounded queries + composite indexes for every list
-- [ ] Server-side authorization on every mutation
-- [ ] Continued adherence to `convex/_generated/ai/guidelines.md`
+- [x] `workspaces`, `documents`, `versions`, `aiRequests`, `usage` tables —
+      new `workspaces` + `workspaceMembers` tables joined the existing
+      four. Documents gained an optional `workspaceId` with a
+      `by_workspace_and_updated` index; legacy pre-Phase-3 rows are
+      backfilled into the owner's personal workspace on first access.
+- [x] Role-based access control (viewer / editor / admin) —
+      `ROLE_ORDER` + `roleAtLeast` in `convex/workspaces.ts`, wired
+      through `requireDocumentRole` / `requireWorkspaceRole`. Documents
+      and versions gate reads by viewer, writes by editor. Workspace
+      admin ops gate on admin with a last-admin guard.
+- [x] Bounded queries + composite indexes for every list — audited
+      every `.collect()` / `.take()`; capped `workspaces.listMembers`
+      at 500, replaced the "other admin exists" scan with `.first()`,
+      confirmed all list queries use a `.withIndex(...)`.
+- [x] Server-side authorization on every mutation — documents,
+      versions, and workspace mutations each call `requireUser` /
+      `requireDocumentRole` / `requireWorkspaceRole` before writing.
+      Extension token queries verify tokens; admin surface uses the
+      existing `requireAdmin` helper.
+- [x] Continued adherence to `convex/_generated/ai/guidelines.md` —
+      indexes named `by_<field>_and_<field>` in order, no unbounded
+      arrays on documents, no user identifiers accepted as args for
+      authorization.
 
 ## Phase 4: AI Layer
 
