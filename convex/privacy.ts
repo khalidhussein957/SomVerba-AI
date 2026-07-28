@@ -319,14 +319,13 @@ export const deleteMyAccount = mutation({
     }
 
     // Manually-created researchSources (not tied to a file) owned by
-    // this user.
-    const manualSources = await ctx.db
+    // this user. Uses the by_user index so the delete-cascade doesn't
+    // scan the whole table.
+    for (const src of await ctx.db
       .query("researchSources")
-      .collect();
-    for (const src of manualSources) {
-      if (src.userId === userId && src.fileId === undefined) {
-        await ctx.db.delete(src._id);
-      }
+      .withIndex("by_user", (q) => q.eq("userId", userId))
+      .collect()) {
+      if (src.fileId === undefined) await ctx.db.delete(src._id);
     }
 
     // ── Usage + AI + writing profile ─────────────────────────────

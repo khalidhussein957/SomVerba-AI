@@ -16,6 +16,8 @@ import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { UsageCard } from "@/components/dashboard/usage-card";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { formatDate, formatUsdCents } from "@/lib/format";
 import { takePendingPlan } from "@/lib/pending-plan";
 import { cn } from "@/lib/utils";
 
@@ -31,23 +33,6 @@ import { cn } from "@/lib/utils";
  */
 
 type Interval = "month" | "year";
-
-function formatUsd(cents: number): string {
-  return new Intl.NumberFormat("en-US", {
-    style: "currency",
-    currency: "USD",
-    maximumFractionDigits: 0,
-  }).format(cents / 100);
-}
-
-function formatDate(unixMs: number | undefined): string {
-  if (!unixMs) return "—";
-  return new Date(unixMs).toLocaleDateString(undefined, {
-    year: "numeric",
-    month: "short",
-    day: "numeric",
-  });
-}
 
 export default function SubscriptionPage() {
   const current = useQuery(api.billing.mySubscription);
@@ -66,6 +51,8 @@ export default function SubscriptionPage() {
   const [cancelling, setCancelling] = useState(false);
   const [resuming, setResuming] = useState(false);
   const [openingPortal, setOpeningPortal] = useState(false);
+  const [cancelDialogOpen, setCancelDialogOpen] = useState(false);
+  const [autoCheckoutRunning, setAutoCheckoutRunning] = useState(false);
   const autoCheckoutAttempted = useRef(false);
 
   const currentPlanKey = current?.planKey ?? "free";
@@ -95,8 +82,12 @@ export default function SubscriptionPage() {
     // Kick checkout directly with the wanted interval; skip
     // setInterval (would trip react-hooks/set-state-in-effect and is
     // only cosmetic since the user is about to be redirected out).
+    // `autoCheckoutRunning` renders a full-page splash so the user
+    // isn't shown the plan grid for the split-second before the
+    // redirect fires.
     void (async () => {
       setBusyPlanKey(planKey);
+      setAutoCheckoutRunning(true);
       try {
         const { checkoutUrl } = await startCheckout({
           planKey,
@@ -108,6 +99,7 @@ export default function SubscriptionPage() {
       } catch (err) {
         toast.error(err instanceof Error ? err.message : "Checkout failed.");
         setBusyPlanKey(null);
+        setAutoCheckoutRunning(false);
       }
     })();
   }, [current, searchParams, startCheckout, returnUrl]);
@@ -144,17 +136,12 @@ export default function SubscriptionPage() {
     }
   };
 
-  const onCancel = async () => {
-    if (
-      !window.confirm(
-        "Cancel your subscription at the end of the current period? You'll keep access until then.",
-      )
-    )
-      return;
+  const onCancelConfirmed = async () => {
     setCancelling(true);
     try {
       await cancel({});
       toast.success("Subscription will end at the current period.");
+      setCancelDialogOpen(false);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Cancel failed.");
     } finally {
@@ -205,7 +192,7 @@ export default function SubscriptionPage() {
       {current !== undefined && current !== null && (
         <CurrentPlanCard
           current={current}
-          onCancel={onCancel}
+          onCancel={() => setCancelDialogOpen(true)}
           onResume={onResume}
           onOpenPortal={onOpenPortal}
           cancelling={cancelling}
@@ -242,6 +229,16 @@ export default function SubscriptionPage() {
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
           {plans
             .slice()
+            // Hide plans that aren't payable yet (no SNAP price id
+            // configured). Free is always shown; the caller's current
+            // plan is always shown so they can see their tier even if
+            // the admin later removes its price id.
+            .filter(
+              (p) =>
+                p.key === "free" ||
+                p.hasPaidCheckout ||
+                p.key === currentPlanKey,
+            )
             .sort((a, b) => (a.priceMonthlyCents ?? 0) - (b.priceMonthlyCents ?? 0))
             .map((p) => (
               <PlanCard
@@ -266,6 +263,91 @@ export default function SubscriptionPage() {
       )}
 
       <InvoiceTable rows={invoices ?? []} />
+
+      {cancelDialogOpen && current !== undefined && current !== null && (
+        <CancelDialog
+          planName={current.planName}
+          currentPeriodEnd={current.currentPeriodEnd}
+          busy={cancelling}
+          onCancel={() => setCancelDialogOpen(false)}
+          onConfirm={onCancelConfirmed}
+        />
+      )}
+
+      {autoCheckoutRunning && (
+        <div className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-background/90 backdrop-blur-sm">
+          <Loader2 className="size-8 animate-spin text-primary" />
+          <p className="mt-4 text-sm font-semibold">
+            Redirecting to secure checkout…
+          </p>
+          <p className="mt-1 text-xs text-muted-foreground">
+            Powered by SNAP payments
+          </p>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function CancelDialog({
+  planName,
+  currentPeriodEnd,
+  busy,
+  onCancel,
+  onConfirm,
+}: {
+  planName: string;
+  currentPeriodEnd: number | undefined;
+  busy: boolean;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  const [typed, setTyped] = useState("");
+  const matches = typed.trim().toUpperCase() === "CANCEL";
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="cancel-sub-title"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !busy) onCancel();
+      }}
+    >
+      <div className="w-full max-w-md rounded-2xl border border-border bg-card p-6 shadow-xl">
+        <p id="cancel-sub-title" className="text-lg font-semibold">
+          Cancel {planName}?
+        </p>
+        <p className="mt-2 text-sm text-muted-foreground">
+          Your subscription will end at the current period
+          {currentPeriodEnd ? ` (${formatDate(currentPeriodEnd)})` : ""}.
+          You&apos;ll keep all Pro features until then and can resume any
+          time before then.
+        </p>
+        <p className="mt-4 text-xs font-semibold text-foreground">
+          Type <span className="rounded bg-muted px-1 py-0.5 font-mono">CANCEL</span> to confirm:
+        </p>
+        <Input
+          autoFocus
+          value={typed}
+          onChange={(e) => setTyped(e.target.value)}
+          className="mt-2"
+          placeholder="CANCEL"
+        />
+        <div className="mt-4 flex justify-end gap-2">
+          <Button variant="outline" onClick={onCancel} disabled={busy}>
+            Keep subscription
+          </Button>
+          <Button
+            variant="destructive"
+            disabled={!matches || busy}
+            onClick={onConfirm}
+          >
+            {busy && <Loader2 className="size-4 animate-spin" />}
+            Cancel subscription
+          </Button>
+        </div>
+      </div>
     </div>
   );
 }
@@ -466,7 +548,7 @@ function PlanCard({
           ? "Free"
           : priceCents === undefined || priceCents === 0
             ? "—"
-            : formatUsd(priceCents)}
+            : formatUsdCents(priceCents)}
         {!isFree && priceCents !== undefined && priceCents > 0 && (
           <span className="ml-1 text-sm font-medium text-muted-foreground">
             /{interval}
@@ -488,13 +570,7 @@ function PlanCard({
         variant={current ? "outline" : "default"}
       >
         {busy && <Loader2 className="size-4 animate-spin" />}
-        {current
-          ? "Current plan"
-          : isFree
-            ? "Switch to Free"
-            : !hasPaidCheckout
-              ? "Set price ID in admin"
-              : "Upgrade"}
+        {current ? "Current plan" : isFree ? "Switch to Free" : "Upgrade"}
       </Button>
     </div>
   );
@@ -532,7 +608,7 @@ function InvoiceTable({
                 {formatDate(r._creationTime)} · {r.status}
               </p>
               <p className="mt-0.5 font-semibold">
-                {formatUsd(r.amountCents)} {r.currency}
+                {formatUsdCents(r.amountCents)} {r.currency}
               </p>
             </div>
             {r.hostedUrl && (

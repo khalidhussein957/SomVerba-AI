@@ -166,8 +166,7 @@ async function handleSubscription(
   const userIdFromMetadata = pickString(metadata, "userId");
   const planKeyFromMetadata = pickString(metadata, "planKey");
 
-  let userId: Id<"users"> | undefined;
-  const existing = snapSubscriptionId
+  const bySubscription = snapSubscriptionId
     ? await ctx.db
         .query("userSubscriptions")
         .withIndex("by_snap_subscription", (q) =>
@@ -175,20 +174,23 @@ async function handleSubscription(
         )
         .unique()
     : null;
-  if (existing !== null) {
-    userId = existing.userId;
-  } else if (userIdFromMetadata) {
-    userId = userIdFromMetadata as Id<"users">;
-  } else if (snapCustomerId) {
-    const byCustomer = await ctx.db
-      .query("userSubscriptions")
-      .withIndex("by_snap_customer", (q) =>
-        q.eq("snapCustomerId", snapCustomerId),
-      )
-      .unique();
-    if (byCustomer !== null) userId = byCustomer.userId;
-  }
+  const userId = await resolveWebhookUserId(ctx, {
+    existing: bySubscription,
+    userIdFromMetadata,
+    snapCustomerId,
+  });
   if (userId === undefined) return undefined;
+
+  // Once we know the user, ALWAYS prefer patching their existing row
+  // (from checkout.session.completed or an earlier webhook) over
+  // inserting. Otherwise we'd leave the caller with two rows the
+  // moment subscription.created lands after checkout.completed.
+  const existing =
+    bySubscription ??
+    (await ctx.db
+      .query("userSubscriptions")
+      .withIndex("by_user", (q) => q.eq("userId", userId))
+      .unique());
 
   const planKey = planKeyFromMetadata ??
     (priceId ? await resolvePlanKeyForPriceId(ctx, priceId) : undefined) ??
@@ -263,7 +265,12 @@ async function handleCheckoutCompleted(
   const userIdFromMetadata = pickString(metadata, "userId");
   const snapCustomerId = pickString(object, "customer_id");
   if (!userIdFromMetadata || !snapCustomerId) return undefined;
-  const userId = userIdFromMetadata as Id<"users">;
+  const userId = await resolveWebhookUserId(ctx, {
+    existing: null,
+    userIdFromMetadata,
+    snapCustomerId,
+  });
+  if (userId === undefined) return undefined;
   const existing = await ctx.db
     .query("userSubscriptions")
     .withIndex("by_user", (q) => q.eq("userId", userId))
@@ -377,6 +384,48 @@ function pickBoolean(
 ): boolean | undefined {
   const v = obj[key];
   return typeof v === "boolean" ? v : undefined;
+}
+
+/**
+ * Resolve which authenticated user a webhook event belongs to.
+ *
+ * Order of trust:
+ *   1. existing subscription row (matched by SNAP subscription id)
+ *   2. SNAP customer id already mapped to a userSubscriptions row
+ *   3. metadata.userId — but only after verifying the users row
+ *      actually exists so a forged metadata field can't seed
+ *      subscriptions for a non-existent id.
+ *
+ * Returns `undefined` for any unresolvable event so the dispatcher
+ * marks it processed (audited) but doesn't touch userSubscriptions.
+ */
+async function resolveWebhookUserId(
+  ctx: MutationCtx,
+  args: {
+    existing: Doc<"userSubscriptions"> | null;
+    userIdFromMetadata: string | undefined;
+    snapCustomerId: string | undefined;
+  },
+): Promise<Id<"users"> | undefined> {
+  if (args.existing !== null) return args.existing.userId;
+  if (args.snapCustomerId) {
+    const byCustomer = await ctx.db
+      .query("userSubscriptions")
+      .withIndex("by_snap_customer", (q) =>
+        q.eq("snapCustomerId", args.snapCustomerId as string),
+      )
+      .unique();
+    if (byCustomer !== null) return byCustomer.userId;
+  }
+  if (args.userIdFromMetadata) {
+    const candidate = args.userIdFromMetadata as Id<"users">;
+    // Only trust metadata if the users row exists — SNAP metadata is
+    // effectively caller-supplied at checkout time and could be
+    // tampered with prior to signing.
+    const user = await ctx.db.get(candidate);
+    if (user !== null) return candidate;
+  }
+  return undefined;
 }
 
 async function resolvePlanKeyForPriceId(

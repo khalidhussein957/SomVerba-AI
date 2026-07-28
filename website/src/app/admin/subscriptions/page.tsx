@@ -9,6 +9,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { formatUsdCents } from "@/lib/format";
 
 const ALL_INTENTS = [
   "improve",
@@ -21,14 +22,6 @@ const ALL_INTENTS = [
   "continue",
   "outline",
 ] as const;
-
-function formatCentsUsd(cents: number): string {
-  return new Intl.NumberFormat("en-US", {
-    style: "currency",
-    currency: "USD",
-    maximumFractionDigits: 2,
-  }).format(cents / 100);
-}
 
 export default function AdminSubscriptionsPage() {
   const plans = useQuery(api.admin.listPlans);
@@ -56,15 +49,15 @@ export default function AdminSubscriptionsPage() {
         <div className="grid gap-3 sm:grid-cols-4">
           <RevenueCard
             label="This month"
-            value={formatCentsUsd(revenue.thisMonthCents)}
+            value={formatUsdCents(revenue.thisMonthCents)}
           />
           <RevenueCard
             label="Last month"
-            value={formatCentsUsd(revenue.lastMonthCents)}
+            value={formatUsdCents(revenue.lastMonthCents)}
           />
           <RevenueCard
             label="MRR (est.)"
-            value={formatCentsUsd(revenue.monthlyRecurringRevenueCents)}
+            value={formatUsdCents(revenue.monthlyRecurringRevenueCents)}
           />
           <RevenueCard
             label="Active subscribers"

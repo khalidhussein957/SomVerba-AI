@@ -334,7 +334,11 @@ export default defineSchema({
     .index("by_workspace", ["workspaceId"])
     .index("by_document", ["documentId"])
     .index("by_file", ["fileId"])
-    .index("by_doi", ["doi"]),
+    .index("by_doi", ["doi"])
+    // Used by the privacy delete-cascade to find manually-created
+    // researchSources (fileId undefined) owned by a user without a
+    // full-table scan.
+    .index("by_user", ["userId"]),
 
   // Academic writing projects. A project is a workspace-scoped
   // container that holds:

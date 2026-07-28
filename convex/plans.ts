@@ -162,36 +162,22 @@ export const seedDefaults = mutation({
         });
         inserted++;
       } else {
-        // Backfill new Phase-7 fields on plans that were seeded before
-        // this migration. Existing quotas / models / intents are left
-        // untouched so admin edits are preserved.
+        // Backfill Phase-7 fields on plans that were seeded before
+        // this migration. Only fills undefined-on-DB fields so admin
+        // edits + intentionally-unlimited fields are preserved.
+        const seedFields = [
+          "maxDocuments",
+          "maxFileStorageMb",
+          "monthlyResearchQueries",
+          "priceMonthlyCents",
+          "priceYearlyCents",
+        ] as const;
         const patch: Record<string, unknown> = {};
-        if (existing.maxDocuments === undefined && "maxDocuments" in plan) {
-          patch.maxDocuments = plan.maxDocuments;
-        }
-        if (
-          existing.maxFileStorageMb === undefined &&
-          "maxFileStorageMb" in plan
-        ) {
-          patch.maxFileStorageMb = plan.maxFileStorageMb;
-        }
-        if (
-          existing.monthlyResearchQueries === undefined &&
-          "monthlyResearchQueries" in plan
-        ) {
-          patch.monthlyResearchQueries = plan.monthlyResearchQueries;
-        }
-        if (
-          existing.priceMonthlyCents === undefined &&
-          "priceMonthlyCents" in plan
-        ) {
-          patch.priceMonthlyCents = plan.priceMonthlyCents;
-        }
-        if (
-          existing.priceYearlyCents === undefined &&
-          "priceYearlyCents" in plan
-        ) {
-          patch.priceYearlyCents = plan.priceYearlyCents;
+        for (const field of seedFields) {
+          if (existing[field] === undefined) {
+            const seedValue = (plan as Record<string, unknown>)[field];
+            if (seedValue !== undefined) patch[field] = seedValue;
+          }
         }
         if (Object.keys(patch).length > 0) {
           await ctx.db.patch(existing._id, patch);

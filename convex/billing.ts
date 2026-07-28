@@ -258,9 +258,21 @@ export const startCheckout = action({
     if (plan === null) throw new Error(`Unknown plan: ${planKey}`);
     const priceCents =
       interval === "month" ? plan.priceMonthlyCents : plan.priceYearlyCents;
+    const snapPriceId =
+      interval === "month"
+        ? plan.snapPriceIdMonthly
+        : plan.snapPriceIdYearly;
     if (priceCents === undefined || priceCents <= 0) {
       throw new Error(
         `Plan ${plan.displayName} has no price configured for ${interval}. Set priceMonthlyCents / priceYearlyCents in /admin/subscriptions.`,
+      );
+    }
+    // SNAP price id is what actually binds the checkout to a recurring
+    // subscription on the SNAP side. Without it, checkout would run
+    // as a one-off payment. Refuse before the network call.
+    if (snapPriceId === undefined || snapPriceId.length === 0) {
+      throw new Error(
+        `Plan ${plan.displayName} has no SNAP ${interval}ly price id configured. Paste one from the SNAP dashboard into /admin/subscriptions.`,
       );
     }
     const session = await createCheckoutSession({
