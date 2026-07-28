@@ -1439,6 +1439,10 @@ function FontFamilyPicker({
   // Displayed value derives from currentLabel in that case, so the
   // field always shows the selected font on first paint / on close.
   const [typing, setTyping] = useState<string | null>(null);
+  // Anchor the popup to the whole wrapper (input + chevron), not the
+  // chevron trigger alone — otherwise it opens flush against the
+  // little chevron button and looks detached from the field.
+  const anchorRef = useRef<HTMLDivElement>(null);
   const currentLabel =
     FONT_FAMILIES.find((f) => f.value === current)?.label ??
     (current ? current.split(",")[0].replace(/["']/g, "") : "Default");
@@ -1476,7 +1480,10 @@ function FontFamilyPicker({
         if (!next) setTyping(null);
       }}
     >
-      <div className="relative inline-flex h-8 w-32 items-center rounded-md border border-input bg-background text-sm transition focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/30 sm:w-44">
+      <div
+        ref={anchorRef}
+        className="relative inline-flex h-8 w-32 items-center rounded-md border border-input bg-background text-sm transition focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/30 sm:w-44"
+      >
         <input
           value={display}
           onFocus={(e) => {
@@ -1521,8 +1528,13 @@ function FontFamilyPicker({
         </Popover.Trigger>
       </div>
       <Popover.Portal>
-        <Popover.Positioner sideOffset={4} align="start">
-          <Popover.Popup className="scrollbar-hide z-50 max-h-96 w-64 overflow-y-auto rounded-lg border border-border bg-popover p-1 shadow-lg">
+        <Popover.Positioner
+          sideOffset={4}
+          align="start"
+          side="bottom"
+          anchor={anchorRef}
+        >
+          <Popover.Popup className="scrollbar-hide z-50 max-h-96 w-[var(--anchor-width)] min-w-56 overflow-y-auto rounded-lg border border-border bg-popover p-1 shadow-lg">
             {Object.entries(grouped).map(([group, items]) => (
               <div key={group}>
                 <p className="px-2 pt-2 text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
@@ -1583,6 +1595,9 @@ function FontSizePicker({
   const [typing, setTyping] = useState<string | null>(null);
   const displayedNumber = (current || "14").replace(/px$/, "");
   const display = typing !== null ? typing : displayedNumber;
+  // Same anchoring fix as FontFamilyPicker — the popup opens against
+  // the whole input+chevron, not just the chevron button.
+  const anchorRef = useRef<HTMLDivElement>(null);
   const commit = (raw: string) => {
     const trimmed = raw.trim();
     if (trimmed === "" || trimmed === "0") {
@@ -1605,7 +1620,10 @@ function FontSizePicker({
         if (!next) setTyping(null);
       }}
     >
-      <div className="relative inline-flex h-8 w-16 items-center rounded-md border border-input bg-background text-sm transition focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/30">
+      <div
+        ref={anchorRef}
+        className="relative inline-flex h-8 w-16 items-center rounded-md border border-input bg-background text-sm transition focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/30"
+      >
         <input
           value={display}
           onFocus={(e) => {
@@ -1645,12 +1663,18 @@ function FontSizePicker({
         </Popover.Trigger>
       </div>
       <Popover.Portal>
-        <Popover.Positioner sideOffset={4} align="start">
-          <Popover.Popup className="scrollbar-hide z-50 max-h-80 w-24 overflow-y-auto rounded-lg border border-border bg-popover p-1 shadow-lg">
+        <Popover.Positioner
+          sideOffset={4}
+          align="start"
+          side="bottom"
+          anchor={anchorRef}
+        >
+          <Popover.Popup className="scrollbar-hide z-50 max-h-80 w-20 min-w-20 overflow-y-auto rounded-lg border border-border bg-popover p-1 shadow-lg">
             <button
               type="button"
               onClick={() => {
                 editor.chain().focus().unsetFontSize().run();
+                setTyping(null);
                 setOpen(false);
               }}
               className={cn(
