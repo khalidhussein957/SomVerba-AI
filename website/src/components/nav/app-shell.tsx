@@ -4,8 +4,14 @@ import { api } from "@convex/_generated/api";
 import { useMutation } from "convex/react";
 import { useEffect, type ReactNode } from "react";
 import { AppSidebar } from "@/components/nav/app-sidebar";
-import { hydrateUIStore, useUIStore } from "@/stores/ui";
+import { Separator } from "@/components/ui/separator";
+import {
+  SidebarInset,
+  SidebarProvider,
+  SidebarTrigger,
+} from "@/components/ui/sidebar";
 import { cn } from "@/lib/utils";
+import { hydrateUIStore, useUIStore } from "@/stores/ui";
 
 type Props = {
   children: ReactNode;
@@ -13,21 +19,27 @@ type Props = {
 };
 
 /**
- * Two-column shell (sidebar + main) on large screens. When the user
- * toggles focus mode from the editor, we collapse the sidebar column
- * so the editor gets the full page width. The sidebar is unmounted
- * (not just hidden) in focus mode so its own sticky positioning and
- * scroll state don't linger off-screen.
+ * Two-column shell (sidebar + main) built on the shadcn SidebarProvider.
+ *
+ * - Desktop: sidebar collapses to an icon strip; toggle via the header
+ *   trigger or ctrl+B / cmd+B.
+ * - Mobile: sidebar becomes a Sheet drawer, triggered by the same
+ *   header button.
+ * - Focus mode: unmounts the sidebar entirely so the editor gets the
+ *   full page width; the SidebarProvider stays mounted just to keep
+ *   the keyboard-shortcut listener alive on other routes.
  */
 export function AppShell({ children, section }: Props) {
   const focusMode = useUIStore((s) => s.focusMode);
   const ensureMinePersonal = useMutation(api.workspaces.ensureMinePersonal);
+
   // Hydrate persisted panel prefs once we mount on the client. Kept
   // here (not in the root layout) so landing/auth pages don't pay for
   // a localStorage read they'll never use.
   useEffect(() => {
     hydrateUIStore();
   }, []);
+
   // Ensure the caller has a personal workspace + any legacy documents
   // are backfilled into it. Idempotent server-side, so calling on
   // every dashboard mount is safe. Errors are swallowed — if the
@@ -38,22 +50,29 @@ export function AppShell({ children, section }: Props) {
       /* provisioning is best-effort on mount */
     });
   }, [ensureMinePersonal]);
+
   return (
-    <div
-      className={cn(
-        "min-h-svh bg-background text-foreground",
-        focusMode ? "" : "lg:grid lg:grid-cols-[18rem_1fr]",
-      )}
-    >
+    <SidebarProvider>
       {!focusMode && <AppSidebar section={section} />}
-      <main
-        className={cn(
-          "min-w-0 py-8 lg:py-10",
-          focusMode ? "mx-auto max-w-4xl px-5 sm:px-8" : "px-5 sm:px-8",
+      <SidebarInset>
+        {!focusMode && (
+          <header className="sticky top-0 z-30 flex h-14 items-center gap-2 border-b border-border bg-background/85 px-4 backdrop-blur-xl">
+            <SidebarTrigger />
+            <Separator orientation="vertical" className="mx-1 h-6" />
+            <span className="text-xs font-semibold uppercase tracking-[0.14em] text-muted-foreground">
+              {section === "admin" ? "Admin" : "Workspace"}
+            </span>
+          </header>
         )}
-      >
-        {children}
-      </main>
-    </div>
+        <div
+          className={cn(
+            "min-w-0 py-8 lg:py-10",
+            focusMode ? "mx-auto max-w-4xl px-5 sm:px-8" : "px-5 sm:px-8",
+          )}
+        >
+          {children}
+        </div>
+      </SidebarInset>
+    </SidebarProvider>
   );
 }

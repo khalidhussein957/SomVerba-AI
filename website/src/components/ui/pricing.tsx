@@ -348,7 +348,7 @@ function PricingCard({ plan, index }: { plan: PricingPlan; index: number }) {
         delay: index * 0.15,
       }}
       className={cn(
-        "relative flex flex-col rounded-2xl bg-background/70 p-8 backdrop-blur-sm",
+        "relative flex flex-col rounded-2xl bg-card p-8",
         plan.isPopular
           ? "border-2 border-primary shadow-xl"
           : "border border-border",
