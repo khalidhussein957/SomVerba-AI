@@ -558,6 +558,76 @@ resume / portal — is end-to-end functional.
       auto-deleting stale drafts is a follow-up. Users can still
       export + delete on demand.
 
+## Phase 7.5: Word-class editor (IN PROGRESS)
+
+The editor should feel like a complete writing workspace on par with
+Grammarly / Google Docs / Word / Overleaf. This is the aspirational
+scope; items are being shipped in batches on top of Phase 7.
+
+**Shipped in the current commit:**
+
+- [x] Menu bar — File / Edit / Insert / Format / View, wired to the
+      matching editor commands via shadcn DropdownMenu.
+- [x] Export as HTML / Markdown / plain text (client-side Blob
+      download; DOCX / PDF still to come).
+- [x] Print (`window.print()`).
+- [x] Extended font family list — 22 web-safe faces grouped into
+      Sans / Serif / Mono in a two-column dropdown.
+- [x] Extended font-size list — 8 → 72 px steps.
+- [x] Headings 1–6 in the block picker (was 1–3) + Quote + Code
+      block as first-class block types.
+- [x] Line spacing picker — 1.0 / 1.15 / 1.5 / 2.0 / 2.5 / 3.0 via
+      a custom `LineHeight` Tiptap extension.
+- [x] Checklist (task list) via `@tiptap/extension-task-list` +
+      `@tiptap/extension-task-item`.
+- [x] Horizontal rule + Code block toolbar buttons.
+- [x] Undo/redo depth capped at 200 in the StarterKit config.
+- [x] Locked-AI-action UX — dashed border, Lock icon, "Pro" badge,
+      tab-inaccessible when locked, tooltip on the wrapping span so
+      Safari/Firefox surface the message.
+- [x] All 17 Phase-7 editor-review findings shipped (see review
+      comment on `be8cd63`).
+
+**Deferred (needs its own batch — order roughly by dependency):**
+
+- [ ] Find & replace modal — inline highlight of matches + step
+      through.
+- [ ] Statistics panel — words / chars / sentences / paragraphs /
+      reading time / speaking time / grammar issues / citations.
+- [ ] Image insertion via file upload (Tiptap Image extension +
+      Convex storage). Resize + caption + alt text.
+- [ ] DOCX import (mammoth → prose json).
+- [ ] DOCX export (docx.js — needs a Convex Node action).
+- [ ] PDF export (puppeteer server-side or jsPDF client-side).
+- [ ] Equations / LaTeX (KaTeX render + inline / block math node).
+- [ ] Footnotes + endnotes + cross-references.
+- [ ] Page layout — paper size (A4 / Letter / Legal / A5),
+      orientation, margins, columns, page break, section break.
+      Tiptap has no native pagination — needs a custom
+      `PaginationExtension` or hand-rolled layout.
+- [ ] Header / footer with automatic page numbers + watermark.
+- [ ] Small caps + hanging indent + paragraph-before/after spacing
+      + letter-spacing controls.
+- [ ] Alphabetical / Roman-numeral ordered lists (via
+      OrderedList `type` attribute).
+- [ ] Citation library UI — insert / edit / search / import RIS +
+      BibTeX; already have `researchSources` + `citations`
+      formatters, just need the toolbar surface.
+- [ ] Track changes + comments + @mentions + resolve/assign
+      (needs Yjs for real-time collab plus a comment mark).
+- [ ] Additional right-sidebar tabs: Research (paper search /
+      filters / summarise / evidence extraction), References
+      (citation library), Outline (drag-and-drop TOC), Review
+      (grammar / readability / consistency / duplicate-phrase
+      detection), Comments, Document Insights (readability score /
+      progress bar / word-count goal).
+- [ ] AI writing extras — Humanize / Simplify / Formalize /
+      Professional-Rewrite / Creative-Rewrite as distinct
+      intents; per-tone dropdown (Professional / Academic /
+      Friendly / Casual / Formal / Confident / Persuasive /
+      Neutral) plus Write Introduction / Write Conclusion /
+      Generate Title / Generate Abstract as generation buttons.
+
 ## Phase 8: Browser Extension and Cross-App Integrations
 
 - [] Plasmo browser extension shell

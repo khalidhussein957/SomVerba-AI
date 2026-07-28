@@ -8,6 +8,7 @@ import {
   AlignLeft,
   AlignRight,
   Bold,
+  Braces,
   ChevronDown,
   Code,
   Columns3,
@@ -15,16 +16,22 @@ import {
   Heading1,
   Heading2,
   Heading3,
+  Heading4,
+  Heading5,
+  Heading6,
   Highlighter,
   Italic,
   Link2,
   List,
+  ListChecks,
   ListOrdered,
   Merge,
+  Minus,
   Palette,
   Quote,
   Redo,
   Rows3,
+  Rows4,
   Strikethrough,
   Subscript as SubscriptIcon,
   Superscript as SuperscriptIcon,
@@ -80,35 +87,63 @@ function Divider() {
 
 // ─── Font choices ─────────────────────────────────────────────────
 
-const FONT_FAMILIES: { label: string; value: string; sample?: string }[] = [
-  { label: "Default", value: "" },
-  { label: "Sans", value: "DM Sans, system-ui, sans-serif" },
-  { label: "Serif", value: "Lora, Georgia, serif" },
-  { label: "Mono", value: '"IBM Plex Mono", ui-monospace, monospace' },
-  { label: "Arial", value: "Arial, sans-serif" },
-  { label: "Helvetica", value: "Helvetica, Arial, sans-serif" },
-  { label: "Times New Roman", value: "'Times New Roman', Times, serif" },
-  { label: "Georgia", value: "Georgia, serif" },
-  { label: "Courier New", value: "'Courier New', Courier, monospace" },
-  { label: "Verdana", value: "Verdana, Geneva, sans-serif" },
+/**
+ * Font list. Serif / sans / mono groups mirror the recommendation
+ * in the editor spec. Loading of these fonts is handled by the
+ * host page (Next `next/font` loader for the top three; the rest
+ * are OS-installed system fonts).
+ */
+const FONT_FAMILIES: { label: string; value: string; group?: string }[] = [
+  { label: "Default", value: "", group: "General" },
+  // Sans-serif
+  { label: "DM Sans", value: "DM Sans, system-ui, sans-serif", group: "Sans" },
+  { label: "Inter", value: "Inter, system-ui, sans-serif", group: "Sans" },
+  { label: "Geist", value: "Geist, system-ui, sans-serif", group: "Sans" },
+  { label: "Roboto", value: "Roboto, Arial, sans-serif", group: "Sans" },
+  { label: "Open Sans", value: '"Open Sans", Arial, sans-serif', group: "Sans" },
+  { label: "Lato", value: "Lato, Arial, sans-serif", group: "Sans" },
+  { label: "Source Sans 3", value: '"Source Sans 3", Arial, sans-serif', group: "Sans" },
+  { label: "Manrope", value: "Manrope, Arial, sans-serif", group: "Sans" },
+  { label: "Arial", value: "Arial, sans-serif", group: "Sans" },
+  { label: "Helvetica", value: "Helvetica, Arial, sans-serif", group: "Sans" },
+  { label: "Verdana", value: "Verdana, Geneva, sans-serif", group: "Sans" },
+  // Serif
+  { label: "Merriweather", value: "Merriweather, Georgia, serif", group: "Serif" },
+  { label: "Georgia", value: "Georgia, serif", group: "Serif" },
+  { label: "Times New Roman", value: "'Times New Roman', Times, serif", group: "Serif" },
+  { label: "EB Garamond", value: '"EB Garamond", Georgia, serif', group: "Serif" },
+  { label: "Libre Baskerville", value: '"Libre Baskerville", Georgia, serif', group: "Serif" },
+  { label: "Lora", value: "Lora, Georgia, serif", group: "Serif" },
+  // Monospace
+  { label: "JetBrains Mono", value: '"JetBrains Mono", ui-monospace, monospace', group: "Mono" },
+  { label: "Fira Code", value: '"Fira Code", ui-monospace, monospace', group: "Mono" },
+  { label: "Source Code Pro", value: '"Source Code Pro", ui-monospace, monospace', group: "Mono" },
+  { label: "IBM Plex Mono", value: '"IBM Plex Mono", ui-monospace, monospace', group: "Mono" },
+  { label: "Courier New", value: "'Courier New', Courier, monospace", group: "Mono" },
 ];
 
 const FONT_SIZES = [
+  "8px",
+  "9px",
   "10px",
   "11px",
   "12px",
-  "13px",
   "14px",
   "16px",
   "18px",
   "20px",
+  "22px",
   "24px",
+  "26px",
   "28px",
   "32px",
   "36px",
   "48px",
   "60px",
+  "72px",
 ];
+
+const LINE_HEIGHTS = ["1.0", "1.15", "1.5", "2.0", "2.5", "3.0"];
 
 const TEXT_COLORS = [
   { label: "Default", value: "" },
@@ -141,16 +176,16 @@ const HIGHLIGHT_COLORS = [
 
 export function EditorToolbar({ editor }: { editor: Editor | null }) {
   // Re-render on selection changes so `editor.isActive(...)` reflects
-  // the current cursor context.
+  // the current cursor context. `selectionUpdate` fires on both
+  // cursor movement AND mark/attribute changes at the cursor, so the
+  // `transaction` listener would be a redundant per-keystroke bump.
   const [, setTick] = useState(0);
   useEffect(() => {
     if (!editor) return;
     const bump = () => setTick((t) => t + 1);
     editor.on("selectionUpdate", bump);
-    editor.on("transaction", bump);
     return () => {
       editor.off("selectionUpdate", bump);
-      editor.off("transaction", bump);
     };
   }, [editor]);
 
@@ -177,7 +212,17 @@ export function EditorToolbar({ editor }: { editor: Editor | null }) {
       ? "Heading 2"
       : editor.isActive("heading", { level: 3 })
         ? "Heading 3"
-        : "Paragraph";
+        : editor.isActive("heading", { level: 4 })
+          ? "Heading 4"
+          : editor.isActive("heading", { level: 5 })
+            ? "Heading 5"
+            : editor.isActive("heading", { level: 6 })
+              ? "Heading 6"
+              : editor.isActive("codeBlock")
+                ? "Code block"
+                : editor.isActive("blockquote")
+                  ? "Quote"
+                  : "Paragraph";
 
   const currentFontFamily =
     (editor.getAttributes("textStyle").fontFamily as string | undefined) ??
@@ -188,6 +233,10 @@ export function EditorToolbar({ editor }: { editor: Editor | null }) {
     (editor.getAttributes("textStyle").color as string | undefined) ?? "";
   const currentHighlight =
     (editor.getAttributes("highlight").color as string | undefined) ?? "";
+  const currentLineHeight =
+    (editor.getAttributes("paragraph").lineHeight as string | undefined) ??
+    (editor.getAttributes("heading").lineHeight as string | undefined) ??
+    "";
 
   const clearFormatting = () => {
     editor.chain().focus().clearNodes().unsetAllMarks().run();
@@ -223,6 +272,10 @@ export function EditorToolbar({ editor }: { editor: Editor | null }) {
           kind="highlight"
           label="Highlight"
         />
+
+        <Divider />
+
+        <LineHeightPicker editor={editor} current={currentLineHeight} />
 
         <Divider />
 
@@ -318,11 +371,31 @@ export function EditorToolbar({ editor }: { editor: Editor | null }) {
           <ListOrdered className="size-4" />
         </TBtn>
         <TBtn
+          onClick={() => editor.chain().focus().toggleTaskList().run()}
+          active={editor.isActive("taskList")}
+          label="Checklist"
+        >
+          <ListChecks className="size-4" />
+        </TBtn>
+        <TBtn
           onClick={() => editor.chain().focus().toggleBlockquote().run()}
           active={editor.isActive("blockquote")}
           label="Quote"
         >
           <Quote className="size-4" />
+        </TBtn>
+        <TBtn
+          onClick={() => editor.chain().focus().toggleCodeBlock().run()}
+          active={editor.isActive("codeBlock")}
+          label="Code block"
+        >
+          <Braces className="size-4" />
+        </TBtn>
+        <TBtn
+          onClick={() => editor.chain().focus().setHorizontalRule().run()}
+          label="Horizontal rule"
+        >
+          <Minus className="size-4" />
         </TBtn>
 
         <Divider />
@@ -397,24 +470,30 @@ function BlockPicker({
           {currentLabel === "Heading 1" && <Heading1 className="size-4" />}
           {currentLabel === "Heading 2" && <Heading2 className="size-4" />}
           {currentLabel === "Heading 3" && <Heading3 className="size-4" />}
+          {currentLabel === "Heading 4" && <Heading4 className="size-4" />}
+          {currentLabel === "Heading 5" && <Heading5 className="size-4" />}
+          {currentLabel === "Heading 6" && <Heading6 className="size-4" />}
           <span className="font-medium text-foreground">{currentLabel}</span>
         </span>
         <ChevronDown className="ml-auto size-3.5" />
       </Popover.Trigger>
       <Popover.Portal>
         <Popover.Positioner sideOffset={4} align="start">
-          <Popover.Popup className="z-50 min-w-40 rounded-lg border border-border bg-popover p-1 shadow-lg">
+          <Popover.Popup className="z-50 min-w-48 rounded-lg border border-border bg-popover p-1 shadow-lg">
             <PickerRow
               label="Paragraph"
               active={
-                !editor.isActive("heading") && editor.isActive("paragraph")
+                !editor.isActive("heading") &&
+                !editor.isActive("codeBlock") &&
+                !editor.isActive("blockquote") &&
+                editor.isActive("paragraph")
               }
               onSelect={() => {
                 editor.chain().focus().setParagraph().run();
                 setOpen(false);
               }}
             />
-            {[1, 2, 3].map((level) => (
+            {([1, 2, 3, 4, 5, 6] as const).map((level) => (
               <PickerRow
                 key={level}
                 label={`Heading ${level}`}
@@ -423,12 +502,28 @@ function BlockPicker({
                   editor
                     .chain()
                     .focus()
-                    .toggleHeading({ level: level as 1 | 2 | 3 })
+                    .toggleHeading({ level })
                     .run();
                   setOpen(false);
                 }}
               />
             ))}
+            <PickerRow
+              label="Quote"
+              active={editor.isActive("blockquote")}
+              onSelect={() => {
+                editor.chain().focus().toggleBlockquote().run();
+                setOpen(false);
+              }}
+            />
+            <PickerRow
+              label="Code block"
+              active={editor.isActive("codeBlock")}
+              onSelect={() => {
+                editor.chain().focus().toggleCodeBlock().run();
+                setOpen(false);
+              }}
+            />
           </Popover.Popup>
         </Popover.Positioner>
       </Popover.Portal>
@@ -446,12 +541,23 @@ function FontFamilyPicker({
   const [open, setOpen] = useState(false);
   const currentLabel =
     FONT_FAMILIES.find((f) => f.value === current)?.label ?? "Custom";
+
+  // Group fonts by category so the dropdown reads like Word.
+  const grouped = FONT_FAMILIES.reduce<
+    Record<string, typeof FONT_FAMILIES>
+  >((acc, f) => {
+    const key = f.group ?? "General";
+    if (!acc[key]) acc[key] = [];
+    acc[key].push(f);
+    return acc;
+  }, {});
+
   return (
     <Popover.Root open={open} onOpenChange={setOpen}>
       <Popover.Trigger
         className={cn(
           "inline-flex h-8 items-center gap-1 rounded-md px-2 text-sm text-muted-foreground transition hover:bg-muted hover:text-foreground",
-          "min-w-32",
+          "min-w-32 md:min-w-40",
         )}
         title="Font family"
       >
@@ -462,26 +568,97 @@ function FontFamilyPicker({
       </Popover.Trigger>
       <Popover.Portal>
         <Popover.Positioner sideOffset={4} align="start">
-          <Popover.Popup className="z-50 max-h-80 w-56 overflow-y-auto rounded-lg border border-border bg-popover p-1 shadow-lg">
-            {FONT_FAMILIES.map((f) => (
+          <Popover.Popup className="z-50 max-h-96 w-64 overflow-y-auto rounded-lg border border-border bg-popover p-1 shadow-lg">
+            {Object.entries(grouped).map(([group, items]) => (
+              <div key={group}>
+                <p className="px-2 pt-2 text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
+                  {group}
+                </p>
+                {items.map((f) => (
+                  <button
+                    key={f.label}
+                    type="button"
+                    onClick={() => {
+                      if (f.value === "") {
+                        editor.chain().focus().unsetFontFamily().run();
+                      } else {
+                        editor.chain().focus().setFontFamily(f.value).run();
+                      }
+                      setOpen(false);
+                    }}
+                    className={cn(
+                      "flex w-full items-center rounded-md px-2 py-1.5 text-left text-sm transition hover:bg-muted",
+                      current === f.value && "bg-primary/10 text-primary",
+                    )}
+                    style={f.value ? { fontFamily: f.value } : undefined}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+              </div>
+            ))}
+          </Popover.Popup>
+        </Popover.Positioner>
+      </Popover.Portal>
+    </Popover.Root>
+  );
+}
+
+function LineHeightPicker({
+  editor,
+  current,
+}: {
+  editor: Editor;
+  current: string;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <Popover.Root open={open} onOpenChange={setOpen}>
+      <Popover.Trigger
+        className={cn(
+          "inline-flex size-8 items-center justify-center rounded-md text-sm transition",
+          current
+            ? "bg-primary/10 text-primary"
+            : "text-muted-foreground hover:bg-muted hover:text-foreground",
+        )}
+        title="Line spacing"
+        aria-label="Line spacing"
+      >
+        <Rows4 className="size-4" />
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Positioner sideOffset={4} align="start">
+          <Popover.Popup className="z-50 min-w-32 rounded-lg border border-border bg-popover p-1 shadow-lg">
+            <p className="px-2 pt-1 text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
+              Line spacing
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                editor.chain().focus().unsetLineHeight().run();
+                setOpen(false);
+              }}
+              className={cn(
+                "flex w-full items-center rounded-md px-2 py-1.5 text-left text-sm transition hover:bg-muted",
+                current === "" && "bg-primary/10 text-primary",
+              )}
+            >
+              Default
+            </button>
+            {LINE_HEIGHTS.map((value) => (
               <button
-                key={f.label}
+                key={value}
                 type="button"
                 onClick={() => {
-                  if (f.value === "") {
-                    editor.chain().focus().unsetFontFamily().run();
-                  } else {
-                    editor.chain().focus().setFontFamily(f.value).run();
-                  }
+                  editor.chain().focus().setLineHeight(value).run();
                   setOpen(false);
                 }}
                 className={cn(
                   "flex w-full items-center rounded-md px-2 py-1.5 text-left text-sm transition hover:bg-muted",
-                  current === f.value && "bg-primary/10 text-primary",
+                  current === value && "bg-primary/10 text-primary",
                 )}
-                style={f.value ? { fontFamily: f.value } : undefined}
               >
-                {f.label}
+                {value}
               </button>
             ))}
           </Popover.Popup>

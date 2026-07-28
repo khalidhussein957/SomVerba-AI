@@ -26,6 +26,8 @@
         "@tiptap/extension-table-cell": "^3.29.0",
         "@tiptap/extension-table-header": "^3.29.0",
         "@tiptap/extension-table-row": "^3.29.0",
+        "@tiptap/extension-task-item": "^3.29.1",
+        "@tiptap/extension-task-list": "^3.29.1",
         "@tiptap/extension-text-align": "^3.29.0",
         "@tiptap/extension-text-style": "^3.29.1",
         "@tiptap/extension-underline": "^3.29.0",
@@ -455,6 +457,10 @@
     "@tiptap/extension-table-header": ["@tiptap/extension-table-header@3.29.0", "", { "peerDependencies": { "@tiptap/extension-table": "3.29.0" } }, "sha512-6eN+zvuDXhc1OedNvejouLKslZSvteGmAMNyd/sRrJIx16Q2ENOGpI5uAintfSRKnrX88XVKMKRp2AGgYo2OJQ=="],
 
     "@tiptap/extension-table-row": ["@tiptap/extension-table-row@3.29.0", "", { "peerDependencies": { "@tiptap/extension-table": "3.29.0" } }, "sha512-+pIw0IEwmAeX53UqDFjSLLZBg6X7eKR6+yOKBfJgI7EsclVVjUFXFVrYs1WdqwaIgUgEx/TbgKq7krQc8lVtyw=="],
+
+    "@tiptap/extension-task-item": ["@tiptap/extension-task-item@3.29.1", "", { "peerDependencies": { "@tiptap/extension-list": "3.29.1" } }, "sha512-y1edphHG4tvsJitWztOSnn2Fpp1ywwFYzudhFXI5lv+UPuuzcTJIaCOVW3k+7TYb6ZTl4gjciHtB62ts0PBsQg=="],
+
+    "@tiptap/extension-task-list": ["@tiptap/extension-task-list@3.29.1", "", { "peerDependencies": { "@tiptap/extension-list": "3.29.1" } }, "sha512-Dkr9BLzc1DV8VN0HnJ7XoN0Afc9zTLyHFocOkMgo3jhkvIA1c+RmtqfjZdaKRPXZSK2Af8PEo4wHdNr7sSZNVg=="],
 
     "@tiptap/extension-text": ["@tiptap/extension-text@3.29.0", "", { "peerDependencies": { "@tiptap/core": "3.29.0" } }, "sha512-AMsf2V7IiGvzbl+LqLLfyWzufazZxHuid1gOnEt3KwolQ9AO7p8WJgHld0PZLxNyEh4SaSqK7b3d3SM9sqrlTw=="],
 

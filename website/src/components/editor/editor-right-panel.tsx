@@ -19,6 +19,7 @@ import {
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { checkPlanGate } from "@/lib/plan-gate";
 import { cn } from "@/lib/utils";
 
 export type GrammarCategory =
@@ -420,11 +421,6 @@ function AiTab({
   onAccept: () => void;
   onReject: () => void;
 }) {
-  // While `allowedIntents` is loading we let every action click through
-  // — the server still gates and shows a friendly error if it turns out
-  // the plan didn't include it.
-  const isLocked = (intent: RewriteIntent) =>
-    allowedIntents !== null && !allowedIntents.includes(intent);
   return (
     <div className="grid gap-4 p-4">
       <div>
@@ -438,55 +434,65 @@ function AiTab({
         </p>
         <div className="mt-3 grid grid-cols-2 gap-2">
           {AI_ACTIONS.map(({ intent, label, hint, icon: Icon, requiresSelection }) => {
-            const locked = isLocked(intent);
+            const gate = checkPlanGate(allowedIntents, intent, planName);
+            const locked = gate.locked;
             const disabled =
               locked ||
               loading !== null ||
               (requiresSelection && !hasSelection);
-            const tooltip = locked
-              ? `${label} isn't on the ${planName ?? "current"} plan — upgrade to unlock.`
-              : requiresSelection && !hasSelection
+            const tooltip =
+              gate.reason ??
+              (requiresSelection && !hasSelection
                 ? "Select some text first."
-                : hint;
+                : hint);
+            // Wrap in a span so the tooltip renders even when the
+            // button is disabled — Safari/Firefox drop `title`
+            // events on `<button disabled>`.
             return (
-              <button
+              <span
                 key={intent}
-                type="button"
-                onClick={() => onRun(intent)}
-                disabled={disabled}
                 title={tooltip}
-                aria-label={locked ? `${label} — locked` : label}
-                className={cn(
-                  "relative flex flex-col items-start gap-1 rounded-lg border border-border bg-background p-3 text-left transition",
-                  "hover:border-primary/40 hover:bg-primary/5",
-                  "disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:border-border disabled:hover:bg-background",
-                  locked && "border-dashed",
-                )}
+                className="block"
               >
-                <span className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
-                  {loading === intent ? (
-                    <Loader2 className="size-3.5 animate-spin text-primary" />
-                  ) : locked ? (
-                    <Lock className="size-3.5 text-muted-foreground" />
-                  ) : (
-                    <Icon className="size-3.5 text-primary" />
+                <button
+                  type="button"
+                  onClick={() => onRun(intent)}
+                  disabled={disabled}
+                  aria-disabled={disabled || undefined}
+                  tabIndex={locked ? -1 : 0}
+                  aria-label={locked ? `${label} — locked` : label}
+                  className={cn(
+                    "relative flex w-full flex-col items-start gap-1 rounded-lg border border-border bg-background p-3 text-left transition",
+                    "hover:border-primary/40 hover:bg-primary/5",
+                    "disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:border-border disabled:hover:bg-background",
+                    locked && "border-dashed",
                   )}
-                  {label}
-                </span>
-                <span className="text-[10px] text-muted-foreground">
-                  {locked ? `Upgrade from ${planName ?? "Free"}` : hint}
-                </span>
-                {locked && (
-                  <span className="absolute right-2 top-2 rounded-full bg-primary/10 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-[0.14em] text-primary">
-                    Pro
+                >
+                  <span className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                    {loading === intent ? (
+                      <Loader2 className="size-3.5 animate-spin text-primary" />
+                    ) : locked ? (
+                      <Lock className="size-3.5 text-muted-foreground" />
+                    ) : (
+                      <Icon className="size-3.5 text-primary" />
+                    )}
+                    {label}
                   </span>
-                )}
-              </button>
+                  <span className="text-[10px] text-muted-foreground">
+                    {locked ? `Upgrade from ${planName ?? "Free"}` : hint}
+                  </span>
+                  {locked && (
+                    <span className="absolute right-2 top-2 rounded-full bg-primary/10 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-[0.14em] text-primary">
+                      Pro
+                    </span>
+                  )}
+                </button>
+              </span>
             );
           })}
         </div>
         {allowedIntents !== null &&
-          AI_ACTIONS.some((a) => isLocked(a.intent)) && (
+          AI_ACTIONS.some((a) => checkPlanGate(allowedIntents, a.intent).locked) && (
             <p className="mt-3 rounded-md border border-primary/30 bg-primary/5 p-2 text-[11px] text-primary">
               <Link
                 href="/dashboard/subscription"
