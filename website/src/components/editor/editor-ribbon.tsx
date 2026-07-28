@@ -60,7 +60,14 @@ import {
   Undo,
   Wand2,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
 import { toast } from "sonner";
 import {
   DropdownMenu,
@@ -101,6 +108,16 @@ const TABS: { key: RibbonTabKey; label: string }[] = [
   { key: "view", label: "View" },
 ];
 
+/**
+ * Ref to the outer ribbon container. Font pickers use it to
+ * position their dropdowns beneath the whole ribbon rather than
+ * beneath the input field they were opened from — otherwise the
+ * popup floats over the paragraph/styles tools next to it.
+ */
+const RibbonAnchorContext = createContext<RefObject<HTMLDivElement | null> | null>(
+  null,
+);
+
 type RibbonProps = {
   editor: Editor | null;
   canEdit: boolean;
@@ -121,6 +138,7 @@ type RibbonProps = {
 export function EditorRibbon(props: RibbonProps) {
   const { editor } = props;
   const [tab, setTab] = useState<RibbonTabKey>("home");
+  const ribbonRef = useRef<HTMLDivElement>(null);
 
   // Re-render on selection so `isActive(...)` reflects the cursor.
   const [, setTick] = useState(0);
@@ -143,7 +161,11 @@ export function EditorRibbon(props: RibbonProps) {
   }
 
   return (
-    <div className="sticky top-14 z-10 rounded-xl border border-border bg-card/95 backdrop-blur lg:top-0">
+    <RibbonAnchorContext.Provider value={ribbonRef}>
+    <div
+      ref={ribbonRef}
+      className="sticky top-14 z-10 rounded-xl border border-border bg-card/95 backdrop-blur lg:top-0"
+    >
       <RibbonTabBar
         active={tab}
         onChange={setTab}
@@ -167,6 +189,7 @@ export function EditorRibbon(props: RibbonProps) {
         {tab === "view" && <ViewRibbon {...props} editor={editor} />}
       </div>
     </div>
+    </RibbonAnchorContext.Provider>
   );
 }
 
@@ -1427,6 +1450,45 @@ const HIGHLIGHT_COLORS = [
  * font-family (so custom OS-installed fonts work without a preset),
  * or click a match from the dropdown.
  */
+/**
+ * Build a virtual anchor rect that combines the horizontal position
+ * of the input field with the vertical bottom of the entire ribbon.
+ * Result: the popup drops out of the bottom of the whole toolbar,
+ * aligned to the field's left/right edges — never covering adjacent
+ * groups (Paragraph / Styles / Editing) the way it did when
+ * anchored to the field alone.
+ */
+function makeFieldBelowRibbonAnchor(
+  fieldRef: RefObject<HTMLElement | null>,
+  ribbonRef: RefObject<HTMLElement | null> | null,
+) {
+  return () => {
+    const field = fieldRef.current;
+    const ribbon = ribbonRef?.current ?? null;
+    if (!field) return null;
+    return {
+      getBoundingClientRect: () => {
+        const fieldRect = field.getBoundingClientRect();
+        const ribbonRect = ribbon
+          ? ribbon.getBoundingClientRect()
+          : fieldRect;
+        const bottom = ribbonRect.bottom;
+        return {
+          x: fieldRect.left,
+          y: bottom - 1,
+          left: fieldRect.left,
+          right: fieldRect.right,
+          top: bottom - 1,
+          bottom,
+          width: fieldRect.width,
+          height: 1,
+          toJSON: () => ({}),
+        };
+      },
+    };
+  };
+}
+
 function FontFamilyPicker({
   editor,
   current,
@@ -1435,14 +1497,14 @@ function FontFamilyPicker({
   current: string;
 }) {
   const [open, setOpen] = useState(false);
-  // `typing` is null when the user isn't actively editing the input.
-  // Displayed value derives from currentLabel in that case, so the
-  // field always shows the selected font on first paint / on close.
   const [typing, setTyping] = useState<string | null>(null);
-  // Anchor the popup to the whole wrapper (input + chevron), not the
-  // chevron trigger alone — otherwise it opens flush against the
-  // little chevron button and looks detached from the field.
   const anchorRef = useRef<HTMLDivElement>(null);
+  const ribbonRef = useContext(RibbonAnchorContext);
+  // Ref reads happen inside the callback we return, which Base UI
+  // invokes at open time — not during render — so the react-hooks/refs
+  // rule's warning is a false positive here.
+  // eslint-disable-next-line react-hooks/refs
+  const virtualAnchor = makeFieldBelowRibbonAnchor(anchorRef, ribbonRef);
   const currentLabel =
     FONT_FAMILIES.find((f) => f.value === current)?.label ??
     (current ? current.split(",")[0].replace(/["']/g, "") : "Default");
@@ -1456,10 +1518,21 @@ function FontFamilyPicker({
     }
   };
 
+  // Filter + sort so what the user typed jumps to the top of the
+  // list: exact match first, then starts-with, then contains.
   const filtered = typing
     ? FONT_FAMILIES.filter((f) =>
         f.label.toLowerCase().includes(typing.toLowerCase().trim()),
-      )
+      ).sort((a, b) => {
+        const q = typing.toLowerCase().trim();
+        const rank = (label: string) => {
+          const lower = label.toLowerCase();
+          if (lower === q) return 0;
+          if (lower.startsWith(q)) return 1;
+          return 2;
+        };
+        return rank(a.label) - rank(b.label);
+      })
     : FONT_FAMILIES;
 
   const grouped = filtered.reduce<Record<string, typeof FONT_FAMILIES>>(
@@ -1532,15 +1605,13 @@ function FontFamilyPicker({
           sideOffset={4}
           align="start"
           side="bottom"
-          anchor={anchorRef}
+          anchor={virtualAnchor}
         >
           <Popover.Popup className="scrollbar-hide z-50 max-h-96 w-[var(--anchor-width)] min-w-56 overflow-y-auto rounded-lg border border-border bg-popover p-1 shadow-lg">
-            {Object.entries(grouped).map(([group, items]) => (
-              <div key={group}>
-                <p className="px-2 pt-2 text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
-                  {group}
-                </p>
-                {items.map((f) => (
+            {typing ? (
+              // Flat list, sorted by match rank — Word-style typeahead.
+              <div>
+                {filtered.map((f) => (
                   <button
                     key={f.label}
                     type="button"
@@ -1561,13 +1632,42 @@ function FontFamilyPicker({
                     )}
                   </button>
                 ))}
+                {filtered.length === 0 && (
+                  <p className="px-2 py-4 text-center text-xs text-muted-foreground">
+                    No preset — press Enter to use{" "}
+                    <span className="font-mono">{typing}</span>
+                  </p>
+                )}
               </div>
-            ))}
-            {filtered.length === 0 && (
-              <p className="px-2 py-4 text-center text-xs text-muted-foreground">
-                No preset — press Enter to use{" "}
-                <span className="font-mono">{typing}</span>
-              </p>
+            ) : (
+              Object.entries(grouped).map(([group, items]) => (
+                <div key={group}>
+                  <p className="px-2 pt-2 text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
+                    {group}
+                  </p>
+                  {items.map((f) => (
+                    <button
+                      key={f.label}
+                      type="button"
+                      onClick={() => {
+                        apply(f.value);
+                        setTyping(null);
+                        setOpen(false);
+                      }}
+                      className={cn(
+                        "flex w-full items-center rounded-md px-2 py-1.5 text-left text-sm transition hover:bg-muted",
+                        current === f.value && "bg-primary/10 text-primary",
+                      )}
+                      style={f.value ? { fontFamily: f.value } : undefined}
+                    >
+                      {f.label}
+                      {current === f.value && (
+                        <Check className="ml-auto size-3.5 text-primary" />
+                      )}
+                    </button>
+                  ))}
+                </div>
+              ))
             )}
           </Popover.Popup>
         </Popover.Positioner>
@@ -1595,21 +1695,27 @@ function FontSizePicker({
   const [typing, setTyping] = useState<string | null>(null);
   const displayedNumber = (current || "14").replace(/px$/, "");
   const display = typing !== null ? typing : displayedNumber;
-  // Same anchoring fix as FontFamilyPicker — the popup opens against
-  // the whole input+chevron, not just the chevron button.
   const anchorRef = useRef<HTMLDivElement>(null);
+  const ribbonRef = useContext(RibbonAnchorContext);
+  // Ref reads happen inside the callback we return, which Base UI
+  // invokes at open time — not during render — so the react-hooks/refs
+  // rule's warning is a false positive here.
+  // eslint-disable-next-line react-hooks/refs
+  const virtualAnchor = makeFieldBelowRibbonAnchor(anchorRef, ribbonRef);
   const commit = (raw: string) => {
     const trimmed = raw.trim();
     if (trimmed === "" || trimmed === "0") {
       editor.chain().focus().unsetFontSize().run();
       return;
     }
-    const asNumber = Number.parseFloat(trimmed);
+    const asNumber = Number.parseInt(trimmed, 10);
     if (Number.isNaN(asNumber) || asNumber < 1) return;
+    // Match the 2-digit input cap on the commit side too so pasted
+    // values also stay within 1–99.
     editor
       .chain()
       .focus()
-      .setFontSize(`${Math.min(300, Math.max(1, asNumber))}px`)
+      .setFontSize(`${Math.min(99, Math.max(1, asNumber))}px`)
       .run();
   };
   return (
@@ -1630,7 +1736,13 @@ function FontSizePicker({
             setOpen(true);
             e.target.select();
           }}
-          onChange={(e) => setTyping(e.target.value)}
+          onChange={(e) => {
+            // Allow only digits, cap at two chars (max = 99). Empty
+            // string is preserved so the user can clear the field
+            // and Enter to reset to Default.
+            const digits = e.target.value.replace(/[^\d]/g, "").slice(0, 2);
+            setTyping(digits);
+          }}
           onKeyDown={(e) => {
             if (e.key === "Enter") {
               e.preventDefault();
@@ -1647,7 +1759,8 @@ function FontSizePicker({
             if (typing !== null) commit(typing);
             setTyping(null);
           }}
-          inputMode="decimal"
+          inputMode="numeric"
+          maxLength={2}
           className="h-full w-full rounded-md bg-transparent px-2 text-foreground outline-none"
           aria-label="Font size"
         />
@@ -1667,7 +1780,7 @@ function FontSizePicker({
           sideOffset={4}
           align="start"
           side="bottom"
-          anchor={anchorRef}
+          anchor={virtualAnchor}
         >
           <Popover.Popup className="scrollbar-hide z-50 max-h-80 w-20 min-w-20 overflow-y-auto rounded-lg border border-border bg-popover p-1 shadow-lg">
             <button
