@@ -12,13 +12,18 @@ import {
   Bold,
   BookmarkPlus,
   Braces,
+  Check,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   ClipboardList,
   ClipboardPaste,
   ClipboardType,
   Columns3,
   Copy as CopyIcon,
   Eraser,
+  Pencil,
+  RotateCcw,
   FileText,
   Focus,
   Highlighter,
@@ -55,7 +60,7 @@ import {
   Undo,
   Wand2,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
   DropdownMenu,
@@ -66,6 +71,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
+import { useUIStore, type StyleOverride } from "@/stores/ui";
 
 /**
  * Word-style ribbon. Tabs at the top swap the rendered ribbon body.
@@ -219,7 +225,7 @@ function RibbonTabBar({
         <Redo className="size-3.5" />
       </button>
       <div className="mx-1 h-4 w-px bg-border" />
-      <nav className="flex items-center gap-1 overflow-x-auto">
+      <nav className="scrollbar-hide flex items-center gap-1 overflow-x-auto">
         {TABS.map((t) => {
           const isActive = active === t.key;
           return (
@@ -460,7 +466,7 @@ function HomeRibbon({
   };
 
   return (
-    <div className="flex items-stretch gap-2 overflow-x-auto">
+    <div className="scrollbar-hide flex items-stretch gap-2 overflow-x-auto">
       {/* ── Clipboard ─────────────────────────────────────────── */}
       <RibbonGroup label="Clipboard">
         <div className="flex items-center gap-1">
@@ -681,7 +687,7 @@ function HomeRibbon({
 
 function InsertRibbon({ editor }: RibbonProps & { editor: Editor }) {
   return (
-    <div className="flex items-stretch gap-2 overflow-x-auto">
+    <div className="scrollbar-hide flex items-stretch gap-2 overflow-x-auto">
       <RibbonGroup label="Tables">
         <RTile
           onClick={() =>
@@ -762,7 +768,7 @@ function InsertRibbon({ editor }: RibbonProps & { editor: Editor }) {
 
 function LayoutRibbon({ editor }: RibbonProps & { editor: Editor }) {
   return (
-    <div className="flex items-stretch gap-2 overflow-x-auto">
+    <div className="scrollbar-hide flex items-stretch gap-2 overflow-x-auto">
       <RibbonGroup label="Page setup">
         <RTile
           onClick={() =>
@@ -836,7 +842,7 @@ function LayoutRibbon({ editor }: RibbonProps & { editor: Editor }) {
 function ReferencesRibbon(_props: { editor: Editor }) {
   void _props;
   return (
-    <div className="flex items-stretch gap-2 overflow-x-auto">
+    <div className="scrollbar-hide flex items-stretch gap-2 overflow-x-auto">
       <RibbonGroup label="Citations">
         <RTile
           onClick={() => window.open("/dashboard/citations", "_self")}
@@ -887,7 +893,7 @@ function ReviewRibbon({
 }: RibbonProps & { editor: Editor }) {
   const canRunSelection = hasSelection;
   return (
-    <div className="flex items-stretch gap-2 overflow-x-auto">
+    <div className="scrollbar-hide flex items-stretch gap-2 overflow-x-auto">
       <RibbonGroup label="Proofing">
         <RTile
           onClick={() => onOpenPanel("grammar")}
@@ -967,7 +973,7 @@ function ViewRibbon({
   wordCount,
 }: RibbonProps & { editor: Editor }) {
   return (
-    <div className="flex items-stretch gap-2 overflow-x-auto">
+    <div className="scrollbar-hide flex items-stretch gap-2 overflow-x-auto">
       <RibbonGroup label="Views">
         <RTile
           onClick={onToggleFocus}
@@ -1023,6 +1029,7 @@ type StylePreset = {
   className: string;
 };
 
+/** Six curated styles — Word's Home tab intent. */
 const STYLE_PRESETS: StylePreset[] = [
   {
     key: "normal",
@@ -1033,27 +1040,6 @@ const STYLE_PRESETS: StylePreset[] = [
       !e.isActive("codeBlock"),
     apply: (e) => e.chain().focus().setParagraph().run(),
     className: "text-sm",
-  },
-  {
-    key: "h1",
-    label: "Heading 1",
-    match: (e) => e.isActive("heading", { level: 1 }),
-    apply: (e) => e.chain().focus().toggleHeading({ level: 1 }).run(),
-    className: "text-lg font-bold",
-  },
-  {
-    key: "h2",
-    label: "Heading 2",
-    match: (e) => e.isActive("heading", { level: 2 }),
-    apply: (e) => e.chain().focus().toggleHeading({ level: 2 }).run(),
-    className: "text-base font-bold",
-  },
-  {
-    key: "h3",
-    label: "Heading 3",
-    match: (e) => e.isActive("heading", { level: 3 }),
-    apply: (e) => e.chain().focus().toggleHeading({ level: 3 }).run(),
-    className: "text-sm font-semibold",
   },
   {
     key: "title",
@@ -1067,52 +1053,293 @@ const STYLE_PRESETS: StylePreset[] = [
     label: "Subtitle",
     match: (e) => e.isActive("heading", { level: 2 }),
     apply: (e) => e.chain().focus().toggleHeading({ level: 2 }).run(),
-    className: "text-sm italic text-muted-foreground",
+    className: "text-base italic text-muted-foreground",
   },
   {
-    key: "quote",
-    label: "Quote",
-    match: (e) => e.isActive("blockquote"),
-    apply: (e) => e.chain().focus().toggleBlockquote().run(),
-    className: "text-sm italic",
+    key: "h1",
+    label: "Heading 1",
+    match: (e) => e.isActive("heading", { level: 3 }),
+    apply: (e) => e.chain().focus().toggleHeading({ level: 3 }).run(),
+    className: "text-base font-bold",
   },
   {
-    key: "code",
-    label: "Code",
-    match: (e) => e.isActive("codeBlock"),
-    apply: (e) => e.chain().focus().toggleCodeBlock().run(),
-    className: "font-mono text-xs",
+    key: "h2",
+    label: "Heading 2",
+    match: (e) => e.isActive("heading", { level: 4 }),
+    apply: (e) => e.chain().focus().toggleHeading({ level: 4 }).run(),
+    className: "text-sm font-semibold",
+  },
+  {
+    key: "h3",
+    label: "Heading 3",
+    match: (e) => e.isActive("heading", { level: 5 }),
+    apply: (e) => e.chain().focus().toggleHeading({ level: 5 }).run(),
+    className: "text-sm font-medium",
   },
 ];
 
 function StyleGallery({ editor }: { editor: Editor }) {
+  // Persisted per-style overrides (font family / size / color) so
+  // users can customise a style once and have it stick.
+  const overrides = useUIStore((s) => s.styleOverrides);
+  const setOverride = useUIStore((s) => s.setStyleOverride);
+  const resetOverride = useUIStore((s) => s.resetStyleOverride);
+
+  // Chevron scroller — replaces the browser scrollbar. Buttons are
+  // hidden when the strip fits, and their disabled state reflects
+  // hit-the-edge on either side.
+  const scrollerRef = useRef<HTMLDivElement>(null);
+  const [canScrollLeft, setCanScrollLeft] = useState(false);
+  const [canScrollRight, setCanScrollRight] = useState(false);
+  const [overflowing, setOverflowing] = useState(false);
+
+  useEffect(() => {
+    const el = scrollerRef.current;
+    if (!el) return;
+    const update = () => {
+      const over = el.scrollWidth > el.clientWidth + 4;
+      setOverflowing(over);
+      setCanScrollLeft(el.scrollLeft > 4);
+      setCanScrollRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 4);
+    };
+    update();
+    el.addEventListener("scroll", update, { passive: true });
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => {
+      el.removeEventListener("scroll", update);
+      ro.disconnect();
+    };
+  }, []);
+
+  const scrollBy = (dir: -1 | 1) => {
+    const el = scrollerRef.current;
+    if (!el) return;
+    el.scrollBy({ left: dir * 160, behavior: "smooth" });
+  };
+
+  const applyPreset = (preset: StylePreset) => {
+    // Apply the block-level command first, then layer any user
+    // overrides on the resulting selection.
+    preset.apply(editor);
+    const override = overrides[preset.key];
+    if (!override) return;
+    const chain = editor.chain().focus();
+    if (override.fontFamily === "") chain.unsetFontFamily();
+    else if (override.fontFamily) chain.setFontFamily(override.fontFamily);
+    if (override.fontSize === "") chain.unsetFontSize();
+    else if (override.fontSize) chain.setFontSize(override.fontSize);
+    if (override.color === "") chain.unsetColor();
+    else if (override.color) chain.setColor(override.color);
+    chain.run();
+  };
+
   return (
     <RibbonGroup label="Styles" className="min-w-0 flex-1">
-      <div className="flex items-stretch gap-1 overflow-x-auto">
-        {STYLE_PRESETS.map((preset) => {
-          const active = preset.match(editor);
-          return (
-            <button
+      <div className="relative flex w-full min-w-0 items-stretch">
+        <button
+          type="button"
+          onClick={() => scrollBy(-1)}
+          disabled={!canScrollLeft}
+          aria-label="Scroll styles left"
+          className={cn(
+            "absolute left-0 z-10 flex h-full w-6 items-center justify-center rounded-l-md bg-gradient-to-r from-card via-card/90 to-transparent text-muted-foreground transition hover:text-foreground disabled:opacity-30",
+            !overflowing && "hidden",
+          )}
+        >
+          <ChevronLeft className="size-4" />
+        </button>
+        <div
+          ref={scrollerRef}
+          className="scrollbar-hide flex flex-1 items-stretch gap-1 overflow-x-auto scroll-smooth px-6"
+        >
+          {STYLE_PRESETS.map((preset) => (
+            <StyleTile
               key={preset.key}
-              type="button"
-              onClick={() => preset.apply(editor)}
-              className={cn(
-                "flex h-14 min-w-24 shrink-0 flex-col items-center justify-center rounded-md border px-2 transition",
-                active
-                  ? "border-primary bg-primary/5 shadow-sm"
-                  : "border-border bg-background hover:border-primary/40 hover:bg-primary/5",
-              )}
-              title={preset.label}
-            >
-              <span className={cn("mb-1", preset.className)}>Aa</span>
-              <span className="text-[10px] font-medium text-muted-foreground">
-                {preset.label}
-              </span>
-            </button>
-          );
-        })}
+              preset={preset}
+              editor={editor}
+              override={overrides[preset.key]}
+              onApply={() => applyPreset(preset)}
+              onSaveOverride={(patch) => setOverride(preset.key, patch)}
+              onResetOverride={() => resetOverride(preset.key)}
+            />
+          ))}
+        </div>
+        <button
+          type="button"
+          onClick={() => scrollBy(1)}
+          disabled={!canScrollRight}
+          aria-label="Scroll styles right"
+          className={cn(
+            "absolute right-0 z-10 flex h-full w-6 items-center justify-center rounded-r-md bg-gradient-to-l from-card via-card/90 to-transparent text-muted-foreground transition hover:text-foreground disabled:opacity-30",
+            !overflowing && "hidden",
+          )}
+        >
+          <ChevronRight className="size-4" />
+        </button>
       </div>
     </RibbonGroup>
+  );
+}
+
+/**
+ * Single style tile. Click to apply. Hover to reveal a small pencil
+ * icon; clicking it opens a Modify Style popover with font family /
+ * font size / color inputs saved to the Zustand store.
+ */
+function StyleTile({
+  preset,
+  editor,
+  override,
+  onApply,
+  onSaveOverride,
+  onResetOverride,
+}: {
+  preset: StylePreset;
+  editor: Editor;
+  override?: StyleOverride;
+  onApply: () => void;
+  onSaveOverride: (patch: StyleOverride) => void;
+  onResetOverride: () => void;
+}) {
+  const [editing, setEditing] = useState(false);
+  const active = preset.match(editor);
+  const previewStyle: React.CSSProperties = {
+    fontFamily: override?.fontFamily || undefined,
+    fontSize: override?.fontSize || undefined,
+    color: override?.color || undefined,
+  };
+  return (
+    <div className="group/tile relative shrink-0">
+      <button
+        type="button"
+        onClick={onApply}
+        title={preset.label}
+        className={cn(
+          "flex h-14 min-w-24 flex-col items-center justify-center rounded-md border px-3 transition",
+          active
+            ? "border-primary bg-primary/5 shadow-sm"
+            : "border-border bg-background hover:border-primary/40 hover:bg-primary/5",
+        )}
+      >
+        <span className={cn("mb-1", preset.className)} style={previewStyle}>
+          Aa
+        </span>
+        <span className="text-[10px] font-medium text-muted-foreground">
+          {preset.label}
+        </span>
+      </button>
+      <Popover.Root open={editing} onOpenChange={setEditing}>
+        <Popover.Trigger
+          onClick={(e) => {
+            e.stopPropagation();
+            setEditing(true);
+          }}
+          aria-label={`Modify ${preset.label}`}
+          title={`Modify ${preset.label}`}
+          className={cn(
+            "absolute right-1 top-1 flex size-5 items-center justify-center rounded-full bg-background/90 text-muted-foreground opacity-0 shadow-sm transition group-hover/tile:opacity-100 hover:text-foreground focus-visible:opacity-100",
+          )}
+        >
+          <Pencil className="size-3" />
+        </Popover.Trigger>
+        <Popover.Portal>
+          <Popover.Positioner sideOffset={6}>
+            <Popover.Popup className="z-50 w-64 rounded-xl border border-border bg-popover p-3 shadow-lg">
+              <StyleOverrideForm
+                label={preset.label}
+                initial={override ?? {}}
+                onSave={(patch) => {
+                  onSaveOverride(patch);
+                  setEditing(false);
+                }}
+                onReset={() => {
+                  onResetOverride();
+                  setEditing(false);
+                }}
+              />
+            </Popover.Popup>
+          </Popover.Positioner>
+        </Popover.Portal>
+      </Popover.Root>
+    </div>
+  );
+}
+
+function StyleOverrideForm({
+  label,
+  initial,
+  onSave,
+  onReset,
+}: {
+  label: string;
+  initial: StyleOverride;
+  onSave: (patch: StyleOverride) => void;
+  onReset: () => void;
+}) {
+  const [fontFamily, setFontFamily] = useState(initial.fontFamily ?? "");
+  const [fontSize, setFontSize] = useState(
+    (initial.fontSize ?? "").replace(/px$/, ""),
+  );
+  const [color, setColor] = useState(initial.color ?? "");
+  return (
+    <div className="grid gap-3 text-xs">
+      <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
+        Modify {label}
+      </p>
+      <label className="grid gap-1">
+        <span className="font-medium text-foreground">Font</span>
+        <input
+          value={fontFamily}
+          onChange={(e) => setFontFamily(e.target.value)}
+          placeholder="Any CSS font-family"
+          className="h-8 rounded-md border border-input bg-background px-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30"
+        />
+      </label>
+      <label className="grid gap-1">
+        <span className="font-medium text-foreground">Size (px)</span>
+        <input
+          value={fontSize}
+          onChange={(e) => setFontSize(e.target.value)}
+          placeholder="e.g. 18"
+          inputMode="decimal"
+          className="h-8 rounded-md border border-input bg-background px-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30"
+        />
+      </label>
+      <label className="grid gap-1">
+        <span className="font-medium text-foreground">Color</span>
+        <input
+          type="color"
+          value={color || "#000000"}
+          onChange={(e) => setColor(e.target.value)}
+          className="h-8 w-full cursor-pointer rounded-md border border-input bg-background"
+        />
+      </label>
+      <div className="mt-1 flex items-center justify-between gap-2">
+        <button
+          type="button"
+          onClick={onReset}
+          className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-muted-foreground transition hover:bg-muted hover:text-foreground"
+        >
+          <RotateCcw className="size-3" />
+          Reset
+        </button>
+        <button
+          type="button"
+          onClick={() =>
+            onSave({
+              fontFamily: fontFamily.trim() || undefined,
+              fontSize: fontSize.trim() ? `${fontSize.trim()}px` : undefined,
+              color: color || undefined,
+            })
+          }
+          className="inline-flex items-center gap-1 rounded-md bg-primary px-3 py-1 text-xs font-semibold text-primary-foreground transition hover:opacity-90"
+        >
+          <Check className="size-3" />
+          Save
+        </button>
+      </div>
+    </div>
   );
 }
 
@@ -1194,6 +1421,12 @@ const HIGHLIGHT_COLORS = [
   { label: "Grey", value: "#e5e7eb" },
 ];
 
+/**
+ * Typeable font-family combobox — user can start typing to filter
+ * the list, hit Enter to commit the typed value as a raw CSS
+ * font-family (so custom OS-installed fonts work without a preset),
+ * or click a match from the dropdown.
+ */
 function FontFamilyPicker({
   editor,
   current,
@@ -1202,9 +1435,35 @@ function FontFamilyPicker({
   current: string;
 }) {
   const [open, setOpen] = useState(false);
+  const [draft, setDraft] = useState("");
   const currentLabel =
-    FONT_FAMILIES.find((f) => f.value === current)?.label ?? "Custom";
-  const grouped = FONT_FAMILIES.reduce<Record<string, typeof FONT_FAMILIES>>(
+    FONT_FAMILIES.find((f) => f.value === current)?.label ??
+    (current ? current.split(",")[0].replace(/["']/g, "") : "Default");
+
+  // Sync the input's shown value with the selection whenever the
+  // popup is closed; while open we let the user's typing override.
+  useEffect(() => {
+    if (!open) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setDraft(currentLabel);
+    }
+  }, [currentLabel, open]);
+
+  const apply = (value: string) => {
+    if (!value || value === "Default") {
+      editor.chain().focus().unsetFontFamily().run();
+    } else {
+      editor.chain().focus().setFontFamily(value).run();
+    }
+  };
+
+  const filtered = draft
+    ? FONT_FAMILIES.filter((f) =>
+        f.label.toLowerCase().includes(draft.toLowerCase().trim()),
+      )
+    : FONT_FAMILIES;
+
+  const grouped = filtered.reduce<Record<string, typeof FONT_FAMILIES>>(
     (acc, f) => {
       const key = f.group ?? "General";
       if (!acc[key]) acc[key] = [];
@@ -1213,23 +1472,47 @@ function FontFamilyPicker({
     },
     {},
   );
+
   return (
     <Popover.Root open={open} onOpenChange={setOpen}>
-      <Popover.Trigger
-        className="inline-flex h-8 min-w-40 items-center gap-1 rounded-md border border-input bg-background px-2 text-sm text-muted-foreground transition hover:bg-muted"
-        title="Font family"
-      >
-        <span
-          className="truncate font-medium text-foreground"
+      <div className="relative inline-flex h-8 w-32 items-center rounded-md border border-input bg-background text-sm transition focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/30 sm:w-44">
+        <input
+          value={draft}
+          onFocus={() => setOpen(true)}
+          onChange={(e) => {
+            setDraft(e.target.value);
+            if (!open) setOpen(true);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              const match = FONT_FAMILIES.find(
+                (f) => f.label.toLowerCase() === draft.toLowerCase().trim(),
+              );
+              apply(match ? match.value : draft.trim());
+              setOpen(false);
+            }
+            if (e.key === "Escape") setOpen(false);
+          }}
+          placeholder="Font"
+          className="h-full w-full flex-1 rounded-md bg-transparent px-2 text-foreground outline-none placeholder:text-muted-foreground"
           style={current ? { fontFamily: current } : undefined}
+          aria-label="Font family"
+        />
+        <Popover.Trigger
+          onClick={(e) => {
+            e.preventDefault();
+            setOpen((v) => !v);
+          }}
+          className="inline-flex size-8 items-center justify-center rounded-md text-muted-foreground hover:text-foreground"
+          aria-label="Open font list"
         >
-          {currentLabel}
-        </span>
-        <ChevronDown className="ml-auto size-3.5 shrink-0" />
-      </Popover.Trigger>
+          <ChevronDown className="size-3.5" />
+        </Popover.Trigger>
+      </div>
       <Popover.Portal>
         <Popover.Positioner sideOffset={4} align="start">
-          <Popover.Popup className="z-50 max-h-96 w-64 overflow-y-auto rounded-lg border border-border bg-popover p-1 shadow-lg">
+          <Popover.Popup className="scrollbar-hide z-50 max-h-96 w-64 overflow-y-auto rounded-lg border border-border bg-popover p-1 shadow-lg">
             {Object.entries(grouped).map(([group, items]) => (
               <div key={group}>
                 <p className="px-2 pt-2 text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
@@ -1240,10 +1523,8 @@ function FontFamilyPicker({
                     key={f.label}
                     type="button"
                     onClick={() => {
-                      if (f.value === "")
-                        editor.chain().focus().unsetFontFamily().run();
-                      else
-                        editor.chain().focus().setFontFamily(f.value).run();
+                      apply(f.value);
+                      setDraft(f.label);
                       setOpen(false);
                     }}
                     className={cn(
@@ -1253,10 +1534,19 @@ function FontFamilyPicker({
                     style={f.value ? { fontFamily: f.value } : undefined}
                   >
                     {f.label}
+                    {current === f.value && (
+                      <Check className="ml-auto size-3.5 text-primary" />
+                    )}
                   </button>
                 ))}
               </div>
             ))}
+            {filtered.length === 0 && (
+              <p className="px-2 py-4 text-center text-xs text-muted-foreground">
+                No preset — press Enter to use{" "}
+                <span className="font-mono">{draft}</span>
+              </p>
+            )}
           </Popover.Popup>
         </Popover.Positioner>
       </Popover.Portal>
@@ -1264,6 +1554,11 @@ function FontFamilyPicker({
   );
 }
 
+/**
+ * Typeable font-size combo — accepts any number (Enter commits),
+ * or click a preset from the dropdown. Supports fractional sizes
+ * like 13.5. Blank input + Enter → clear (default).
+ */
 function FontSizePicker({
   editor,
   current,
@@ -1272,20 +1567,65 @@ function FontSizePicker({
   current: string;
 }) {
   const [open, setOpen] = useState(false);
-  const displayed = current || "14";
-  const displayedNumber = displayed.replace(/px$/, "");
+  const [draft, setDraft] = useState("");
+  const displayedNumber = (current || "14").replace(/px$/, "");
+  useEffect(() => {
+    if (!open) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setDraft(displayedNumber);
+    }
+  }, [displayedNumber, open]);
+  const commit = (raw: string) => {
+    const trimmed = raw.trim();
+    if (trimmed === "" || trimmed === "0") {
+      editor.chain().focus().unsetFontSize().run();
+      return;
+    }
+    const asNumber = Number.parseFloat(trimmed);
+    if (Number.isNaN(asNumber) || asNumber < 1) return;
+    editor
+      .chain()
+      .focus()
+      .setFontSize(`${Math.min(300, Math.max(1, asNumber))}px`)
+      .run();
+  };
   return (
     <Popover.Root open={open} onOpenChange={setOpen}>
-      <Popover.Trigger
-        className="inline-flex h-8 min-w-14 items-center gap-1 rounded-md border border-input bg-background px-2 text-sm text-muted-foreground transition hover:bg-muted"
-        title="Font size"
-      >
-        <span className="font-medium text-foreground">{displayedNumber}</span>
-        <ChevronDown className="ml-auto size-3.5" />
-      </Popover.Trigger>
+      <div className="relative inline-flex h-8 w-16 items-center rounded-md border border-input bg-background text-sm transition focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/30">
+        <input
+          value={draft}
+          onFocus={(e) => {
+            setOpen(true);
+            e.target.select();
+          }}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              commit(draft);
+              setOpen(false);
+            }
+            if (e.key === "Escape") setOpen(false);
+          }}
+          onBlur={() => commit(draft)}
+          inputMode="decimal"
+          className="h-full w-full rounded-md bg-transparent px-2 text-foreground outline-none"
+          aria-label="Font size"
+        />
+        <Popover.Trigger
+          onClick={(e) => {
+            e.preventDefault();
+            setOpen((v) => !v);
+          }}
+          className="inline-flex size-8 items-center justify-center rounded-md text-muted-foreground hover:text-foreground"
+          aria-label="Open size list"
+        >
+          <ChevronDown className="size-3.5" />
+        </Popover.Trigger>
+      </div>
       <Popover.Portal>
         <Popover.Positioner sideOffset={4} align="start">
-          <Popover.Popup className="z-50 max-h-80 w-24 overflow-y-auto rounded-lg border border-border bg-popover p-1 shadow-lg">
+          <Popover.Popup className="scrollbar-hide z-50 max-h-80 w-24 overflow-y-auto rounded-lg border border-border bg-popover p-1 shadow-lg">
             <button
               type="button"
               onClick={() => {
@@ -1305,6 +1645,7 @@ function FontSizePicker({
                 type="button"
                 onClick={() => {
                   editor.chain().focus().setFontSize(size).run();
+                  setDraft(size.replace(/px$/, ""));
                   setOpen(false);
                 }}
                 className={cn(
