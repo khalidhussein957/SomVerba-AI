@@ -17,11 +17,12 @@ function setupTest() {
 }
 
 describe("documents.list", () => {
-  test("requires auth", async () => {
+  test("returns [] silently for unauthenticated callers", async () => {
+    // Silent auth avoids a crash during the sign-out transition — the
+    // Convex client keeps the subscription open until the dashboard
+    // unmounts, and the auth cookie clears first.
     const t = setupTest();
-    await expect(t.query(api.documents.list, {})).rejects.toThrow(
-      /Not authenticated/,
-    );
+    expect(await t.query(api.documents.list, {})).toEqual([]);
   });
 
   test("returns only the caller's documents", async () => {

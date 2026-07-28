@@ -100,7 +100,13 @@ export const list = query({
   args: {},
   returns: v.array(summaryShape),
   handler: async (ctx) => {
-    const userId = await requireUser(ctx);
+    // Silent auth: return [] for unauthenticated callers so the
+    // dashboard doesn't throw during the sign-out transition (the
+    // Convex client keeps subscribing until it unmounts, and the
+    // auth cookie clears first). Matches the pattern used by
+    // outlines.list.
+    const userId = await getAuthUserId(ctx);
+    if (userId === null) return [];
     // Collect docs from every workspace the caller belongs to, plus any
     // still-unmigrated legacy docs owned directly. Cap total at 200 so
     // a runaway account can't blow up the response.

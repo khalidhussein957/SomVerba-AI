@@ -6,6 +6,7 @@ import { useMutation, useQuery } from "convex/react";
 import {
   ChevronsUpDown,
   CreditCard,
+  Loader2,
   LogOut,
   Settings,
   ShieldCheck,
@@ -18,6 +19,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useState } from "react";
 import { WorkspaceSwitcher } from "@/components/nav/workspace-switcher";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -156,6 +158,7 @@ function UserMenu({
   );
   const { isMobile } = useSidebar();
   const [signingOut, setSigningOut] = useState(false);
+  const [confirmOpen, setConfirmOpen] = useState(false);
 
   const onSignOut = async () => {
     setSigningOut(true);
@@ -166,9 +169,13 @@ function UserMenu({
         /* best-effort */
       }
       await signOut();
+      // Router.replace before the query subscriptions notice the auth
+      // clear — the dashboard's queries return [] / null for unauth
+      // now (documents.list etc), so we don't crash mid-transition.
       router.replace("/");
     } finally {
       setSigningOut(false);
+      setConfirmOpen(false);
     }
   };
 
@@ -264,15 +271,78 @@ function UserMenu({
             <DropdownMenuSeparator />
             <DropdownMenuItem
               variant="destructive"
-              onSelect={() => void onSignOut()}
+              onSelect={(e: Event) => {
+                // Keep the dropdown from closing before the confirm
+                // dialog paints; open the dialog instead.
+                e.preventDefault();
+                setConfirmOpen(true);
+              }}
               disabled={signingOut}
             >
               <LogOut />
-              <span>{signingOut ? "Signing out…" : "Sign out"}</span>
+              <span>Sign out</span>
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
       </SidebarMenuItem>
+      {confirmOpen && (
+        <SignOutDialog
+          name={name}
+          busy={signingOut}
+          onCancel={() => setConfirmOpen(false)}
+          onConfirm={onSignOut}
+        />
+      )}
     </SidebarMenu>
+  );
+}
+
+function SignOutDialog({
+  name,
+  busy,
+  onCancel,
+  onConfirm,
+}: {
+  name: string;
+  busy: boolean;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="sign-out-title"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !busy) onCancel();
+      }}
+    >
+      <div className="w-full max-w-sm rounded-2xl border border-border bg-card p-6 shadow-xl">
+        <p id="sign-out-title" className="text-lg font-semibold">
+          Sign out?
+        </p>
+        <p className="mt-2 text-sm text-muted-foreground">
+          You&apos;ll be signed out from this browser and any active browser
+          extension sessions
+          {name && name !== "Signed in" ? ` for ${name}` : ""}. You can
+          sign back in any time.
+        </p>
+        <div className="mt-6 flex justify-end gap-2">
+          <Button variant="outline" onClick={onCancel} disabled={busy}>
+            Stay signed in
+          </Button>
+          <Button
+            variant="destructive"
+            onClick={onConfirm}
+            disabled={busy}
+          >
+            {busy && <Loader2 className="size-4 animate-spin" />}
+            <LogOut className="size-4" />
+            {busy ? "Signing out…" : "Sign out"}
+          </Button>
+        </div>
+      </div>
+    </div>
   );
 }
