@@ -1435,19 +1435,14 @@ function FontFamilyPicker({
   current: string;
 }) {
   const [open, setOpen] = useState(false);
-  const [draft, setDraft] = useState("");
+  // `typing` is null when the user isn't actively editing the input.
+  // Displayed value derives from currentLabel in that case, so the
+  // field always shows the selected font on first paint / on close.
+  const [typing, setTyping] = useState<string | null>(null);
   const currentLabel =
     FONT_FAMILIES.find((f) => f.value === current)?.label ??
     (current ? current.split(",")[0].replace(/["']/g, "") : "Default");
-
-  // Sync the input's shown value with the selection whenever the
-  // popup is closed; while open we let the user's typing override.
-  useEffect(() => {
-    if (!open) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect
-      setDraft(currentLabel);
-    }
-  }, [currentLabel, open]);
+  const display = typing !== null ? typing : currentLabel;
 
   const apply = (value: string) => {
     if (!value || value === "Default") {
@@ -1457,9 +1452,9 @@ function FontFamilyPicker({
     }
   };
 
-  const filtered = draft
+  const filtered = typing
     ? FONT_FAMILIES.filter((f) =>
-        f.label.toLowerCase().includes(draft.toLowerCase().trim()),
+        f.label.toLowerCase().includes(typing.toLowerCase().trim()),
       )
     : FONT_FAMILIES;
 
@@ -1474,26 +1469,41 @@ function FontFamilyPicker({
   );
 
   return (
-    <Popover.Root open={open} onOpenChange={setOpen}>
+    <Popover.Root
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next);
+        if (!next) setTyping(null);
+      }}
+    >
       <div className="relative inline-flex h-8 w-32 items-center rounded-md border border-input bg-background text-sm transition focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/30 sm:w-44">
         <input
-          value={draft}
-          onFocus={() => setOpen(true)}
+          value={display}
+          onFocus={(e) => {
+            setOpen(true);
+            e.target.select();
+          }}
           onChange={(e) => {
-            setDraft(e.target.value);
+            setTyping(e.target.value);
             if (!open) setOpen(true);
           }}
           onKeyDown={(e) => {
             if (e.key === "Enter") {
               e.preventDefault();
+              const raw = typing ?? currentLabel;
               const match = FONT_FAMILIES.find(
-                (f) => f.label.toLowerCase() === draft.toLowerCase().trim(),
+                (f) => f.label.toLowerCase() === raw.toLowerCase().trim(),
               );
-              apply(match ? match.value : draft.trim());
+              apply(match ? match.value : raw.trim());
+              setTyping(null);
               setOpen(false);
             }
-            if (e.key === "Escape") setOpen(false);
+            if (e.key === "Escape") {
+              setTyping(null);
+              setOpen(false);
+            }
           }}
+          onBlur={() => setTyping(null)}
           placeholder="Font"
           className="h-full w-full flex-1 rounded-md bg-transparent px-2 text-foreground outline-none placeholder:text-muted-foreground"
           style={current ? { fontFamily: current } : undefined}
@@ -1524,7 +1534,7 @@ function FontFamilyPicker({
                     type="button"
                     onClick={() => {
                       apply(f.value);
-                      setDraft(f.label);
+                      setTyping(null);
                       setOpen(false);
                     }}
                     className={cn(
@@ -1544,7 +1554,7 @@ function FontFamilyPicker({
             {filtered.length === 0 && (
               <p className="px-2 py-4 text-center text-xs text-muted-foreground">
                 No preset — press Enter to use{" "}
-                <span className="font-mono">{draft}</span>
+                <span className="font-mono">{typing}</span>
               </p>
             )}
           </Popover.Popup>
@@ -1567,14 +1577,12 @@ function FontSizePicker({
   current: string;
 }) {
   const [open, setOpen] = useState(false);
-  const [draft, setDraft] = useState("");
+  // `typing` is null when the user isn't actively editing. Display
+  // derives from the current selection in that case so the input
+  // always shows the live font size on first paint / on close.
+  const [typing, setTyping] = useState<string | null>(null);
   const displayedNumber = (current || "14").replace(/px$/, "");
-  useEffect(() => {
-    if (!open) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect
-      setDraft(displayedNumber);
-    }
-  }, [displayedNumber, open]);
+  const display = typing !== null ? typing : displayedNumber;
   const commit = (raw: string) => {
     const trimmed = raw.trim();
     if (trimmed === "" || trimmed === "0") {
@@ -1590,24 +1598,37 @@ function FontSizePicker({
       .run();
   };
   return (
-    <Popover.Root open={open} onOpenChange={setOpen}>
+    <Popover.Root
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next);
+        if (!next) setTyping(null);
+      }}
+    >
       <div className="relative inline-flex h-8 w-16 items-center rounded-md border border-input bg-background text-sm transition focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/30">
         <input
-          value={draft}
+          value={display}
           onFocus={(e) => {
             setOpen(true);
             e.target.select();
           }}
-          onChange={(e) => setDraft(e.target.value)}
+          onChange={(e) => setTyping(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === "Enter") {
               e.preventDefault();
-              commit(draft);
+              commit(typing ?? displayedNumber);
+              setTyping(null);
               setOpen(false);
             }
-            if (e.key === "Escape") setOpen(false);
+            if (e.key === "Escape") {
+              setTyping(null);
+              setOpen(false);
+            }
           }}
-          onBlur={() => commit(draft)}
+          onBlur={() => {
+            if (typing !== null) commit(typing);
+            setTyping(null);
+          }}
           inputMode="decimal"
           className="h-full w-full rounded-md bg-transparent px-2 text-foreground outline-none"
           aria-label="Font size"
@@ -1645,7 +1666,7 @@ function FontSizePicker({
                 type="button"
                 onClick={() => {
                   editor.chain().focus().setFontSize(size).run();
-                  setDraft(size.replace(/px$/, ""));
+                  setTyping(null);
                   setOpen(false);
                 }}
                 className={cn(
