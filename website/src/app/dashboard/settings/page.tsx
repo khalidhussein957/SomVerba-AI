@@ -1,10 +1,22 @@
 "use client";
 
 import { api } from "@convex/_generated/api";
-import { useMutation, useQuery } from "convex/react";
-import { Loader2, Mail, Phone, Save, Sparkles, User } from "lucide-react";
+import { useConvex, useMutation, useQuery } from "convex/react";
+import {
+  Download,
+  Loader2,
+  Mail,
+  Phone,
+  Save,
+  ShieldAlert,
+  Sparkles,
+  Trash2,
+  User,
+} from "lucide-react";
+import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { toast } from "sonner";
+import { useAuthActions } from "@convex-dev/auth/react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -65,7 +77,160 @@ export default function SettingsPage() {
       </section>
 
       <WritingProfileSection />
+      <PrivacySection />
     </div>
+  );
+}
+
+/**
+ * Data export + account deletion controls. Both operations only
+ * touch the caller's own data. Deletion requires typing the account
+ * email as a manual guard.
+ */
+function PrivacySection() {
+  const convex = useConvex();
+  const user = useQuery(api.users.currentUser);
+  const deleteAccount = useMutation(api.privacy.deleteMyAccount);
+  const { signOut } = useAuthActions();
+  const router = useRouter();
+
+  const [exporting, setExporting] = useState(false);
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [typedEmail, setTypedEmail] = useState("");
+  const [deleting, setDeleting] = useState(false);
+
+  const onExport = async () => {
+    setExporting(true);
+    try {
+      const data = await convex.query(api.privacy.exportMyData, {});
+      if (data === null) {
+        toast.error("Not authenticated.");
+        return;
+      }
+      const blob = new Blob([JSON.stringify(data, null, 2)], {
+        type: "application/json",
+      });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `somverba-data-export-${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      toast.success("Export downloaded.");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Export failed.");
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const onDelete = async () => {
+    setDeleting(true);
+    try {
+      await deleteAccount({ emailConfirmation: typedEmail });
+      toast.success("Account deleted.");
+      await signOut();
+      router.replace("/");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Delete failed.");
+      setDeleting(false);
+    }
+  };
+
+  const matches =
+    typeof user?.email === "string" &&
+    typedEmail.trim().toLowerCase() === user.email.trim().toLowerCase();
+
+  return (
+    <section>
+      <div className="flex items-center gap-2">
+        <ShieldAlert className="size-4 text-destructive" />
+        <h2 className="text-lg font-semibold">Privacy & data</h2>
+      </div>
+      <p className="mt-1 text-sm text-muted-foreground">
+        Download everything the app has on you, or wipe your account
+        permanently.
+      </p>
+      <div className="mt-4 grid gap-3 rounded-2xl border border-border bg-card p-6 sm:grid-cols-2">
+        <div>
+          <p className="text-sm font-semibold">Export my data</p>
+          <p className="mt-1 text-xs text-muted-foreground">
+            Downloads a JSON file with your profile, documents, files
+            metadata, projects, invoices, and AI usage summary.
+          </p>
+          <Button
+            className="mt-3"
+            variant="outline"
+            onClick={() => void onExport()}
+            disabled={exporting}
+          >
+            {exporting ? (
+              <Loader2 className="size-4 animate-spin" />
+            ) : (
+              <Download className="size-4" />
+            )}
+            Download JSON
+          </Button>
+        </div>
+        <div>
+          <p className="text-sm font-semibold text-destructive">
+            Delete my account
+          </p>
+          <p className="mt-1 text-xs text-muted-foreground">
+            Every document, file, project, chat, and billing record is
+            permanently removed. Cancel any paid subscription first.
+          </p>
+          {!confirmOpen ? (
+            <Button
+              className="mt-3"
+              variant="outline"
+              onClick={() => setConfirmOpen(true)}
+            >
+              <Trash2 className="size-4" /> Start deletion
+            </Button>
+          ) : (
+            <div className="mt-3 grid gap-2">
+              <Label className="text-xs">
+                Type <span className="font-mono">{user?.email ?? ""}</span> to
+                confirm
+              </Label>
+              <Input
+                value={typedEmail}
+                onChange={(e) => setTypedEmail(e.target.value)}
+                placeholder={user?.email ?? ""}
+                autoFocus
+              />
+              <div className="flex gap-2">
+                <Button
+                  variant="outline"
+                  onClick={() => {
+                    setConfirmOpen(false);
+                    setTypedEmail("");
+                  }}
+                  disabled={deleting}
+                >
+                  Cancel
+                </Button>
+                <Button
+                  variant="destructive"
+                  onClick={() => void onDelete()}
+                  disabled={!matches || deleting}
+                >
+                  {deleting ? (
+                    <Loader2 className="size-4 animate-spin" />
+                  ) : (
+                    <Trash2 className="size-4" />
+                  )}
+                  Delete permanently
+                </Button>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </section>
   );
 }
 

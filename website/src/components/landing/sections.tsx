@@ -394,6 +394,7 @@ export function LandingResearch() {
 // ─────────────────────────────────────────────────────────────
 type Tier = {
   name: string;
+  planKey: "free" | "pro" | "academic" | "team";
   price: string;
   period?: string;
   blurb: string;
@@ -402,20 +403,26 @@ type Tier = {
   features: string[];
 };
 
+// Keep these tiers in sync with `SEED_PLANS` in convex/plans.ts —
+// prices displayed here are the monthly USD figures used to seed the
+// `plans` table. Yearly saves ~2 months across every paid plan.
 const tiers: Tier[] = [
   {
     name: "Free",
+    planKey: "free",
     price: "$0",
     blurb: "For everyday writing.",
     cta: "Start free",
     features: [
       "Grammar, spelling &amp; clarity",
-      "Basic rewrite suggestions",
-      "Up to 20 documents",
+      "50 AI actions per month",
+      "5 documents · 25 MB file storage",
+      "20 research searches per month",
     ],
   },
   {
     name: "Pro",
+    planKey: "pro",
     price: "$12",
     period: "/ month",
     blurb: "For advanced writing &amp; tone control.",
@@ -423,22 +430,40 @@ const tiers: Tier[] = [
     featured: true,
     features: [
       "Everything in Free",
-      "Advanced rewrite &amp; tone",
-      "Unlimited documents",
+      "500 standard + 200 premium AI actions",
+      "100 documents · 500 MB file storage",
+      "500 research searches per month",
       "Priority support",
     ],
   },
   {
     name: "Academic",
-    price: "$18",
+    planKey: "academic",
+    price: "$25",
     period: "/ month",
     blurb: "For research &amp; study.",
     cta: "Start Academic",
     features: [
       "Everything in Pro",
-      "Academic research &amp; citations",
-      "PDF summaries",
-      "Bibliography manager",
+      "2,000 standard + 800 premium AI actions",
+      "500 documents · 2 GB file storage",
+      "2,000 research searches · citation manager",
+      "Academic project intelligence",
+    ],
+  },
+  {
+    name: "Team",
+    planKey: "team",
+    price: "$50",
+    period: "/ month",
+    blurb: "For collaborating groups.",
+    cta: "Start Team",
+    features: [
+      "Everything in Academic",
+      "5,000 standard + 2,000 premium AI actions",
+      "Unlimited documents · 10 GB storage",
+      "Unlimited research searches",
+      "Shared workspace + admin controls",
     ],
   },
 ];
@@ -458,9 +483,17 @@ export function LandingPricing() {
         />
       </AnimatedContainer>
 
-      <div className="mx-auto mt-14 grid max-w-5xl gap-5 lg:grid-cols-3">
+      <div className="mx-auto mt-14 grid max-w-5xl gap-5 md:grid-cols-2 lg:grid-cols-4">
         {tiers.map((tier, index) => {
           const featured = !!tier.featured;
+          // Free plan doesn't need a plan-selection cookie — it drops
+          // the user straight into the dashboard after sign-up. Paid
+          // plans forward the plan key so the post-auth flow can pick
+          // it up and start a SNAP checkout automatically.
+          const signupHref =
+            tier.planKey === "free"
+              ? "/auth/sign-up"
+              : `/auth/sign-up?plan=${tier.planKey}&interval=month`;
           return (
             <AnimatedContainer
               key={tier.name}
@@ -487,7 +520,7 @@ export function LandingPricing() {
                 )}
               </p>
               <Link
-                href="/auth/sign-up"
+                href={signupHref}
                 className={
                   featured
                     ? "mt-8 block rounded-lg bg-primary py-3 text-center text-sm font-semibold text-primary-foreground hover:opacity-90"

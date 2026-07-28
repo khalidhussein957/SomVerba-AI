@@ -28,6 +28,11 @@ const SEED_PLANS = [
     smallModel: "openrouter/google/gemini-2.5-flash-lite",
     largeModel: "openrouter/google/gemini-2.5-flash",
     allowedIntents: ["improve", "fix", "shorten", "tone", "chat"],
+    // Phase 7 resource caps. undefined = unlimited.
+    maxDocuments: 5,
+    maxFileStorageMb: 25,
+    monthlyResearchQueries: 20,
+    // Free plans skip SNAP entirely; no price / no priceId.
   },
   {
     key: "pro",
@@ -50,6 +55,14 @@ const SEED_PLANS = [
       "outline",
       "chat",
     ],
+    maxDocuments: 100,
+    maxFileStorageMb: 500,
+    monthlyResearchQueries: 500,
+    // Prices default to $12/mo, $120/yr (2 months free). Admins can
+    // adjust via /admin/subscriptions. snapPriceId* stays undefined
+    // until the operator pastes their SNAP-dashboard price ids.
+    priceMonthlyCents: 1200,
+    priceYearlyCents: 12000,
   },
   {
     key: "academic",
@@ -72,6 +85,38 @@ const SEED_PLANS = [
       "outline",
       "chat",
     ],
+    maxDocuments: 500,
+    maxFileStorageMb: 2000,
+    monthlyResearchQueries: 2000,
+    priceMonthlyCents: 2500,
+    priceYearlyCents: 25000,
+  },
+  {
+    key: "team",
+    displayName: "Team",
+    monthlyQuotaSmall: 5000,
+    monthlyQuotaLarge: 2000,
+    maxInputChars: 12000,
+    smallThresholdChars: 1000,
+    smallModel: "gemini-2.5-flash",
+    largeModel: "gemini-2.5-pro",
+    allowedIntents: [
+      "improve",
+      "fix",
+      "shorten",
+      "expand",
+      "tone",
+      "rewrite",
+      "ask",
+      "continue",
+      "outline",
+      "chat",
+    ],
+    maxDocuments: undefined,
+    maxFileStorageMb: 10000,
+    monthlyResearchQueries: undefined,
+    priceMonthlyCents: 5000,
+    priceYearlyCents: 50000,
   },
 ] as const;
 
@@ -87,6 +132,13 @@ const planShape = v.object({
   smallModel: v.string(),
   largeModel: v.string(),
   allowedIntents: v.array(v.string()),
+  maxDocuments: v.optional(v.number()),
+  maxFileStorageMb: v.optional(v.number()),
+  monthlyResearchQueries: v.optional(v.number()),
+  priceMonthlyCents: v.optional(v.number()),
+  priceYearlyCents: v.optional(v.number()),
+  snapPriceIdMonthly: v.optional(v.string()),
+  snapPriceIdYearly: v.optional(v.string()),
 });
 
 /**
@@ -109,6 +161,41 @@ export const seedDefaults = mutation({
           allowedIntents: [...plan.allowedIntents],
         });
         inserted++;
+      } else {
+        // Backfill new Phase-7 fields on plans that were seeded before
+        // this migration. Existing quotas / models / intents are left
+        // untouched so admin edits are preserved.
+        const patch: Record<string, unknown> = {};
+        if (existing.maxDocuments === undefined && "maxDocuments" in plan) {
+          patch.maxDocuments = plan.maxDocuments;
+        }
+        if (
+          existing.maxFileStorageMb === undefined &&
+          "maxFileStorageMb" in plan
+        ) {
+          patch.maxFileStorageMb = plan.maxFileStorageMb;
+        }
+        if (
+          existing.monthlyResearchQueries === undefined &&
+          "monthlyResearchQueries" in plan
+        ) {
+          patch.monthlyResearchQueries = plan.monthlyResearchQueries;
+        }
+        if (
+          existing.priceMonthlyCents === undefined &&
+          "priceMonthlyCents" in plan
+        ) {
+          patch.priceMonthlyCents = plan.priceMonthlyCents;
+        }
+        if (
+          existing.priceYearlyCents === undefined &&
+          "priceYearlyCents" in plan
+        ) {
+          patch.priceYearlyCents = plan.priceYearlyCents;
+        }
+        if (Object.keys(patch).length > 0) {
+          await ctx.db.patch(existing._id, patch);
+        }
       }
     }
     return { inserted };

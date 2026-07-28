@@ -22,22 +22,68 @@ const ALL_INTENTS = [
   "outline",
 ] as const;
 
+function formatCentsUsd(cents: number): string {
+  return new Intl.NumberFormat("en-US", {
+    style: "currency",
+    currency: "USD",
+    maximumFractionDigits: 2,
+  }).format(cents / 100);
+}
+
 export default function AdminSubscriptionsPage() {
   const plans = useQuery(api.admin.listPlans);
+  const subscribers = useQuery(api.admin.listSubscribers);
+  const revenue = useQuery(api.admin.revenueSummary);
+  const events = useQuery(api.admin.recentBillingEvents);
   const seed = useMutation(api.plans.seedDefaults);
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-8">
       <div>
         <p className="text-xs font-semibold uppercase tracking-[0.24em] text-primary">
           Subscriptions
         </p>
         <h1 className="mt-3 text-3xl font-semibold tracking-tight sm:text-4xl">
-          Plans & pricing
+          Plans, pricing & revenue
         </h1>
         <p className="mt-2 text-sm text-muted-foreground">
-          Adjust quotas, model routing, and allowed intents per plan. Changes
-          take effect immediately.
+          Adjust quotas, model routing, prices, and SNAP price ids. Track paying
+          subscribers and monthly revenue.
+        </p>
+      </div>
+
+      {revenue !== undefined && (
+        <div className="grid gap-3 sm:grid-cols-4">
+          <RevenueCard
+            label="This month"
+            value={formatCentsUsd(revenue.thisMonthCents)}
+          />
+          <RevenueCard
+            label="Last month"
+            value={formatCentsUsd(revenue.lastMonthCents)}
+          />
+          <RevenueCard
+            label="MRR (est.)"
+            value={formatCentsUsd(revenue.monthlyRecurringRevenueCents)}
+          />
+          <RevenueCard
+            label="Active subscribers"
+            value={revenue.activeSubscribers.toLocaleString()}
+          />
+        </div>
+      )}
+
+      {subscribers && subscribers.length > 0 && (
+        <SubscribersTable rows={subscribers} />
+      )}
+
+      {events && events.length > 0 && <EventsTable rows={events} />}
+
+      <div>
+        <h2 className="text-xl font-semibold tracking-tight">Plan configuration</h2>
+        <p className="mt-1 text-sm text-muted-foreground">
+          Quotas, models, pricing, and SNAP price bindings. Changes take effect
+          on the next request.
         </p>
       </div>
 
@@ -71,6 +117,173 @@ export default function AdminSubscriptionsPage() {
   );
 }
 
+function RevenueCard({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="rounded-2xl border border-border bg-card p-4">
+      <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
+        {label}
+      </p>
+      <p className="mt-2 text-2xl font-semibold tracking-tight">{value}</p>
+    </div>
+  );
+}
+
+function SubscribersTable({
+  rows,
+}: {
+  rows: {
+    _id: string;
+    email: string | null;
+    planKey: string;
+    status?: string;
+    interval?: "month" | "year";
+    currentPeriodEnd?: number;
+    cancelAtPeriodEnd?: boolean;
+    since: number;
+  }[];
+}) {
+  return (
+    <div className="overflow-hidden rounded-2xl border border-border bg-card">
+      <div className="border-b border-border px-4 py-3">
+        <p className="text-sm font-semibold">Paying subscribers</p>
+      </div>
+      <table className="w-full text-xs">
+        <thead className="bg-muted/50 text-muted-foreground">
+          <tr>
+            <Th>Email</Th>
+            <Th>Plan</Th>
+            <Th>Status</Th>
+            <Th>Interval</Th>
+            <Th>Renews</Th>
+            <Th>Started</Th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r) => (
+            <tr key={r._id} className="border-t border-border">
+              <Td className="font-mono">{r.email ?? "—"}</Td>
+              <Td className="font-semibold">{r.planKey}</Td>
+              <Td>
+                <span
+                  className={
+                    r.status === "active" || r.status === "trialing"
+                      ? "rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-semibold text-primary"
+                      : r.status === "past_due"
+                        ? "rounded-full bg-destructive/10 px-2 py-0.5 text-[10px] font-semibold text-destructive"
+                        : "rounded-full bg-muted px-2 py-0.5 text-[10px] font-semibold text-muted-foreground"
+                  }
+                >
+                  {r.status ?? "—"}
+                  {r.cancelAtPeriodEnd ? " · cancelling" : ""}
+                </span>
+              </Td>
+              <Td>{r.interval ?? "—"}</Td>
+              <Td>
+                {r.currentPeriodEnd
+                  ? new Date(r.currentPeriodEnd).toLocaleDateString()
+                  : "—"}
+              </Td>
+              <Td>{new Date(r.since).toLocaleDateString()}</Td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function EventsTable({
+  rows,
+}: {
+  rows: {
+    _id: string;
+    _creationTime: number;
+    type: string;
+    livemode: boolean;
+    processedAt?: number;
+    errorMessage?: string;
+    email: string | null;
+  }[];
+}) {
+  return (
+    <div className="overflow-hidden rounded-2xl border border-border bg-card">
+      <div className="border-b border-border px-4 py-3">
+        <p className="text-sm font-semibold">Recent SNAP webhook events</p>
+      </div>
+      <table className="w-full text-xs">
+        <thead className="bg-muted/50 text-muted-foreground">
+          <tr>
+            <Th>Received</Th>
+            <Th>Type</Th>
+            <Th>Mode</Th>
+            <Th>Email</Th>
+            <Th>Status</Th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r) => (
+            <tr key={r._id} className="border-t border-border">
+              <Td>{new Date(r._creationTime).toLocaleString()}</Td>
+              <Td className="font-mono">{r.type}</Td>
+              <Td>
+                <span
+                  className={
+                    r.livemode
+                      ? "rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-semibold text-primary"
+                      : "rounded-full bg-muted px-2 py-0.5 text-[10px] font-semibold text-muted-foreground"
+                  }
+                >
+                  {r.livemode ? "live" : "test"}
+                </span>
+              </Td>
+              <Td className="font-mono">{r.email ?? "—"}</Td>
+              <Td className={r.errorMessage ? "text-destructive" : ""}>
+                {r.errorMessage ??
+                  (r.processedAt ? "processed" : "queued")}
+              </Td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function Th({ children }: { children: React.ReactNode }) {
+  return (
+    <th className="px-4 py-2 text-left text-[10px] font-semibold uppercase tracking-[0.14em]">
+      {children}
+    </th>
+  );
+}
+
+function Td({
+  children,
+  className,
+}: {
+  children: React.ReactNode;
+  className?: string;
+}) {
+  return <td className={`px-4 py-2 ${className ?? ""}`}>{children}</td>;
+}
+
+function optStr(n: number | undefined): string {
+  return n === undefined ? "" : String(n);
+}
+
+function parseNullableNumber(s: string): number | null | undefined {
+  const trimmed = s.trim();
+  if (trimmed.length === 0) return null;
+  const n = Number(trimmed);
+  if (Number.isNaN(n)) return undefined;
+  return n;
+}
+
+function parseNullableString(s: string): string | null {
+  const trimmed = s.trim();
+  return trimmed.length === 0 ? null : trimmed;
+}
+
 function PlanRow({ plan }: { plan: Doc<"plans"> }) {
   const update = useMutation(api.admin.updatePlan);
   const [saving, setSaving] = useState(false);
@@ -84,6 +297,25 @@ function PlanRow({ plan }: { plan: Doc<"plans"> }) {
   const [largeModel, setLargeModel] = useState(plan.largeModel);
   const [intents, setIntents] = useState<string[]>(plan.allowedIntents);
 
+  // Phase 7 resource + billing knobs.
+  const [maxDocs, setMaxDocs] = useState(optStr(plan.maxDocuments));
+  const [maxStorage, setMaxStorage] = useState(optStr(plan.maxFileStorageMb));
+  const [researchCap, setResearchCap] = useState(
+    optStr(plan.monthlyResearchQueries),
+  );
+  const [priceMonthly, setPriceMonthly] = useState(
+    optStr(plan.priceMonthlyCents),
+  );
+  const [priceYearly, setPriceYearly] = useState(
+    optStr(plan.priceYearlyCents),
+  );
+  const [snapIdMonthly, setSnapIdMonthly] = useState(
+    plan.snapPriceIdMonthly ?? "",
+  );
+  const [snapIdYearly, setSnapIdYearly] = useState(
+    plan.snapPriceIdYearly ?? "",
+  );
+
   const dirty = useMemo(
     () =>
       displayName !== plan.displayName ||
@@ -93,7 +325,14 @@ function PlanRow({ plan }: { plan: Doc<"plans"> }) {
       Number(threshold) !== plan.smallThresholdChars ||
       smallModel !== plan.smallModel ||
       largeModel !== plan.largeModel ||
-      intents.join(",") !== plan.allowedIntents.join(","),
+      intents.join(",") !== plan.allowedIntents.join(",") ||
+      maxDocs !== optStr(plan.maxDocuments) ||
+      maxStorage !== optStr(plan.maxFileStorageMb) ||
+      researchCap !== optStr(plan.monthlyResearchQueries) ||
+      priceMonthly !== optStr(plan.priceMonthlyCents) ||
+      priceYearly !== optStr(plan.priceYearlyCents) ||
+      snapIdMonthly !== (plan.snapPriceIdMonthly ?? "") ||
+      snapIdYearly !== (plan.snapPriceIdYearly ?? ""),
     [
       plan,
       displayName,
@@ -104,6 +343,13 @@ function PlanRow({ plan }: { plan: Doc<"plans"> }) {
       smallModel,
       largeModel,
       intents,
+      maxDocs,
+      maxStorage,
+      researchCap,
+      priceMonthly,
+      priceYearly,
+      snapIdMonthly,
+      snapIdYearly,
     ],
   );
 
@@ -121,6 +367,13 @@ function PlanRow({ plan }: { plan: Doc<"plans"> }) {
           smallModel,
           largeModel,
           allowedIntents: intents,
+          maxDocuments: parseNullableNumber(maxDocs),
+          maxFileStorageMb: parseNullableNumber(maxStorage),
+          monthlyResearchQueries: parseNullableNumber(researchCap),
+          priceMonthlyCents: parseNullableNumber(priceMonthly),
+          priceYearlyCents: parseNullableNumber(priceYearly),
+          snapPriceIdMonthly: parseNullableString(snapIdMonthly),
+          snapPriceIdYearly: parseNullableString(snapIdYearly),
         },
       });
       toast.success(`${displayName} plan updated.`);
@@ -196,6 +449,50 @@ function PlanRow({ plan }: { plan: Doc<"plans"> }) {
           value={monthlyQuotaLarge}
           onChange={setLarge}
           hint="Set to 0 to disable the premium tier for this plan"
+        />
+        <PlanField
+          label="Max documents"
+          value={maxDocs}
+          onChange={setMaxDocs}
+          hint="Blank = unlimited"
+        />
+        <PlanField
+          label="Max file storage (MB)"
+          value={maxStorage}
+          onChange={setMaxStorage}
+          hint="Blank = unlimited"
+        />
+        <PlanField
+          label="Monthly research searches"
+          value={researchCap}
+          onChange={setResearchCap}
+          hint="Blank = unlimited"
+        />
+        <PlanField
+          label="Monthly price (cents)"
+          value={priceMonthly}
+          onChange={setPriceMonthly}
+          hint="1200 = $12/mo. Blank = free."
+        />
+        <PlanField
+          label="Yearly price (cents)"
+          value={priceYearly}
+          onChange={setPriceYearly}
+          hint="12000 = $120/yr. Blank = no yearly option."
+        />
+        <PlanField
+          label="SNAP price id (monthly)"
+          value={snapIdMonthly}
+          onChange={setSnapIdMonthly}
+          type="text"
+          hint="From SNAP dashboard. Required for checkout."
+        />
+        <PlanField
+          label="SNAP price id (yearly)"
+          value={snapIdYearly}
+          onChange={setSnapIdYearly}
+          type="text"
+          hint="From SNAP dashboard. Required for yearly checkout."
         />
       </div>
 

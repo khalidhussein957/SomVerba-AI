@@ -28,6 +28,10 @@ import { Separator } from "@/components/ui/separator";
 import { getCountry } from "@/lib/countries";
 import { toastFirstError } from "@/lib/form";
 import {
+  readPendingPlanFromQuery,
+  stashPendingPlan,
+} from "@/lib/pending-plan";
+import {
   signInSchema,
   signUpSchema,
   type SignInValues,
@@ -126,7 +130,22 @@ function PasswordField({
 export function AuthForm({ mode }: AuthFormProps) {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const redirectTo = safeRedirect(searchParams.get("redirect"));
+  // If the caller arrived from a landing "Start Pro / Academic / Team"
+  // link, capture the plan intent into sessionStorage now so the
+  // dashboard subscription page can pick it up after auth completes.
+  // Read once and stash immediately — the query params on this page
+  // may be dropped on redirect.
+  const pendingFromQuery = readPendingPlanFromQuery(searchParams);
+  if (pendingFromQuery !== null) {
+    stashPendingPlan(pendingFromQuery);
+  }
+  const defaultRedirect = pendingFromQuery
+    ? `/dashboard/subscription?checkout=${pendingFromQuery.planKey}&interval=${pendingFromQuery.interval}`
+    : DEFAULT_REDIRECT;
+  const redirectTo =
+    safeRedirect(searchParams.get("redirect")) === DEFAULT_REDIRECT
+      ? defaultRedirect
+      : safeRedirect(searchParams.get("redirect"));
   const { signIn } = useAuthActions();
   const convex = useConvex();
   const isSignUp = mode === "sign-up";

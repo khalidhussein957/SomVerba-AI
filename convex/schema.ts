@@ -38,8 +38,13 @@ export default defineSchema({
   // Admin-editable plan configuration. Nothing about pricing/quotas/models
   // is hard-coded in application source — seed defaults land in this
   // table on first run and admins edit rows via /admin.
+  //
+  // Phase 7 added the resource quotas (documents / files / research) and
+  // the SNAP price binding fields. All Phase-7 fields are optional so
+  // pre-existing plan rows keep validating; the enforcement path falls
+  // back to unlimited when a field is unset.
   plans: defineTable({
-    key: v.string(), // "free" | "pro" | "academic"
+    key: v.string(), // "free" | "pro" | "academic" | "team"
     displayName: v.string(),
     monthlyQuotaSmall: v.number(), // fast/cheap actions per month
     monthlyQuotaLarge: v.number(), // premium actions per month (0 = disabled)
@@ -48,14 +53,96 @@ export default defineSchema({
     smallModel: v.string(), // e.g. "gemini-2.5-flash"
     largeModel: v.string(), // e.g. "gemini-2.5-pro"
     allowedIntents: v.array(v.string()),
+
+    // Resource quotas (Phase 7). undefined = unlimited.
+    maxDocuments: v.optional(v.number()),
+    maxFileStorageMb: v.optional(v.number()),
+    monthlyResearchQueries: v.optional(v.number()),
+    // Pricing surface (Phase 7). Prices are USD, minor units (cents).
+    priceMonthlyCents: v.optional(v.number()),
+    priceYearlyCents: v.optional(v.number()),
+    // SNAP price ids (from the merchant dashboard). undefined = the
+    // plan is free / doesn't need checkout.
+    snapPriceIdMonthly: v.optional(v.string()),
+    snapPriceIdYearly: v.optional(v.string()),
   }).index("by_key", ["key"]),
 
-  // Which plan a user is on. Absence of a row = "free".
+  // Which plan a user is on + full SNAP subscription state. Absence of
+  // a row = free. Phase 7 added the SNAP linkage + status columns; the
+  // legacy Phase-1 shape (planKey + since only) is preserved because
+  // all new fields are optional.
   userSubscriptions: defineTable({
     userId: v.id("users"),
     planKey: v.string(),
     since: v.number(),
-  }).index("by_user", ["userId"]),
+    // Snapshot of the SNAP subscription lifecycle. Kept in sync via
+    // webhook (billing/webhook.ts). Non-billed plans (free) leave
+    // these unset.
+    snapCustomerId: v.optional(v.string()),
+    snapSubscriptionId: v.optional(v.string()),
+    status: v.optional(
+      v.union(
+        v.literal("incomplete"),
+        v.literal("incomplete_expired"),
+        v.literal("trialing"),
+        v.literal("active"),
+        v.literal("past_due"),
+        v.literal("canceled"),
+      ),
+    ),
+    interval: v.optional(v.union(v.literal("month"), v.literal("year"))),
+    currentPeriodEnd: v.optional(v.number()), // unix ms
+    cancelAtPeriodEnd: v.optional(v.boolean()),
+    trialEndsAt: v.optional(v.number()),
+    // Kept so the UI can link to the hosted invoice when a fresh sub
+    // is created in `incomplete` state and needs payment to activate.
+    latestInvoiceId: v.optional(v.string()),
+    latestInvoiceUrl: v.optional(v.string()),
+  })
+    .index("by_user", ["userId"])
+    .index("by_snap_subscription", ["snapSubscriptionId"])
+    .index("by_snap_customer", ["snapCustomerId"]),
+
+  // Every processed SNAP webhook lands here for audit + idempotency.
+  // The unique constraint on `snapEventId` is enforced in application
+  // code by looking the id up on `by_event` before processing.
+  billingEvents: defineTable({
+    snapEventId: v.string(),
+    type: v.string(),
+    livemode: v.boolean(),
+    userId: v.optional(v.id("users")),
+    payload: v.string(), // JSON string
+    receivedAt: v.number(),
+    processedAt: v.optional(v.number()),
+    errorMessage: v.optional(v.string()),
+  })
+    .index("by_event", ["snapEventId"])
+    .index("by_user_and_time", ["userId", "receivedAt"])
+    .index("by_type", ["type"]),
+
+  // Invoice snapshots pushed in by the webhook. Retained separately
+  // from billingEvents so the "invoices" tab on /dashboard/subscription
+  // is a plain query rather than a scan across event payloads.
+  invoices: defineTable({
+    userId: v.id("users"),
+    snapInvoiceId: v.string(),
+    snapSubscriptionId: v.optional(v.string()),
+    amountCents: v.number(),
+    currency: v.string(), // "USD"
+    status: v.union(
+      v.literal("draft"),
+      v.literal("open"),
+      v.literal("paid"),
+      v.literal("void"),
+      v.literal("payment_failed"),
+    ),
+    hostedUrl: v.optional(v.string()),
+    paidAt: v.optional(v.number()),
+    dueAt: v.optional(v.number()),
+    updatedAt: v.number(),
+  })
+    .index("by_user_and_updated", ["userId", "updatedAt"])
+    .index("by_snap_invoice", ["snapInvoiceId"]),
 
   // Monthly usage counters per user, per tier. O(1) lookup by (user, month).
   usage: defineTable({

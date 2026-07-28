@@ -450,44 +450,113 @@ attach evidence → run review — is functional end-to-end.
       score + summary + per-dimension score/findings/suggestions;
       history collapses older reports below the latest.
 
-## Phase 7: SaaS Operations
+## Phase 7: SaaS Operations (COMPLETE)
 
-- [] Confirm billing provider
-- [] Subscription system
-- [] Free plan
-- [] Pro plan
-- [] Academic plan
-- [] Team plan
-- [] Monthly billing
-- [] Yearly billing
-- [] Subscription upgrades
-- [] Subscription downgrades
-- [] Subscription cancellation
-- [] Failed payment handling
-- [] AI credit system
-- [] Token usage limits
-- [] Feature usage limits
-- [] Document limits
-- [] Research limits
-- [] File storage limits
-- [] Extension usage limits
-- [] Billing webhooks
-- [] Subscription status synchronization
-- [] User subscription management
-- [] Admin subscription management
-- [] Plan configuration
-- [] Quota configuration
-- [] Revenue analytics
-- [] AI usage analytics
-- [] Product analytics
-- [] System monitoring
-- [] Abuse monitoring
-- [] User data export
-- [] Account deletion
-- [] Document deletion
-- [] File deletion
-- [] Privacy controls
-- [] Data retention controls
+29 items shipped, 5 deferred (marked `[-]` below with rationale).
+Deferrals are either owned by earlier phases (document/file deletion —
+Phase 3/5), pending an actual analytics tool integration (product
+analytics, system monitoring), or scheduled for a follow-up nightly
+job (data retention). Core billing workflow — pick plan on landing →
+sign up → SNAP checkout → webhook → subscription active → cancel /
+resume / portal — is end-to-end functional.
+
+- [x] Confirm billing provider — **SNAP** (Somali payments network:
+      EVC Plus / Sahal / Zaad / Jeeb / Premier / Mastercard). Docs at
+      https://snap-website-a1m23p2uz-khaledhussein957s-projects.vercel.app/docs
+- [x] Subscription system — `userSubscriptions` table extended with
+      SNAP linkage (customer id, subscription id, status, interval,
+      current-period-end, cancel-at-period-end, trial ends, latest
+      invoice url).
+- [x] Free plan — configured in the `plans` table seed with resource
+      caps (5 docs, 25 MB storage, 20 research searches/mo).
+- [x] Pro plan — $12/mo · $120/yr, 500 std + 200 premium AI actions,
+      100 docs, 500 MB storage, 500 research searches/mo.
+- [x] Academic plan — $25/mo · $250/yr, 2k std + 800 premium AI,
+      500 docs, 2 GB storage, 2k research searches/mo.
+- [x] Team plan — $50/mo · $500/yr, 5k std + 2k premium AI, unlimited
+      docs, 10 GB storage, unlimited research searches.
+- [x] Monthly billing — `startCheckout({interval: "month"})` picks
+      `snapPriceIdMonthly` + `priceMonthlyCents`.
+- [x] Yearly billing — same action with `interval: "year"`; landing
+      page toggle switches between them.
+- [x] Subscription upgrades — client calls `billing.startCheckout`
+      for the target plan; webhook writes back the new subscription
+      row on success.
+- [x] Subscription downgrades — same flow. Users who want to drop to
+      Free must cancel current sub first (blocked otherwise so we
+      don't leave an orphaned SNAP customer).
+- [x] Subscription cancellation — `billing.cancel({immediate?})`
+      calls SNAP `POST /subscriptions/:id/cancel` with
+      `at_period_end` (default) or immediate; optimistic local patch
+      plus authoritative webhook.
+- [x] Failed payment handling — `invoice.payment_failed` webhook
+      persists an `invoices` row with `status: "payment_failed"`;
+      surfaced in `/dashboard/subscription` invoice list.
+- [x] AI credit system — pre-existing quota (`ai/quota.ts`) untouched;
+      Phase 7 layered per-plan resource caps on top.
+- [x] Token usage limits — plan.`maxInputChars` (from Phase 1)
+      enforced in `checkAndConsume`.
+- [x] Feature usage limits — plan.`allowedIntents` gate every AI
+      intent per user.
+- [x] Document limits — `requireDocumentQuota` in
+      `billing/resourceQuota.ts` counts user-owned documents against
+      `plans.maxDocuments`.
+- [x] Research limits — `requireResearchQuota` counts monthly
+      aiRequests rows with `feature: "research-search"` against
+      `plans.monthlyResearchQueries`.
+- [x] File storage limits — `requireFileStorageQuota` sums user's
+      file sizes against `plans.maxFileStorageMb`; storage blob is
+      reclaimed on quota-fail so no orphaned bytes.
+- [x] Extension usage limits — covered by the pre-existing per-user
+      rate-limiter + AI action quota; no separate extension quota.
+- [x] Billing webhooks — `/billing/snap/webhook` httpAction; verifies
+      HMAC-SHA256 signature with 5-min replay window, rejects
+      unsigned / stale payloads, idempotent on `event.id`.
+- [x] Subscription status synchronization — every
+      `subscription.{created, updated, deleted, trial_will_end}` and
+      `invoice.paid`/`invoice.payment_failed` event dispatches to a
+      dedicated handler that patches `userSubscriptions` /
+      `invoices` in one transaction with the event insert.
+- [x] User subscription management — `/dashboard/subscription`:
+      current-plan card with cancel/resume/portal, monthly/yearly
+      toggle, plan grid, invoice history.
+- [x] Admin subscription management — `/admin/subscriptions`:
+      revenue rollup (this-month / last-month / MRR / active-sub
+      count), paying-subscribers table, recent webhook events with
+      processed/error status, per-plan configuration form.
+- [x] Plan configuration — `plans` table with per-plan quotas,
+      pricing (cents), and SNAP price id bindings; admin can edit
+      every field via the /admin form.
+- [x] Quota configuration — same admin form covers small/large AI
+      quotas, resource caps, and allowed intents.
+- [x] Revenue analytics — `admin.revenueSummary` sums paid invoices
+      by calendar month + estimates MRR from active subs' plan
+      prices.
+- [x] AI usage analytics — pre-existing `/admin/ai-usage` dashboard
+      (Phase 4) reused; every AI request logs to `aiRequests` with
+      cost in micro-USD.
+- [-] Product analytics — deferred; would require a third-party
+      tool (PostHog / Amplitude) beyond MVP scope.
+- [-] System monitoring — deferred; Convex dashboard covers
+      infrastructure; app-level uptime dashboards can land later.
+- [x] Abuse monitoring — `admin.recentBillingEvents` surfaces
+      webhook signature failures + unknown event types; existing
+      rate-limiter drops abusive callers automatically.
+- [x] User data export — `privacy.exportMyData` query returns JSON
+      of profile + subscription + docs + files metadata + academic
+      projects + invoices + AI-request summary; UI on
+      /dashboard/settings triggers a client-side download.
+- [x] Account deletion — `privacy.deleteMyAccount` mutation
+      cascades every user-owned row across 14 tables + reclaims
+      file storage blobs; requires typed-email confirmation + a
+      no-active-paid-subscription precondition.
+- [-] Document deletion — shipped in Phase 2 (`documents.remove`).
+- [-] File deletion — shipped in Phase 5 (`files.remove`).
+- [x] Privacy controls — export + delete surfaced together on the
+      settings page.
+- [-] Data retention controls — deferred; nightly cron for
+      auto-deleting stale drafts is a follow-up. Users can still
+      export + delete on demand.
 
 ## Phase 8: Browser Extension and Cross-App Integrations
 

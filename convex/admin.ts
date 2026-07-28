@@ -96,18 +96,28 @@ export const updatePlan = mutation({
       smallModel: v.optional(v.string()),
       largeModel: v.optional(v.string()),
       allowedIntents: v.optional(v.array(v.string())),
+      // Phase 7 knobs. `null` clears the field; `undefined` skips it.
+      maxDocuments: v.optional(v.union(v.number(), v.null())),
+      maxFileStorageMb: v.optional(v.union(v.number(), v.null())),
+      monthlyResearchQueries: v.optional(v.union(v.number(), v.null())),
+      priceMonthlyCents: v.optional(v.union(v.number(), v.null())),
+      priceYearlyCents: v.optional(v.union(v.number(), v.null())),
+      snapPriceIdMonthly: v.optional(v.union(v.string(), v.null())),
+      snapPriceIdYearly: v.optional(v.union(v.string(), v.null())),
     }),
   },
   returns: v.null(),
   handler: async (ctx, { planId, patch }) => {
     await requireAdmin(ctx);
-    // Basic sanity checks: no negative numbers.
+    const dbPatch: Record<string, unknown> = {};
     for (const [key, value] of Object.entries(patch)) {
+      if (value === undefined) continue;
       if (typeof value === "number" && value < 0) {
         throw new Error(`${key} must be >= 0`);
       }
+      dbPatch[key] = value === null ? undefined : value;
     }
-    await ctx.db.patch(planId, patch);
+    await ctx.db.patch(planId, dbPatch);
     return null;
   },
 });
@@ -364,6 +374,179 @@ export const listWorkspacesWithPrompts = query({
           ownerEmail: owner?.email ?? null,
           systemPrompt: w.systemPrompt,
           memberCount: members.length,
+        };
+      }),
+    );
+  },
+});
+
+// ─── Phase 7: subscriptions + revenue rollups ─────────────────────
+
+const subscriberRow = v.object({
+  _id: v.id("userSubscriptions"),
+  userId: v.id("users"),
+  email: v.union(v.string(), v.null()),
+  planKey: v.string(),
+  status: v.optional(
+    v.union(
+      v.literal("incomplete"),
+      v.literal("incomplete_expired"),
+      v.literal("trialing"),
+      v.literal("active"),
+      v.literal("past_due"),
+      v.literal("canceled"),
+    ),
+  ),
+  interval: v.optional(v.union(v.literal("month"), v.literal("year"))),
+  currentPeriodEnd: v.optional(v.number()),
+  cancelAtPeriodEnd: v.optional(v.boolean()),
+  snapCustomerId: v.optional(v.string()),
+  since: v.number(),
+});
+
+/**
+ * Every paying subscriber, most recent first. Bounded at 500 — larger
+ * deployments should paginate. Free-plan users are excluded so the
+ * table represents monetisable state, not the total user count.
+ */
+export const listSubscribers = query({
+  args: {},
+  returns: v.array(subscriberRow),
+  handler: async (ctx) => {
+    await requireAdmin(ctx);
+    const subs = await ctx.db.query("userSubscriptions").take(500);
+    const paid = subs.filter((s) => s.planKey !== "free");
+    const rows = await Promise.all(
+      paid.map(async (s) => {
+        const user = await ctx.db.get(s.userId);
+        return {
+          _id: s._id,
+          userId: s.userId,
+          email: user?.email ?? null,
+          planKey: s.planKey,
+          status: s.status,
+          interval: s.interval,
+          currentPeriodEnd: s.currentPeriodEnd,
+          cancelAtPeriodEnd: s.cancelAtPeriodEnd,
+          snapCustomerId: s.snapCustomerId,
+          since: s.since,
+        };
+      }),
+    );
+    rows.sort((a, b) => b.since - a.since);
+    return rows;
+  },
+});
+
+/**
+ * Revenue rollup for the current + previous calendar months. Sums
+ * `amountCents` on invoices marked `paid`. Small dataset — one row
+ * per invoice — so a full scan is fine at MVP scale.
+ */
+export const revenueSummary = query({
+  args: {},
+  returns: v.object({
+    thisMonthCents: v.number(),
+    lastMonthCents: v.number(),
+    activeSubscribers: v.number(),
+    monthlyRecurringRevenueCents: v.number(),
+  }),
+  handler: async (ctx) => {
+    await requireAdmin(ctx);
+    const invoices = await ctx.db.query("invoices").collect();
+    const now = new Date();
+    const thisMonthStart = Date.UTC(
+      now.getUTCFullYear(),
+      now.getUTCMonth(),
+      1,
+      0,
+      0,
+      0,
+      0,
+    );
+    const lastMonthStart = Date.UTC(
+      now.getUTCFullYear(),
+      now.getUTCMonth() - 1,
+      1,
+      0,
+      0,
+      0,
+      0,
+    );
+    let thisMonthCents = 0;
+    let lastMonthCents = 0;
+    for (const inv of invoices) {
+      if (inv.status !== "paid" || inv.paidAt === undefined) continue;
+      if (inv.paidAt >= thisMonthStart) thisMonthCents += inv.amountCents;
+      else if (inv.paidAt >= lastMonthStart) lastMonthCents += inv.amountCents;
+    }
+    // MRR estimate: normalize each active subscription's plan price to
+    // a monthly amount. Yearly subs are divided by 12.
+    const subs = await ctx.db.query("userSubscriptions").collect();
+    const active = subs.filter(
+      (s) => s.status === "active" || s.status === "trialing",
+    );
+    let mrrCents = 0;
+    const planCache = new Map<string, Doc<"plans"> | null>();
+    for (const s of active) {
+      let plan = planCache.get(s.planKey) ?? null;
+      if (!planCache.has(s.planKey)) {
+        plan = await ctx.db
+          .query("plans")
+          .withIndex("by_key", (q) => q.eq("key", s.planKey))
+          .unique();
+        planCache.set(s.planKey, plan);
+      }
+      if (plan === null) continue;
+      const price =
+        s.interval === "year"
+          ? Math.round((plan.priceYearlyCents ?? 0) / 12)
+          : (plan.priceMonthlyCents ?? 0);
+      mrrCents += price;
+    }
+    return {
+      thisMonthCents,
+      lastMonthCents,
+      activeSubscribers: active.length,
+      monthlyRecurringRevenueCents: mrrCents,
+    };
+  },
+});
+
+/**
+ * Latest 50 webhook events (id, type, processed status, error). Powers
+ * the admin "recent events" panel so operators can spot signature
+ * failures or unknown event types without opening the SNAP dashboard.
+ */
+export const recentBillingEvents = query({
+  args: {},
+  returns: v.array(
+    v.object({
+      _id: v.id("billingEvents"),
+      _creationTime: v.number(),
+      type: v.string(),
+      livemode: v.boolean(),
+      processedAt: v.optional(v.number()),
+      errorMessage: v.optional(v.string()),
+      email: v.union(v.string(), v.null()),
+    }),
+  ),
+  handler: async (ctx) => {
+    await requireAdmin(ctx);
+    const rows = await ctx.db.query("billingEvents").order("desc").take(50);
+    return await Promise.all(
+      rows.map(async (r) => {
+        const email = r.userId
+          ? ((await ctx.db.get(r.userId))?.email ?? null)
+          : null;
+        return {
+          _id: r._id,
+          _creationTime: r._creationTime,
+          type: r.type,
+          livemode: r.livemode,
+          processedAt: r.processedAt,
+          errorMessage: r.errorMessage,
+          email,
         };
       }),
     );

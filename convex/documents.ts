@@ -7,6 +7,7 @@ import {
   type MutationCtx,
   type QueryCtx,
 } from "./_generated/server";
+import { requireDocumentQuota } from "./billing/resourceQuota";
 import { deleteAllVersions, maybeAutoSnapshot } from "./versions";
 import {
   ensurePersonalWorkspace,
@@ -197,6 +198,8 @@ export const create = mutation({
       const personal = await ensurePersonalWorkspace(ctx, userId);
       workspaceId = personal._id;
     }
+    // Plan-scoped document cap.
+    await requireDocumentQuota(ctx, userId);
     const now = Date.now();
     return await ctx.db.insert("documents", {
       userId,

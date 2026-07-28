@@ -1,0 +1,399 @@
+import { getAuthUserId } from "@convex-dev/auth/server";
+import { v } from "convex/values";
+import { internal } from "./_generated/api";
+import type { Doc } from "./_generated/dataModel";
+import {
+  action,
+  internalMutation,
+  internalQuery,
+  mutation,
+  query,
+} from "./_generated/server";
+import {
+  cancelSubscription,
+  createCheckoutSession,
+  createPortalSession,
+  resumeSubscription,
+} from "./billing/snap";
+
+/**
+ * Public billing surface: checkout, cancel, resume, portal, and the
+ * queries backing /dashboard/subscription. Every action re-authenticates
+ * the caller against Convex auth *and* verifies the subscription row
+ * they're acting on belongs to them before touching SNAP.
+ *
+ * The free plan bypasses SNAP entirely — `switchToFree` is a plain
+ * mutation that patches userSubscriptions.planKey. Every paid plan
+ * requires a live SNAP subscription id which is written back by the
+ * webhook.
+ */
+
+const statusUnion = v.union(
+  v.literal("incomplete"),
+  v.literal("incomplete_expired"),
+  v.literal("trialing"),
+  v.literal("active"),
+  v.literal("past_due"),
+  v.literal("canceled"),
+);
+
+const intervalUnion = v.union(v.literal("month"), v.literal("year"));
+
+// ─── Queries ───────────────────────────────────────────────────────
+
+export const mySubscription = query({
+  args: {},
+  returns: v.union(
+    v.null(),
+    v.object({
+      planKey: v.string(),
+      planName: v.string(),
+      status: v.optional(statusUnion),
+      interval: v.optional(intervalUnion),
+      currentPeriodEnd: v.optional(v.number()),
+      cancelAtPeriodEnd: v.optional(v.boolean()),
+      trialEndsAt: v.optional(v.number()),
+      snapSubscriptionId: v.optional(v.string()),
+      hasSnapCustomer: v.boolean(),
+      latestInvoiceUrl: v.optional(v.string()),
+    }),
+  ),
+  handler: async (ctx) => {
+    const userId = await getAuthUserId(ctx);
+    if (userId === null) return null;
+    const sub = await ctx.db
+      .query("userSubscriptions")
+      .withIndex("by_user", (q) => q.eq("userId", userId))
+      .unique();
+    const planKey = sub?.planKey ?? "free";
+    const plan = await ctx.db
+      .query("plans")
+      .withIndex("by_key", (q) => q.eq("key", planKey))
+      .unique();
+    return {
+      planKey,
+      planName: plan?.displayName ?? planKey,
+      status: sub?.status,
+      interval: sub?.interval,
+      currentPeriodEnd: sub?.currentPeriodEnd,
+      cancelAtPeriodEnd: sub?.cancelAtPeriodEnd,
+      trialEndsAt: sub?.trialEndsAt,
+      snapSubscriptionId: sub?.snapSubscriptionId,
+      hasSnapCustomer: Boolean(sub?.snapCustomerId),
+      latestInvoiceUrl: sub?.latestInvoiceUrl,
+    };
+  },
+});
+
+export const myInvoices = query({
+  args: { limit: v.optional(v.number()) },
+  returns: v.array(
+    v.object({
+      _id: v.id("invoices"),
+      _creationTime: v.number(),
+      amountCents: v.number(),
+      currency: v.string(),
+      status: v.union(
+        v.literal("draft"),
+        v.literal("open"),
+        v.literal("paid"),
+        v.literal("void"),
+        v.literal("payment_failed"),
+      ),
+      hostedUrl: v.optional(v.string()),
+      paidAt: v.optional(v.number()),
+      dueAt: v.optional(v.number()),
+      updatedAt: v.number(),
+    }),
+  ),
+  handler: async (ctx, { limit }) => {
+    const userId = await getAuthUserId(ctx);
+    if (userId === null) return [];
+    const rows = await ctx.db
+      .query("invoices")
+      .withIndex("by_user_and_updated", (q) => q.eq("userId", userId))
+      .order("desc")
+      .take(Math.min(100, limit ?? 25));
+    return rows.map((r) => ({
+      _id: r._id,
+      _creationTime: r._creationTime,
+      amountCents: r.amountCents,
+      currency: r.currency,
+      status: r.status,
+      hostedUrl: r.hostedUrl,
+      paidAt: r.paidAt,
+      dueAt: r.dueAt,
+      updatedAt: r.updatedAt,
+    }));
+  },
+});
+
+// ─── Internal helpers used by actions ──────────────────────────────
+
+export const getUserSubForAction = internalQuery({
+  args: { userId: v.id("users") },
+  returns: v.union(
+    v.null(),
+    v.object({
+      _id: v.id("userSubscriptions"),
+      snapSubscriptionId: v.optional(v.string()),
+      snapCustomerId: v.optional(v.string()),
+      planKey: v.string(),
+    }),
+  ),
+  handler: async (ctx, { userId }) => {
+    const sub = await ctx.db
+      .query("userSubscriptions")
+      .withIndex("by_user", (q) => q.eq("userId", userId))
+      .unique();
+    if (sub === null) return null;
+    return {
+      _id: sub._id,
+      snapSubscriptionId: sub.snapSubscriptionId,
+      snapCustomerId: sub.snapCustomerId,
+      planKey: sub.planKey,
+    };
+  },
+});
+
+export const getPlanForAction = internalQuery({
+  args: { planKey: v.string() },
+  returns: v.union(
+    v.null(),
+    v.object({
+      key: v.string(),
+      displayName: v.string(),
+      snapPriceIdMonthly: v.optional(v.string()),
+      snapPriceIdYearly: v.optional(v.string()),
+      priceMonthlyCents: v.optional(v.number()),
+      priceYearlyCents: v.optional(v.number()),
+    }),
+  ),
+  handler: async (ctx, { planKey }) => {
+    const plan = await ctx.db
+      .query("plans")
+      .withIndex("by_key", (q) => q.eq("key", planKey))
+      .unique();
+    if (plan === null) return null;
+    return {
+      key: plan.key,
+      displayName: plan.displayName,
+      snapPriceIdMonthly: plan.snapPriceIdMonthly,
+      snapPriceIdYearly: plan.snapPriceIdYearly,
+      priceMonthlyCents: plan.priceMonthlyCents,
+      priceYearlyCents: plan.priceYearlyCents,
+    };
+  },
+});
+
+export const patchCancelIntent = internalMutation({
+  args: {
+    subscriptionId: v.id("userSubscriptions"),
+    cancelAtPeriodEnd: v.boolean(),
+  },
+  returns: v.null(),
+  handler: async (ctx, { subscriptionId, cancelAtPeriodEnd }) => {
+    await ctx.db.patch(subscriptionId, { cancelAtPeriodEnd });
+    return null;
+  },
+});
+
+// ─── Public mutations ──────────────────────────────────────────────
+
+/**
+ * Switch the caller to the free plan without hitting SNAP. If they
+ * already have a paid subscription, this does NOT cancel it — callers
+ * should hit `cancel` first. The webhook is authoritative for paid
+ * state anyway, so this mutation only affects the free path.
+ */
+export const switchToFree = mutation({
+  args: {},
+  returns: v.null(),
+  handler: async (ctx) => {
+    const userId = await getAuthUserId(ctx);
+    if (userId === null) throw new Error("Not authenticated");
+    const existing = await ctx.db
+      .query("userSubscriptions")
+      .withIndex("by_user", (q) => q.eq("userId", userId))
+      .unique();
+    if (existing === null) {
+      await ctx.db.insert("userSubscriptions", {
+        userId,
+        planKey: "free",
+        since: Date.now(),
+      });
+    } else if (
+      existing.planKey !== "free" &&
+      existing.snapSubscriptionId === undefined
+    ) {
+      // No paid SNAP subscription attached — safe to flip locally.
+      await ctx.db.patch(existing._id, { planKey: "free" });
+    }
+    return null;
+  },
+});
+
+// ─── Public actions ────────────────────────────────────────────────
+
+export const startCheckout = action({
+  args: {
+    planKey: v.string(),
+    interval: intervalUnion,
+    successUrl: v.string(),
+    cancelUrl: v.string(),
+  },
+  returns: v.object({
+    checkoutUrl: v.string(),
+    sessionId: v.string(),
+  }),
+  handler: async (ctx, { planKey, interval, successUrl, cancelUrl }) => {
+    const userId = await getAuthUserId(ctx);
+    if (userId === null) throw new Error("Not authenticated");
+    if (planKey === "free") {
+      throw new Error("Free plan does not require checkout");
+    }
+    const plan = await ctx.runQuery(internal.billing.getPlanForAction, {
+      planKey,
+    });
+    if (plan === null) throw new Error(`Unknown plan: ${planKey}`);
+    const priceCents =
+      interval === "month" ? plan.priceMonthlyCents : plan.priceYearlyCents;
+    if (priceCents === undefined || priceCents <= 0) {
+      throw new Error(
+        `Plan ${plan.displayName} has no price configured for ${interval}. Set priceMonthlyCents / priceYearlyCents in /admin/subscriptions.`,
+      );
+    }
+    const session = await createCheckoutSession({
+      amountCents: priceCents,
+      successUrl,
+      cancelUrl,
+      metadata: {
+        userId,
+        planKey: plan.key,
+        interval,
+      },
+      // Business-scoped idempotency: same user + plan + interval + hour
+      // window collapses accidental double-submits into one session.
+      idempotencyKey: `checkout:${userId}:${plan.key}:${interval}:${Math.floor(Date.now() / (60 * 60 * 1000))}`,
+    });
+    return { checkoutUrl: session.url, sessionId: session.id };
+  },
+});
+
+/**
+ * Cancel the caller's active subscription. Default is `atPeriodEnd`
+ * so the user keeps access until the current billing period ends —
+ * pass `immediate: true` to terminate right away.
+ */
+export const cancel = action({
+  args: { immediate: v.optional(v.boolean()) },
+  returns: v.null(),
+  handler: async (ctx, { immediate }) => {
+    const userId = await getAuthUserId(ctx);
+    if (userId === null) throw new Error("Not authenticated");
+    const sub = await ctx.runQuery(internal.billing.getUserSubForAction, {
+      userId,
+    });
+    if (sub === null || !sub.snapSubscriptionId) {
+      throw new Error("No paid subscription to cancel");
+    }
+    await cancelSubscription(sub.snapSubscriptionId, {
+      atPeriodEnd: !immediate,
+      idempotencyKey: `cancel:${sub.snapSubscriptionId}:${immediate ? "now" : "period"}`,
+    });
+    // Optimistic patch — the webhook will also fire.
+    await ctx.runMutation(internal.billing.patchCancelIntent, {
+      subscriptionId: sub._id,
+      cancelAtPeriodEnd: !immediate,
+    });
+    return null;
+  },
+});
+
+export const resume = action({
+  args: {},
+  returns: v.null(),
+  handler: async (ctx) => {
+    const userId = await getAuthUserId(ctx);
+    if (userId === null) throw new Error("Not authenticated");
+    const sub = await ctx.runQuery(internal.billing.getUserSubForAction, {
+      userId,
+    });
+    if (sub === null || !sub.snapSubscriptionId) {
+      throw new Error("No subscription to resume");
+    }
+    await resumeSubscription(sub.snapSubscriptionId, {
+      idempotencyKey: `resume:${sub.snapSubscriptionId}`,
+    });
+    await ctx.runMutation(internal.billing.patchCancelIntent, {
+      subscriptionId: sub._id,
+      cancelAtPeriodEnd: false,
+    });
+    return null;
+  },
+});
+
+export const openPortal = action({
+  args: { returnUrl: v.string() },
+  returns: v.object({ portalUrl: v.string() }),
+  handler: async (ctx, { returnUrl }) => {
+    const userId = await getAuthUserId(ctx);
+    if (userId === null) throw new Error("Not authenticated");
+    const sub = await ctx.runQuery(internal.billing.getUserSubForAction, {
+      userId,
+    });
+    if (sub === null || !sub.snapCustomerId) {
+      throw new Error("Complete a checkout first to enable the customer portal");
+    }
+    const session = await createPortalSession({
+      customerId: sub.snapCustomerId,
+      returnUrl,
+      expiresInSeconds: 60 * 60, // 1h
+    });
+    return { portalUrl: session.url };
+  },
+});
+
+// ─── Public plans query (for /dashboard/subscription plan cards) ───
+
+export const publicPlans = query({
+  args: {},
+  returns: v.array(
+    v.object({
+      _id: v.id("plans"),
+      key: v.string(),
+      displayName: v.string(),
+      monthlyQuotaSmall: v.number(),
+      monthlyQuotaLarge: v.number(),
+      maxInputChars: v.number(),
+      maxDocuments: v.optional(v.number()),
+      maxFileStorageMb: v.optional(v.number()),
+      monthlyResearchQueries: v.optional(v.number()),
+      priceMonthlyCents: v.optional(v.number()),
+      priceYearlyCents: v.optional(v.number()),
+      hasPaidCheckout: v.boolean(),
+      allowedIntents: v.array(v.string()),
+    }),
+  ),
+  handler: async (ctx) => {
+    const rows: Doc<"plans">[] = await ctx.db.query("plans").collect();
+    return rows.map((r) => ({
+      _id: r._id,
+      key: r.key,
+      displayName: r.displayName,
+      monthlyQuotaSmall: r.monthlyQuotaSmall,
+      monthlyQuotaLarge: r.monthlyQuotaLarge,
+      maxInputChars: r.maxInputChars,
+      maxDocuments: r.maxDocuments,
+      maxFileStorageMb: r.maxFileStorageMb,
+      monthlyResearchQueries: r.monthlyResearchQueries,
+      priceMonthlyCents: r.priceMonthlyCents,
+      priceYearlyCents: r.priceYearlyCents,
+      hasPaidCheckout:
+        (r.snapPriceIdMonthly !== undefined && r.snapPriceIdMonthly.length > 0) ||
+        (r.snapPriceIdYearly !== undefined && r.snapPriceIdYearly.length > 0) ||
+        ((r.priceMonthlyCents ?? 0) > 0 || (r.priceYearlyCents ?? 0) > 0),
+      allowedIntents: r.allowedIntents,
+    }));
+  },
+});
