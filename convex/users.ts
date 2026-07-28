@@ -66,6 +66,7 @@ export const myUsage = query({
       largeQuota: v.number(),
       maxInputChars: v.number(),
       monthYear: v.string(),
+      allowedIntents: v.array(v.string()),
     }),
   ),
   handler: async (ctx) => {
@@ -101,6 +102,7 @@ export const myUsage = query({
       largeQuota: plan.monthlyQuotaLarge,
       maxInputChars: plan.maxInputChars,
       monthYear,
+      allowedIntents: plan.allowedIntents,
     };
   },
 });

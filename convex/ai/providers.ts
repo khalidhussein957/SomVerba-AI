@@ -134,9 +134,11 @@ export function classifyProviderError(err: unknown): ProviderFailureKind {
 export function friendlyErrorMessage(kind: ProviderFailureKind): string {
   switch (kind) {
     case "credit":
+      return "AI credits are exhausted on this deployment. An admin needs to top up the provider account.";
     case "auth":
+      return "The AI provider rejected its API key. An admin needs to fix the deployment credentials.";
     case "upstream":
-      return "The AI service is temporarily unavailable. Please try again in a moment.";
+      return "The AI provider is having issues. Try again in a moment.";
     case "rate":
       return "You're going a bit fast. Try that again in a few seconds.";
     case "context":

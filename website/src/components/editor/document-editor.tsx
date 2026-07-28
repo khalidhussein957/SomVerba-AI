@@ -33,15 +33,22 @@ import {
 } from "./editor-right-panel";
 
 import { generateHTML } from "@tiptap/core";
+import { Color } from "@tiptap/extension-color";
+import { FontFamily } from "@tiptap/extension-font-family";
+import { Highlight } from "@tiptap/extension-highlight";
 import Placeholder from "@tiptap/extension-placeholder";
+import { Subscript } from "@tiptap/extension-subscript";
+import { Superscript } from "@tiptap/extension-superscript";
 import { Table } from "@tiptap/extension-table";
 import TableCell from "@tiptap/extension-table-cell";
 import TableHeader from "@tiptap/extension-table-header";
 import TableRow from "@tiptap/extension-table-row";
 import TextAlign from "@tiptap/extension-text-align";
+import { TextStyle } from "@tiptap/extension-text-style";
 import { EditorContent, useEditor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import { diffWordsWithSpace } from "diff";
+import { FontSize } from "./extensions/font-size";
 
 type SaveStatus = "idle" | "saving" | "retrying" | "saved" | "error";
 
@@ -70,6 +77,20 @@ const EDITOR_EXTENSIONS = [
   TableHeader,
   TableCell,
   Placeholder.configure({ placeholder: "Start writing…" }),
+  // Word-like typography stack:
+  //   TextStyle holds inline span styling (color / font size / family)
+  //   FontFamily binds font-family to TextStyle
+  //   FontSize (custom) adds font-size to TextStyle
+  //   Color binds text color to TextStyle
+  //   Highlight renders a background swatch on selected text
+  //   Subscript / Superscript for math + citations
+  TextStyle,
+  FontFamily.configure({ types: ["textStyle"] }),
+  FontSize,
+  Color.configure({ types: ["textStyle"] }),
+  Highlight.configure({ multicolor: true }),
+  Subscript,
+  Superscript,
 ];
 
 export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
@@ -378,6 +399,26 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
     if (!editor) return;
     if (!canEdit) {
       toast.error("You have read-only access to this document.");
+      return;
+    }
+
+    // Plan gate: catch it client-side with a friendly toast + upgrade
+    // link before we fan out to the server. The server-side quota
+    // check in ai/quota.ts is the authoritative guard; this just
+    // spares users the confusing "unavailable" error message.
+    if (
+      usage?.allowedIntents !== undefined &&
+      !usage.allowedIntents.includes(intent)
+    ) {
+      toast.error(
+        `"${intent}" isn't on your ${usage.planName ?? "current"} plan.`,
+        {
+          action: {
+            label: "Upgrade",
+            onClick: () => router.push("/dashboard/subscription"),
+          },
+        },
+      );
       return;
     }
 
@@ -813,6 +854,8 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
               onDismissIssue={dismissIssue}
               hasSelection={hasSelection}
               aiLoading={aiLoading}
+              allowedIntents={usage?.allowedIntents ?? null}
+              planName={usage?.planName ?? null}
               onRunAi={(intent) => void runAiOnSelection(intent)}
               activeSuggestion={suggestion}
               onAcceptSuggestion={acceptSuggestion}
