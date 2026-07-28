@@ -1,6 +1,6 @@
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { v } from "convex/values";
-import { query } from "./_generated/server";
+import { mutation, query } from "./_generated/server";
 
 export const currentUser = query({
   args: {},
@@ -102,5 +102,138 @@ export const myUsage = query({
       maxInputChars: plan.maxInputChars,
       monthYear,
     };
+  },
+});
+
+/**
+ * Profile page payload — everything /dashboard/profile needs in a
+ * single query so the page renders in one round-trip. Returns null
+ * when unauthenticated.
+ */
+export const myProfile = query({
+  args: {},
+  returns: v.union(
+    v.null(),
+    v.object({
+      _id: v.id("users"),
+      _creationTime: v.number(),
+      name: v.union(v.string(), v.null()),
+      email: v.union(v.string(), v.null()),
+      phone: v.union(v.string(), v.null()),
+      image: v.union(v.string(), v.null()),
+      planKey: v.string(),
+      planName: v.string(),
+      subscriptionStatus: v.optional(v.string()),
+      subscriptionInterval: v.optional(v.string()),
+      currentPeriodEnd: v.optional(v.number()),
+      cancelAtPeriodEnd: v.optional(v.boolean()),
+      documentCount: v.number(),
+      workspaceCount: v.number(),
+      totalAiRequests: v.number(),
+    }),
+  ),
+  handler: async (ctx) => {
+    const userId = await getAuthUserId(ctx);
+    if (userId === null) return null;
+    const user = await ctx.db.get(userId);
+    if (user === null) return null;
+
+    const sub = await ctx.db
+      .query("userSubscriptions")
+      .withIndex("by_user", (q) => q.eq("userId", userId))
+      .unique();
+    const planKey = sub?.planKey ?? "free";
+    const plan = await ctx.db
+      .query("plans")
+      .withIndex("by_key", (q) => q.eq("key", planKey))
+      .unique();
+
+    const documents = await ctx.db
+      .query("documents")
+      .withIndex("by_user", (q) => q.eq("userId", userId))
+      .collect();
+    const workspaces = await ctx.db
+      .query("workspaceMembers")
+      .withIndex("by_user", (q) => q.eq("userId", userId))
+      .collect();
+    const aiRequests = await ctx.db
+      .query("aiRequests")
+      .withIndex("by_user", (q) => q.eq("userId", userId))
+      .collect();
+
+    return {
+      _id: user._id,
+      _creationTime: user._creationTime,
+      name: user.name ?? null,
+      email: user.email ?? null,
+      phone: user.phone ?? null,
+      image: user.image ?? null,
+      planKey,
+      planName: plan?.displayName ?? planKey,
+      subscriptionStatus: sub?.status,
+      subscriptionInterval: sub?.interval,
+      currentPeriodEnd: sub?.currentPeriodEnd,
+      cancelAtPeriodEnd: sub?.cancelAtPeriodEnd,
+      documentCount: documents.length,
+      workspaceCount: workspaces.length,
+      totalAiRequests: aiRequests.length,
+    };
+  },
+});
+
+/**
+ * Update the caller's name / phone. Email stays managed by the auth
+ * provider and can't be edited here.
+ */
+export const updateProfile = mutation({
+  args: {
+    name: v.optional(v.union(v.string(), v.null())),
+    phone: v.optional(v.union(v.string(), v.null())),
+  },
+  returns: v.null(),
+  handler: async (ctx, { name, phone }) => {
+    const userId = await getAuthUserId(ctx);
+    if (userId === null) throw new Error("Not authenticated");
+
+    const patch: Record<string, unknown> = {};
+
+    if (name !== undefined) {
+      if (name === null || name.trim().length === 0) {
+        patch.name = undefined;
+      } else {
+        const trimmed = name.trim();
+        if (trimmed.length > 80) {
+          throw new Error("Name must be 80 characters or fewer.");
+        }
+        patch.name = trimmed;
+      }
+    }
+
+    if (phone !== undefined) {
+      if (phone === null || phone.trim().length === 0) {
+        patch.phone = undefined;
+      } else {
+        const trimmed = phone.trim();
+        // Basic E.164 sanity check — full validation happened at signup;
+        // this is a re-edit surface so keep the guard lightweight.
+        if (!/^\+?[0-9\s\-()]{6,20}$/.test(trimmed)) {
+          throw new Error("Phone must be a valid international number.");
+        }
+        // Uniqueness check: bail if someone else already owns this phone.
+        const existing = await ctx.db
+          .query("users")
+          .withIndex("phone", (q) => q.eq("phone", trimmed))
+          .unique();
+        if (existing !== null && existing._id !== userId) {
+          throw new Error("This phone number is already in use.");
+        }
+        patch.phone = trimmed;
+      }
+    }
+
+    if (Object.keys(patch).length > 0) {
+      await ctx.db.patch(userId, patch);
+    }
+    return null;
   },
 });
