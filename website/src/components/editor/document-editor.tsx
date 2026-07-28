@@ -24,8 +24,7 @@ import { Input } from "@/components/ui/input";
 import { useDebouncedCallback } from "@/lib/debounce";
 import { useStreamingRewrite } from "@/lib/use-streaming-rewrite";
 import { useUIStore } from "@/stores/ui";
-import { EditorMenuBar } from "./editor-menu-bar";
-import { EditorToolbar } from "./editor-toolbar";
+import { EditorRibbon } from "./editor-ribbon";
 import {
   EditorRightPanel,
   type ActiveSuggestion,
@@ -995,26 +994,33 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
         }
       >
         <div className="grid min-w-0 gap-3">
-          <EditorMenuBar
+          <EditorRibbon
             editor={editor}
-            documentTitle={title}
             canEdit={canEdit}
-            onExport={onExport}
-            onPrint={onPrint}
+            hasSelection={hasSelection}
+            onRunAi={(intent) => void runAiOnSelection(intent)}
+            onOpenPanel={(target) => {
+              setPanelOpen(true);
+              setPanelTab(target);
+            }}
+            onToggleFocus={toggleFocusMode}
+            onTogglePanel={() => setPanelOpen(!panelOpen)}
             onFindReplace={() =>
               toast.info(
                 "Find & replace is on the way — use Ctrl+F for now.",
               )
             }
-            onToggleFocus={toggleFocusMode}
-            onToggleOutline={() => setPanelOpen(!panelOpen)}
-            onOpenHistory={() => {
-              setPanelOpen(true);
-              setPanelTab("history");
-            }}
-            onDelete={() => onDelete()}
+            onExport={onExport}
+            onPrint={onPrint}
+            onDelete={() => void onDelete()}
+            panelOpen={panelOpen}
+            focusMode={focusMode}
+            wordCount={
+              editor
+                ? editor.getText().trim().split(/\s+/).filter(Boolean).length
+                : 0
+            }
           />
-          {canEdit && <EditorToolbar editor={editor} />}
           <div className="relative overflow-hidden rounded-2xl border border-border bg-card">
             <EditorContent editor={editor} />
           </div>
