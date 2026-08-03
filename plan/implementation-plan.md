@@ -652,29 +652,53 @@ scope; items are being shipped in batches on top of Phase 7.
       indent-scaled by level, click-to-scroll behaviour that focuses
       the ProseMirror doc at the heading position.
 
+**Shipped in the citations-insights batch (`feat/phase-7.8-citations-insights`):**
+
+- [x] Citation library UI — References ribbon dropdown lists every
+      `researchSource` in the workspace with formatted APA
+      previews; picking one inserts the in-text marker. "Insert
+      bibliography" tile appends a formatted works-cited list
+      (IEEE numbers by first-appearance order for correctness).
+- [x] Bookmarks + cross-references — `Bookmark` inline atom plus
+      `CrossReference` atom with an ID-based resolver; click-to-jump
+      scoped to the owning `.ProseMirror` so version-preview
+      duplicates don't hijack the target.
+- [x] Document Insights right-sidebar tab — Flesch reading ease,
+      Flesch-Kincaid grade level, average sentence length, long-
+      sentence count, passive-voice heuristic, per-doc word-count
+      goal with progress bar (persisted in the UI store).
+- [x] Inline math editing — clicking a math node fires a
+      `somverba:edit-math` event; a shared `InlineEditorPopover`
+      catches it and shows a proper textarea (Ctrl+Enter to save,
+      Escape to cancel). Replaces the prompt-only path.
+- [x] Inline footnote editing — click marker → same popover
+      pre-filled with the current body; Shift+click still jumps to
+      the matching item.
+
 **Still deferred (needs its own batch — order roughly by
 dependency):**
 
-- [ ] Cross-references (bookmark node + resolver; depends on the
-      new footnote/bookmark infra).
 - [ ] Page layout — paper size (A4 / Letter / Legal / A5),
       orientation, margins, columns, page break, section break.
       Tiptap has no native pagination — needs a custom
       `PaginationExtension` or hand-rolled layout.
-- [ ] Header / footer with automatic page numbers + watermark.
-- [ ] Citation library UI — insert / edit / search / import RIS +
-      BibTeX; already have `researchSources` + `citations`
-      formatters, just need the toolbar surface.
+- [ ] Header / footer with automatic page numbers + watermark
+      (depends on the pagination extension).
+- [ ] Citation import from RIS / BibTeX (bespoke format-plumbing
+      project on top of the existing citation library UI).
+- [ ] Citation style picker (currently hard-coded to APA in the
+      ribbon; the server already renders all four styles).
 - [ ] Track changes + comments + @mentions + resolve/assign
       (needs Yjs for real-time collab plus a comment mark).
-- [ ] Additional right-sidebar tabs beyond Outline: Research
-      (paper search / filters / summarise / evidence extraction),
-      References (citation library), Review (readability /
-      consistency / duplicate-phrase detection), Comments, Document
-      Insights (readability score / progress bar / word-count goal).
-- [ ] Inline math editing (currently insert-via-prompt only).
-- [ ] Footnote editing UX (insert-via-prompt only; the list is
-      editable but the ref-to-item link isn't reflowed on edit).
+- [ ] Additional right-sidebar tabs beyond Outline + Insights:
+      Research (paper search / filters / summarise / evidence
+      extraction), References (citation library UI mirroring what
+      the ribbon offers), Review (readability / consistency /
+      duplicate-phrase detection), Comments.
+- [ ] Reflow of footnote list numbering on edit (the label is
+      already derived at render time, but a reordered doc requires
+      the FootnoteItem list to be reordered too — currently items
+      keep their insertion order).
 
 ## Phase 8: Browser Extension and Cross-App Integrations (COMPLETE)
 

@@ -295,3 +295,22 @@ section[id] {
 .ProseMirror ol.somverba-footnote-list li.somverba-footnote-item {
   margin: 0.25rem 0;
 }
+
+/* Bookmarks — small anchor marker; not selectable-hidden but low-key. */
+.ProseMirror a.sv-bookmark {
+  display: inline-block;
+  color: var(--primary);
+  cursor: help;
+  font-size: 0.75em;
+  vertical-align: super;
+  text-decoration: none;
+}
+.ProseMirror a.sv-xref {
+  color: var(--primary);
+  text-decoration: underline dashed;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.ProseMirror a.sv-xref:hover {
+  text-decoration: underline solid;
+}

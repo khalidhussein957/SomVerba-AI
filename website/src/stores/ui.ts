@@ -23,7 +23,8 @@ export type EditorRightTab =
   | "ai"
   | "history"
   | "stats"
-  | "outline";
+  | "outline"
+  | "insights";
 
 /**
  * User-customised style overrides for the ribbon's Styles gallery.
@@ -45,6 +46,11 @@ type UIState = {
    * Persisted across sessions so a user's picks stick.
    */
   styleOverrides: Record<string, StyleOverride>;
+  /**
+   * Per-document word-count goals for the Insights tab, keyed by
+   * document ID string. Nulling a key removes the goal.
+   */
+  wordCountGoals: Record<string, number>;
 
   setEditorPanelOpen: (open: boolean) => void;
   toggleEditorPanel: () => void;
@@ -54,6 +60,7 @@ type UIState = {
   setActiveWorkspaceId: (id: Id<"workspaces"> | null) => void;
   setStyleOverride: (key: string, patch: StyleOverride) => void;
   resetStyleOverride: (key: string) => void;
+  setWordCountGoal: (docId: string, goal: number | null) => void;
 };
 
 export const useUIStore = create<UIState>()(
@@ -64,6 +71,7 @@ export const useUIStore = create<UIState>()(
       focusMode: false,
       activeWorkspaceId: null,
       styleOverrides: {},
+      wordCountGoals: {},
 
       setEditorPanelOpen: (open) => set({ editorPanelOpen: open }),
       toggleEditorPanel: () =>
@@ -85,6 +93,13 @@ export const useUIStore = create<UIState>()(
           delete next[key];
           return { styleOverrides: next };
         }),
+      setWordCountGoal: (docId, goal) =>
+        set((s) => {
+          const next = { ...s.wordCountGoals };
+          if (goal === null || goal <= 0) delete next[docId];
+          else next[docId] = goal;
+          return { wordCountGoals: next };
+        }),
     }),
     {
       name: "somverba:ui",
@@ -97,6 +112,7 @@ export const useUIStore = create<UIState>()(
         editorPanelTab: state.editorPanelTab,
         activeWorkspaceId: state.activeWorkspaceId,
         styleOverrides: state.styleOverrides,
+        wordCountGoals: state.wordCountGoals,
       }),
       // Do not hydrate from storage until we're on the client, or
       // Next.js will render the server default and immediately swap

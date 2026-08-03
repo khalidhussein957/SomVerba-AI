@@ -26,6 +26,7 @@ import { useStreamingRewrite } from "@/lib/use-streaming-rewrite";
 import { useUIStore } from "@/stores/ui";
 import { EditorRibbon } from "./editor-ribbon";
 import { FindReplaceDialog } from "./find-replace-dialog";
+import { InlineEditorPopover } from "./inline-editor-popover";
 import {
   EditorRightPanel,
   type ActiveSuggestion,
@@ -52,6 +53,11 @@ import { TextStyle } from "@tiptap/extension-text-style";
 import { EditorContent, useEditor, useEditorState } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import { diffWordsWithSpace } from "diff";
+import {
+  Bookmark,
+  BookmarkCommands,
+  CrossReference,
+} from "./extensions/bookmarks";
 import { FindReplace } from "./extensions/find-replace";
 import { ImageWithResize } from "./extensions/image-resize";
 import {
@@ -215,6 +221,10 @@ const EDITOR_EXTENSIONS = [
   FootnoteItem,
   FootnoteList,
   FootnoteCommands,
+  // Named bookmarks + cross-reference resolver.
+  Bookmark,
+  CrossReference,
+  BookmarkCommands,
   // Image insertion via existing files.saveUpload pipeline. Inline
   // toggled so images sit within paragraphs, matching Word's default.
   // Wrapped by ImageWithResize so users can pick a width preset.
@@ -290,6 +300,10 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
   const setPanelTab = useUIStore((s) => s.setEditorPanelTab);
   const focusMode = useUIStore((s) => s.focusMode);
   const toggleFocusMode = useUIStore((s) => s.toggleFocusMode);
+  const wordCountGoal = useUIStore(
+    (s) => s.wordCountGoals[String(docId)] ?? null,
+  );
+  const setWordCountGoal = useUIStore((s) => s.setWordCountGoal);
   const [hasSelection, setHasSelection] = useState(false);
   const [truncated, setTruncated] = useState(false);
   const [savingVersion, setSavingVersion] = useState(false);
@@ -1361,6 +1375,9 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
                 ? editor.getText().trim().split(/\s+/).filter(Boolean).length
                 : 0
             }
+            documentId={docId}
+            workspaceId={doc?.workspaceId ?? null}
+            citationStyle="apa"
           />
           <div className="relative overflow-hidden rounded-2xl border border-border bg-card">
             <EditorContent editor={editor} />
@@ -1400,6 +1417,10 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
               grammarIssueCount={grammarIssues?.length ?? 0}
               outlineEntries={outlineEntries}
               onJumpToHeading={onJumpToHeading}
+              wordCountGoal={wordCountGoal}
+              onSetWordCountGoal={(goal) =>
+                setWordCountGoal(String(docId), goal)
+              }
             />
           </div>
         )}
@@ -1408,6 +1429,8 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
       {findOpen && (
         <FindReplaceDialog editor={editor} onClose={() => setFindOpen(false)} />
       )}
+
+      <InlineEditorPopover editor={editor} />
 
       <input
         ref={importFileInputRef}

@@ -104,13 +104,31 @@ export const MathInline = Node.create({
   },
 
   addNodeView() {
-    return ({ node }) => {
+    return ({ node, getPos }) => {
       const dom = document.createElement("span");
       dom.setAttribute("data-math", "inline");
       dom.className = "somverba-math somverba-math--inline";
       dom.setAttribute("data-expr", String(node.attrs.expr ?? ""));
       dom.innerHTML = renderKatex(String(node.attrs.expr ?? ""), false);
       dom.title = String(node.attrs.expr ?? "");
+      // Click opens the shared edit popover (DocumentEditor renders
+      // the surface — the extension just fires an event so it stays
+      // decoupled from any specific UI framework component).
+      dom.onclick = (ev) => {
+        ev.preventDefault();
+        const pos = typeof getPos === "function" ? getPos() : null;
+        if (pos == null) return;
+        dom.closest(".ProseMirror")?.dispatchEvent(
+          new CustomEvent("somverba:edit-math", {
+            bubbles: true,
+            detail: {
+              pos,
+              expr: String(dom.getAttribute("data-expr") ?? ""),
+              block: false,
+            },
+          }),
+        );
+      };
       return {
         dom,
         update(updated) {
@@ -197,13 +215,28 @@ export const MathBlock = Node.create({
   },
 
   addNodeView() {
-    return ({ node }) => {
+    return ({ node, getPos }) => {
       const dom = document.createElement("div");
       dom.setAttribute("data-math", "block");
       dom.className = "somverba-math somverba-math--block";
       dom.setAttribute("data-expr", String(node.attrs.expr ?? ""));
       dom.innerHTML = renderKatex(String(node.attrs.expr ?? ""), true);
       dom.title = String(node.attrs.expr ?? "");
+      dom.onclick = (ev) => {
+        ev.preventDefault();
+        const pos = typeof getPos === "function" ? getPos() : null;
+        if (pos == null) return;
+        dom.closest(".ProseMirror")?.dispatchEvent(
+          new CustomEvent("somverba:edit-math", {
+            bubbles: true,
+            detail: {
+              pos,
+              expr: String(dom.getAttribute("data-expr") ?? ""),
+              block: true,
+            },
+          }),
+        );
+      };
       return {
         dom,
         update(updated) {

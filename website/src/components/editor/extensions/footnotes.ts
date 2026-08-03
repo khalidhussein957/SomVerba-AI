@@ -98,17 +98,40 @@ export const Footnote = Node.create({
         const label = idx >= 0 ? String(idx + 1) : "?";
         dom.textContent = label;
         dom.title = `Footnote ${label} (${refId})`;
-        // Scroll to matching list item on click. Scoped to the
-        // owning .ProseMirror container so the click doesn't land on
-        // a duplicate ID inside the version-preview pane (which
-        // renders the same footnote list via generateHTML).
-        dom.onclick = () => {
-          const listItemId = `footnote-item-${refId}`;
-          const owner = dom.closest(".ProseMirror");
-          const target =
-            owner?.querySelector<HTMLElement>(`#${CSS.escape(listItemId)}`) ??
-            null;
-          if (target) target.scrollIntoView({ behavior: "smooth", block: "center" });
+        // Click = open the shared editor popover in DocumentEditor.
+        // Shift+click = old behaviour (scroll to the matching item)
+        // so power users can still jump without opening the editor.
+        dom.onclick = (ev) => {
+          if (ev.shiftKey) {
+            const listItemId = `footnote-item-${refId}`;
+            const owner = dom.closest(".ProseMirror");
+            const target =
+              owner?.querySelector<HTMLElement>(
+                `#${CSS.escape(listItemId)}`,
+              ) ?? null;
+            if (target)
+              target.scrollIntoView({ behavior: "smooth", block: "center" });
+            return;
+          }
+          // Find the matching FootnoteItem's body text so the
+          // popover can seed its textarea with the current value.
+          let body = "";
+          editor.state.doc.descendants((n) => {
+            if (
+              n.type.name === "footnoteItem" &&
+              String(n.attrs.refId ?? "") === refId
+            ) {
+              body = n.textContent;
+              return false;
+            }
+            return true;
+          });
+          dom.closest(".ProseMirror")?.dispatchEvent(
+            new CustomEvent("somverba:edit-footnote", {
+              bubbles: true,
+              detail: { refId, body },
+            }),
+          );
         };
       };
       update();

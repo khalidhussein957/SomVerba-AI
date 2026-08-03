@@ -1,7 +1,10 @@
 "use client";
 
 import { Popover } from "@base-ui/react/popover";
+import { api } from "@convex/_generated/api";
+import type { Id } from "@convex/_generated/dataModel";
 import type { Editor } from "@tiptap/react";
+import { useQuery } from "convex/react";
 import {
   AlignCenter,
   AlignJustify,
@@ -153,6 +156,20 @@ type RibbonProps = {
   panelOpen: boolean;
   focusMode: boolean;
   wordCount: number;
+  /**
+   * Identifiers for source-aware ribbon controls (citation library).
+   * Documents without a workspace (legacy user-owned) show a limited
+   * subset — the citation dropdown reads researchSources which is
+   * workspace-scoped.
+   */
+  documentId: Id<"documents">;
+  workspaceId: Id<"workspaces"> | null;
+  /**
+   * Citation style preference, forwarded to the server-side
+   * formatter. Defaults to APA if unset; a proper style picker can
+   * come later.
+   */
+  citationStyle: "apa" | "mla" | "ieee" | "chicago";
 };
 
 export function EditorRibbon(props: RibbonProps) {
@@ -849,7 +866,12 @@ function InsertRibbon({
           icon={Link2}
         />
         <RTile
-          onClick={() => toast.info("Bookmarks arrive with cross-references.")}
+          onClick={() => {
+            const name = window.prompt("Bookmark name (used by cross-references):");
+            if (name && name.trim()) {
+              editor.chain().focus().insertBookmark({ name: name.trim() }).run();
+            }
+          }}
           label="Bookmark"
           icon={BookmarkPlus}
         />
@@ -979,7 +1001,12 @@ function LayoutRibbon({ editor }: RibbonProps & { editor: Editor }) {
 
 // ─── REFERENCES ───────────────────────────────────────────────────
 
-function ReferencesRibbon({ editor }: { editor: Editor }) {
+function ReferencesRibbon({
+  editor,
+  workspaceId,
+  documentId,
+  citationStyle,
+}: RibbonProps & { editor: Editor }) {
   return (
     <div className="scrollbar-hide flex items-stretch gap-2 overflow-x-auto">
       <RibbonGroup label="Footnotes">
@@ -997,30 +1024,47 @@ function ReferencesRibbon({ editor }: { editor: Editor }) {
 
       <RibbonSep />
 
+      <RibbonGroup label="Cross-references">
+        <RTile
+          onClick={() => {
+            const name = window.prompt(
+              "Bookmark name to reference (must already exist):",
+            );
+            if (name && name.trim()) {
+              editor
+                .chain()
+                .focus()
+                .insertCrossReference({ name: name.trim() })
+                .run();
+            }
+          }}
+          label="Insert xref"
+          icon={Link2}
+        />
+      </RibbonGroup>
+
+      <RibbonSep />
+
       <RibbonGroup label="Citations">
         <RTile
           onClick={() => window.open("/dashboard/citations", "_self")}
           label="Manage"
           icon={ClipboardList}
         />
-        <RTile
-          onClick={() =>
-            toast.info("Inline citation insertion arrives next.")
-          }
-          label="Insert"
-          icon={ClipboardType}
+        <CitationInsertMenu
+          editor={editor}
+          workspaceId={workspaceId}
+          style={citationStyle}
         />
       </RibbonGroup>
 
       <RibbonSep />
 
       <RibbonGroup label="Bibliography">
-        <RTile
-          onClick={() =>
-            toast.info("One-click bibliography arrives with citation insert.")
-          }
-          label="Insert"
-          icon={ClipboardPaste}
+        <BibliographyInsertTile
+          editor={editor}
+          documentId={documentId}
+          style={citationStyle}
         />
       </RibbonGroup>
 
@@ -2118,6 +2162,123 @@ function ImageSizeMenu({ editor }: { editor: Editor }) {
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
+  );
+}
+
+/**
+ * References-ribbon dropdown that lists every citable source in the
+ * caller's workspace. Selecting one inserts an inline formatted
+ * citation (APA-style "(Author, YYYY)" by default) at the cursor.
+ */
+function CitationInsertMenu({
+  editor,
+  workspaceId,
+  style,
+}: {
+  editor: Editor;
+  workspaceId: Id<"workspaces"> | null;
+  style: "apa" | "mla" | "ieee" | "chicago";
+}) {
+  const rendered = useQuery(
+    api.citations.renderAll,
+    workspaceId ? { workspaceId, style } : "skip",
+  );
+  const disabled = !workspaceId || rendered === undefined;
+  const items = rendered ?? [];
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        disabled={disabled || items.length === 0}
+        className={cn(
+          "inline-flex h-14 min-w-14 flex-col items-center justify-center gap-0.5 rounded-md px-2 text-[10px] font-medium text-muted-foreground transition hover:bg-muted hover:text-foreground disabled:opacity-40",
+        )}
+        title={
+          !workspaceId
+            ? "Move this document into a workspace to insert citations."
+            : items.length === 0
+              ? "No sources in this workspace yet."
+              : "Insert citation"
+        }
+        aria-label="Insert citation"
+      >
+        <ClipboardType className="size-5" />
+        <span className="max-w-16 truncate text-center leading-tight">
+          Insert
+        </span>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="max-h-72 min-w-72 overflow-y-auto">
+        <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
+          {style.toUpperCase()} — {items.length} source
+          {items.length === 1 ? "" : "s"}
+        </div>
+        {items.map((item) => (
+          <DropdownMenuItem
+            key={item.sourceId}
+            onClick={() => {
+              editor.chain().focus().insertContent(item.inText).run();
+              toast.success(`Inserted ${item.inText}`);
+            }}
+            className="flex-col items-start gap-0.5"
+          >
+            <span className="text-sm font-medium">{item.inText}</span>
+            <span className="max-w-64 truncate text-[11px] text-muted-foreground">
+              {item.bibliography}
+            </span>
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+/**
+ * "Insert bibliography" — appends the rendered reference list for
+ * the CURRENT document (sources actually cited in the body,
+ * ordered by first appearance so IEEE numbering is meaningful).
+ */
+function BibliographyInsertTile({
+  editor,
+  documentId,
+  style,
+}: {
+  editor: Editor;
+  documentId: Id<"documents">;
+  style: "apa" | "mla" | "ieee" | "chicago";
+}) {
+  const rendered = useQuery(api.citations.renderForDocument, {
+    documentId,
+    style,
+  });
+  const disabled = rendered === undefined;
+  return (
+    <RTile
+      onClick={() => {
+        const items = rendered ?? [];
+        if (items.length === 0) {
+          toast.info("No citations found in the document yet.");
+          return;
+        }
+        const heading = "References";
+        const chain = editor.chain().focus();
+        chain.insertContent({
+          type: "heading",
+          attrs: { level: 2 },
+          content: [{ type: "text", text: heading }],
+        });
+        items.forEach((item, i) => {
+          const prefix = style === "ieee" ? `[${i + 1}] ` : "";
+          chain.insertContent({
+            type: "paragraph",
+            content: [{ type: "text", text: `${prefix}${item.bibliography}` }],
+          });
+        });
+        chain.run();
+        toast.success(`Inserted ${items.length}-entry bibliography.`);
+      }}
+      label={disabled ? "Insert…" : "Insert bibliography"}
+      icon={ClipboardPaste}
+      disabled={disabled}
+    />
   );
 }
 
