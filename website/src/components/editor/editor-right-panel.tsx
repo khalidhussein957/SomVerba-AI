@@ -15,6 +15,7 @@ import {
   GraduationCap,
   History,
   Leaf,
+  ListTree,
   Loader2,
   Lock,
   RefreshCw,
@@ -27,7 +28,7 @@ import {
   X,
 } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { checkPlanGate } from "@/lib/plan-gate";
 import { cn } from "@/lib/utils";
@@ -128,6 +129,19 @@ type Props = {
   // Stats tab
   documentText: string;
   grammarIssueCount: number;
+
+  // Outline tab
+  outlineEntries: OutlineEntry[];
+  onJumpToHeading: (pos: number) => void;
+};
+
+export type OutlineEntry = {
+  /** ProseMirror position of the heading node, for scroll-into-view. */
+  pos: number;
+  /** Heading level, clamped 1–6 for indent depth. */
+  level: number;
+  /** Plain-text label. Empty headings render with a placeholder. */
+  text: string;
 };
 
 const AI_ACTIONS: {
@@ -282,6 +296,8 @@ export function EditorRightPanel(props: Props) {
     restoringVersionId,
     documentText,
     grammarIssueCount,
+    outlineEntries,
+    onJumpToHeading,
   } = props;
 
   const grammarCount = grammarIssues?.length ?? 0;
@@ -321,6 +337,13 @@ export function EditorRightPanel(props: Props) {
             onClick={() => onTabChange("stats")}
             icon={BarChart3}
             label="Stats"
+          />
+          <TabButton
+            active={activeTab === "outline"}
+            onClick={() => onTabChange("outline")}
+            icon={ListTree}
+            label="Outline"
+            badge={outlineEntries.length || null}
           />
         </div>
         <Button
@@ -371,6 +394,9 @@ export function EditorRightPanel(props: Props) {
         )}
         {activeTab === "stats" && (
           <StatsTab text={documentText} grammarIssueCount={grammarIssueCount} />
+        )}
+        {activeTab === "outline" && (
+          <OutlineTab entries={outlineEntries} onJump={onJumpToHeading} />
         )}
       </div>
     </aside>
@@ -449,6 +475,63 @@ function StatsTab({
     </div>
   );
 }
+
+/**
+ * Table-of-contents rail. Renders every heading in the document with
+ * indent proportional to its level, and jumps the editor's viewport
+ * to the heading's ProseMirror position on click. Live-updates via
+ * the entries prop (parent drives it off `useEditorState`).
+ */
+const OutlineTab = memo(function OutlineTab({
+  entries,
+  onJump,
+}: {
+  entries: OutlineEntry[];
+  onJump: (pos: number) => void;
+}) {
+  if (entries.length === 0) {
+    return (
+      <div className="grid gap-2 p-4 text-xs text-muted-foreground">
+        <p className="font-semibold uppercase tracking-[0.14em]">Outline</p>
+        <p className="italic">
+          Add a heading (H1–H6) to generate an outline of your document.
+        </p>
+      </div>
+    );
+  }
+  return (
+    <div className="grid gap-1 p-3">
+      <p className="px-2 pb-1 text-xs font-semibold uppercase tracking-[0.14em] text-muted-foreground">
+        Outline
+      </p>
+      {entries.map((entry, i) => (
+        <button
+          key={`${entry.pos}-${i}`}
+          type="button"
+          onClick={() => onJump(entry.pos)}
+          className={cn(
+            "flex w-full items-baseline gap-2 rounded-md px-2 py-1.5 text-left text-sm transition hover:bg-muted",
+            entry.level === 1 && "font-semibold",
+            entry.level === 2 && "font-medium",
+          )}
+          style={{ paddingLeft: `${0.5 + (entry.level - 1) * 0.75}rem` }}
+          title={entry.text || "Empty heading"}
+        >
+          <span
+            className={cn(
+              "shrink-0 text-[10px] tabular-nums uppercase tracking-[0.14em] text-muted-foreground",
+            )}
+          >
+            H{entry.level}
+          </span>
+          <span className="truncate">
+            {entry.text || <em className="text-muted-foreground">Empty heading</em>}
+          </span>
+        </button>
+      ))}
+    </div>
+  );
+});
 
 function formatDuration(minutes: number): string {
   if (minutes < 1) {

@@ -629,12 +629,34 @@ scope; items are being shipped in batches on top of Phase 7.
 - [x] Image resize — `width` attribute on the Image node with a
       25 / 50 / 75 / 100 % preset picker in the Insert ribbon.
 
+**Shipped in the content-nav batch (`feat/phase-7.7-content-nav`):**
+
+- [x] DOCX import — `convex/importDocx.ts` Node action reads a
+      Convex-stored .docx via mammoth, translates the resulting HTML
+      to a Tiptap ProseMirror JSON tree (paragraphs, headings, lists,
+      tables, marks, images), and returns it for the client to splice
+      via `setContent`. File-menu entry: "Import DOCX…".
+- [x] LaTeX / KaTeX equations — `MathInline` + `MathBlock` nodes
+      with NodeViews that render via `katex.renderToString`. Insert
+      ribbon prompts for the source; broken syntax renders with a
+      red-colored fallback rather than throwing.
+- [x] Footnotes — `Footnote` inline atom + `FootnoteList` /
+      `FootnoteItem` block nodes; auto-numbering derived at render
+      time so mid-document insertion doesn't corrupt indices.
+      Click-to-scroll from marker to list. References ribbon entry.
+- [x] Image drag-handle resize + caption — right-edge drag handle
+      snaps to 5% increments; `caption` attribute renders via a
+      `<figcaption>` inside a wrapping `<figure>`. Ribbon Insert
+      picker also offers preset widths + "Edit caption…".
+- [x] Outline right-sidebar tab — auto-generated TOC of headings,
+      indent-scaled by level, click-to-scroll behaviour that focuses
+      the ProseMirror doc at the heading position.
+
 **Still deferred (needs its own batch — order roughly by
 dependency):**
 
-- [ ] DOCX import (mammoth → prose json).
-- [ ] Equations / LaTeX (KaTeX render + inline / block math node).
-- [ ] Footnotes + endnotes + cross-references.
+- [ ] Cross-references (bookmark node + resolver; depends on the
+      new footnote/bookmark infra).
 - [ ] Page layout — paper size (A4 / Letter / Legal / A5),
       orientation, margins, columns, page break, section break.
       Tiptap has no native pagination — needs a custom
@@ -643,16 +665,16 @@ dependency):**
 - [ ] Citation library UI — insert / edit / search / import RIS +
       BibTeX; already have `researchSources` + `citations`
       formatters, just need the toolbar surface.
-- [ ] Image drag-handle resize + caption editing (preset resize
-      shipped; free-form drag + caption still to build).
 - [ ] Track changes + comments + @mentions + resolve/assign
       (needs Yjs for real-time collab plus a comment mark).
-- [ ] Additional right-sidebar tabs: Research (paper search /
-      filters / summarise / evidence extraction), References
-      (citation library), Outline (drag-and-drop TOC), Review
-      (grammar / readability / consistency / duplicate-phrase
-      detection), Comments, Document Insights (readability score /
-      progress bar / word-count goal).
+- [ ] Additional right-sidebar tabs beyond Outline: Research
+      (paper search / filters / summarise / evidence extraction),
+      References (citation library), Review (readability /
+      consistency / duplicate-phrase detection), Comments, Document
+      Insights (readability score / progress bar / word-count goal).
+- [ ] Inline math editing (currently insert-via-prompt only).
+- [ ] Footnote editing UX (insert-via-prompt only; the list is
+      editable but the ref-to-item link isn't reflowed on edit).
 
 ## Phase 8: Browser Extension and Cross-App Integrations (COMPLETE)
 

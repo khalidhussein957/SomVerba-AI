@@ -30,6 +30,7 @@ import {
   EditorRightPanel,
   type ActiveSuggestion,
   type GrammarIssue,
+  type OutlineEntry,
   type RewriteIntent,
 } from "./editor-right-panel";
 
@@ -53,6 +54,13 @@ import StarterKit from "@tiptap/starter-kit";
 import { diffWordsWithSpace } from "diff";
 import { FindReplace } from "./extensions/find-replace";
 import { ImageWithResize } from "./extensions/image-resize";
+import {
+  Footnote,
+  FootnoteCommands,
+  FootnoteItem,
+  FootnoteList,
+} from "./extensions/footnotes";
+import { MathBlock, MathInline } from "./extensions/math";
 import { FontSize } from "./extensions/font-size";
 import { LineHeight } from "./extensions/line-height";
 import { ListStyle } from "./extensions/list-style";
@@ -198,6 +206,15 @@ const EDITOR_EXTENSIONS = [
   ListStyle,
   // In-editor find & replace with match highlighting.
   FindReplace,
+  // Inline + block LaTeX equations rendered via KaTeX. Both are
+  // registered so the toolbar can offer both variants.
+  MathInline,
+  MathBlock,
+  // Footnote reference + document-tail list + insertFootnote command.
+  Footnote,
+  FootnoteItem,
+  FootnoteList,
+  FootnoteCommands,
   // Image insertion via existing files.saveUpload pipeline. Inline
   // toggled so images sit within paragraphs, matching Word's default.
   // Wrapped by ImageWithResize so users can pick a width preset.
@@ -241,6 +258,11 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
   );
   const saveEditorImage = useAction(api.editorImages.saveEditorImage);
   const exportDocxAction = useAction(api.exportDocx.run);
+  const generateImportUploadUrl = useMutation(
+    api.importDocxUpload.generateImportUploadUrl,
+  );
+  const importDocxAction = useAction(api.importDocx.run);
+  const importFileInputRef = useRef<HTMLInputElement>(null);
 
   const [title, setTitle] = useState("");
   const [saveStatus, setSaveStatus] = useState<SaveStatus>("idle");
@@ -355,6 +377,41 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
   const documentText = useMemo(
     () => currentDoc?.textContent ?? "",
     [currentDoc],
+  );
+
+  // Outline (heading TOC) derived from the same doc reference. Walk
+  // the top-level content, collect any `heading` nodes plus their
+  // absolute ProseMirror position so the sidebar can jump the editor
+  // viewport on click.
+  const outlineEntries = useMemo<OutlineEntry[]>(() => {
+    if (!currentDoc) return [];
+    const entries: OutlineEntry[] = [];
+    currentDoc.descendants((node, pos) => {
+      if (node.type.name !== "heading") return true;
+      const level = Math.max(
+        1,
+        Math.min(6, (node.attrs?.level as number) ?? 1),
+      );
+      entries.push({ pos, level, text: node.textContent });
+      // Don't descend into heading children — a heading can't nest.
+      return false;
+    });
+    return entries;
+  }, [currentDoc]);
+
+  const onJumpToHeading = useCallback(
+    (pos: number) => {
+      if (!editor) return;
+      const size = editor.state.doc.content.size;
+      const safe = Math.min(Math.max(0, pos + 1), size);
+      editor
+        .chain()
+        .focus()
+        .setTextSelection(safe)
+        .scrollIntoView()
+        .run();
+    },
+    [editor],
   );
 
   const persist = useCallback(
@@ -856,6 +913,64 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
     }
   };
 
+  const onImportDocxFile = async (file: File) => {
+    if (!editor || !canEdit) return;
+    const t = toast.loading(`Importing ${file.name}…`);
+    try {
+      // Upload the .docx into Convex storage, run mammoth on the
+      // server, then splice the resulting Tiptap JSON into the
+      // editor. We deliberately *replace* the current content — the
+      // user's expectation is "open this .docx", not "merge it".
+      const url = await generateImportUploadUrl({});
+      const res = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": file.type || "application/octet-stream" },
+        body: file,
+      });
+      if (!res.ok) throw new Error(`Upload failed (${res.status})`);
+      const { storageId } = (await res.json()) as { storageId: string };
+      const {
+        json,
+        title: importedTitle,
+        warnings,
+      } = await importDocxAction({
+        storageId: storageId as unknown as Id<"_storage">,
+      });
+      const parsed = JSON.parse(json);
+      // ProseMirror will throw a friendly-ish error if the imported
+      // tree is schema-invalid — guard the setContent call so a bad
+      // import surfaces as a toast instead of crashing the editor.
+      try {
+        editor.commands.setContent(parsed, { emitUpdate: false });
+      } catch (err) {
+        throw new Error(
+          `Imported document didn't fit the editor schema: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+      // Persist explicitly rather than relying on the debounced
+      // autosave — emitUpdate: false skips the debounce path so
+      // without this the imported content wouldn't hit the server
+      // until the user typed a stray keystroke. Merge the title in
+      // the same call so the two writes commit as one mutation.
+      const newTitle = importedTitle && !title.trim() ? importedTitle : title;
+      if (newTitle !== title) setTitle(newTitle);
+      await persist({
+        title: newTitle,
+        contentJson: JSON.stringify(editor.getJSON()),
+      });
+      toast.success("Imported.", { id: t });
+      if (warnings.length > 0) {
+        toast.info(
+          `Import notes (${warnings.length}): ${warnings.slice(0, 2).join(" · ")}${warnings.length > 2 ? "…" : ""}`,
+        );
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Import failed.", {
+        id: t,
+      });
+    }
+  };
+
   // Live-derive the suggestion pane's content from the stream. When
   // done, prefer the final text (which has finalized token counts);
   // during streaming, show partial tokens; when idle/error, no panel.
@@ -1235,6 +1350,7 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
             onTogglePanel={() => setPanelOpen(!panelOpen)}
             onFindReplace={() => setFindOpen(true)}
             onInsertImage={(file) => void onInsertImage(file)}
+            onImportDocx={() => importFileInputRef.current?.click()}
             onExport={onExport}
             onPrint={onPrint}
             onDelete={() => void onDelete()}
@@ -1282,6 +1398,8 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
               restoringVersionId={restoringVersionId}
               documentText={documentText}
               grammarIssueCount={grammarIssues?.length ?? 0}
+              outlineEntries={outlineEntries}
+              onJumpToHeading={onJumpToHeading}
             />
           </div>
         )}
@@ -1290,6 +1408,18 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
       {findOpen && (
         <FindReplaceDialog editor={editor} onClose={() => setFindOpen(false)} />
       )}
+
+      <input
+        ref={importFileInputRef}
+        type="file"
+        accept="application/vnd.openxmlformats-officedocument.wordprocessingml.document,.docx"
+        className="hidden"
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          e.target.value = "";
+          if (file) void onImportDocxFile(file);
+        }}
+      />
 
       <RestoreConfirmDialog
         open={pendingRestoreId !== null}
