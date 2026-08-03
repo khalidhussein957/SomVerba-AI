@@ -52,6 +52,7 @@ import {
   Search,
   SpellCheck,
   Sparkles,
+  StickyNote,
   Strikethrough,
   Subscript as SubscriptIcon,
   Superscript as SuperscriptIcon,
@@ -146,6 +147,7 @@ type RibbonProps = {
   onExport: (
     format: "html" | "markdown" | "text" | "docx" | "pdf",
   ) => void;
+  onImportDocx: () => void;
   onPrint: () => void;
   onDelete: () => void;
   panelOpen: boolean;
@@ -192,6 +194,7 @@ export function EditorRibbon(props: RibbonProps) {
         canUndo={editor.can().undo()}
         canRedo={editor.can().redo()}
         onExport={props.onExport}
+        onImportDocx={props.onImportDocx}
         onPrint={props.onPrint}
         onDelete={props.onDelete}
         canEdit={props.canEdit}
@@ -221,6 +224,7 @@ function RibbonTabBar({
   canUndo,
   canRedo,
   onExport,
+  onImportDocx,
   onPrint,
   onDelete,
   canEdit,
@@ -234,6 +238,7 @@ function RibbonTabBar({
   onExport: (
     format: "html" | "markdown" | "text" | "docx" | "pdf",
   ) => void;
+  onImportDocx: () => void;
   onPrint: () => void;
   onDelete: () => void;
   canEdit: boolean;
@@ -242,6 +247,7 @@ function RibbonTabBar({
     <div className="flex items-center gap-1 px-2 py-1">
       <FileMenuButton
         onExport={onExport}
+        onImportDocx={onImportDocx}
         onPrint={onPrint}
         onDelete={onDelete}
         canEdit={canEdit}
@@ -297,6 +303,7 @@ function RibbonTabBar({
 
 function FileMenuButton({
   onExport,
+  onImportDocx,
   onPrint,
   onDelete,
   canEdit,
@@ -304,6 +311,7 @@ function FileMenuButton({
   onExport: (
     format: "html" | "markdown" | "text" | "docx" | "pdf",
   ) => void;
+  onImportDocx: () => void;
   onPrint: () => void;
   onDelete: () => void;
   canEdit: boolean;
@@ -318,6 +326,15 @@ function FileMenuButton({
         File
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" sideOffset={4} className="min-w-56">
+        {canEdit && (
+          <>
+            <DropdownMenuItem onSelect={onImportDocx}>
+              <FileText />
+              <span>Import DOCX…</span>
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+          </>
+        )}
         <DropdownMenuItem onSelect={() => onExport("markdown")}>
           <FileText />
           <span>Export as Markdown</span>
@@ -862,10 +879,23 @@ function InsertRibbon({
           icon={Minus}
         />
         <RTile
-          onClick={() =>
-            toast.info("Equations arrive with the LaTeX rendering batch.")
-          }
-          label="Equation"
+          onClick={() => {
+            const expr = window.prompt("LaTeX expression (inline):");
+            if (expr && expr.trim()) {
+              editor.chain().focus().insertMathInline({ expr: expr.trim() }).run();
+            }
+          }}
+          label="Inline math"
+          icon={Radical}
+        />
+        <RTile
+          onClick={() => {
+            const expr = window.prompt("LaTeX expression (block):");
+            if (expr && expr.trim()) {
+              editor.chain().focus().insertMathBlock({ expr: expr.trim() }).run();
+            }
+          }}
+          label="Block math"
           icon={Radical}
         />
       </RibbonGroup>
@@ -949,10 +979,24 @@ function LayoutRibbon({ editor }: RibbonProps & { editor: Editor }) {
 
 // ─── REFERENCES ───────────────────────────────────────────────────
 
-function ReferencesRibbon(_props: { editor: Editor }) {
-  void _props;
+function ReferencesRibbon({ editor }: { editor: Editor }) {
   return (
     <div className="scrollbar-hide flex items-stretch gap-2 overflow-x-auto">
+      <RibbonGroup label="Footnotes">
+        <RTile
+          onClick={() => {
+            const note = window.prompt("Footnote text:");
+            if (note && note.trim()) {
+              editor.chain().focus().insertFootnote({ note: note.trim() }).run();
+            }
+          }}
+          label="Insert footnote"
+          icon={StickyNote}
+        />
+      </RibbonGroup>
+
+      <RibbonSep />
+
       <RibbonGroup label="Citations">
         <RTile
           onClick={() => window.open("/dashboard/citations", "_self")}
@@ -2047,7 +2091,10 @@ function ImageSizeMenu({ editor }: { editor: Editor }) {
           Size
         </span>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="min-w-32">
+      <DropdownMenuContent align="start" className="min-w-40">
+        <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
+          Width preset
+        </div>
         {IMAGE_WIDTHS.map((w) => (
           <DropdownMenuItem
             key={w}
@@ -2057,6 +2104,18 @@ function ImageSizeMenu({ editor }: { editor: Editor }) {
             {w}
           </DropdownMenuItem>
         ))}
+        <DropdownMenuSeparator />
+        <DropdownMenuItem
+          onClick={() => {
+            const existing =
+              (editor.getAttributes("image").caption as string | undefined) ?? "";
+            const next = window.prompt("Image caption:", existing);
+            if (next === null) return;
+            editor.chain().focus().setImageCaption(next).run();
+          }}
+        >
+          Edit caption…
+        </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
   );

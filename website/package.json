@@ -44,6 +44,7 @@
     "convex": "^1.42.3",
     "diff": "^9.0.0",
     "html2pdf.js": "^0.14.0",
+    "katex": "^0.18.1",
     "lucide-react": "^1.27.0",
     "motion": "^12.42.2",
     "next": "16.2.11",
@@ -59,6 +60,7 @@
   "devDependencies": {
     "@tailwindcss/postcss": "^4",
     "@types/diff": "^8.0.0",
+    "@types/katex": "^0.16.8",
     "@types/node": "^20",
     "@types/react": "^19",
     "@types/react-dom": "^19",

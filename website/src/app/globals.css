@@ -1,5 +1,6 @@
 @import "tailwindcss";
 @import "tw-animate-css";
+@import "katex/dist/katex.min.css";
 @plugin "@tailwindcss/typography";
 
 @custom-variant dark (&:is(.dark *));
@@ -239,4 +240,58 @@ section[id] {
   display: block;
   margin: 0.75rem auto;
   border-radius: 6px;
+}
+.ProseMirror figure.sv-image-figure {
+  margin: 0.75rem auto;
+  text-align: center;
+}
+.ProseMirror figcaption.sv-image-caption {
+  font-size: 0.85rem;
+  color: var(--muted-foreground);
+  text-align: center;
+  margin-top: 0.25rem;
+  font-style: italic;
+}
+
+/* KaTeX equations. Inline atoms get a subtle background so users can
+   tell the whole formula is a single unit; block equations center. */
+.ProseMirror .somverba-math {
+  cursor: pointer;
+}
+.ProseMirror .somverba-math--inline {
+  padding: 0 2px;
+  background: color-mix(in oklab, var(--primary) 6%, transparent);
+  border-radius: 3px;
+}
+.ProseMirror .somverba-math--block {
+  display: block;
+  margin: 1rem 0;
+  text-align: center;
+}
+.ProseMirror .somverba-math-error {
+  color: #c04141;
+  font-family: monospace;
+}
+
+/* Footnotes — inline superscript reference + bottom-of-doc list. */
+.ProseMirror .somverba-footnote-ref {
+  color: var(--primary);
+  cursor: pointer;
+  padding: 0 2px;
+  font-weight: 600;
+}
+.ProseMirror .somverba-footnote-ref:hover {
+  text-decoration: underline;
+}
+.ProseMirror ol.somverba-footnote-list {
+  margin-top: 2rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--border);
+  font-size: 0.875rem;
+  color: var(--muted-foreground);
+  list-style: decimal;
+  padding-left: 1.5rem;
+}
+.ProseMirror ol.somverba-footnote-list li.somverba-footnote-item {
+  margin: 0.25rem 0;
 }
