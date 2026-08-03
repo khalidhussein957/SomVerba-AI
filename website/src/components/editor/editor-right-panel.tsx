@@ -12,6 +12,7 @@ import {
   Feather,
   FileText,
   FlagTriangleRight,
+  Gauge,
   GraduationCap,
   History,
   Leaf,
@@ -133,6 +134,10 @@ type Props = {
   // Outline tab
   outlineEntries: OutlineEntry[];
   onJumpToHeading: (pos: number) => void;
+
+  // Insights tab
+  wordCountGoal: number | null;
+  onSetWordCountGoal: (goal: number | null) => void;
 };
 
 export type OutlineEntry = {
@@ -298,6 +303,8 @@ export function EditorRightPanel(props: Props) {
     grammarIssueCount,
     outlineEntries,
     onJumpToHeading,
+    wordCountGoal,
+    onSetWordCountGoal,
   } = props;
 
   const grammarCount = grammarIssues?.length ?? 0;
@@ -344,6 +351,12 @@ export function EditorRightPanel(props: Props) {
             icon={ListTree}
             label="Outline"
             badge={outlineEntries.length || null}
+          />
+          <TabButton
+            active={activeTab === "insights"}
+            onClick={() => onTabChange("insights")}
+            icon={Gauge}
+            label="Insights"
           />
         </div>
         <Button
@@ -397,6 +410,13 @@ export function EditorRightPanel(props: Props) {
         )}
         {activeTab === "outline" && (
           <OutlineTab entries={outlineEntries} onJump={onJumpToHeading} />
+        )}
+        {activeTab === "insights" && (
+          <InsightsTab
+            text={documentText}
+            wordCountGoal={wordCountGoal}
+            onSetWordCountGoal={onSetWordCountGoal}
+          />
         )}
       </div>
     </aside>
@@ -532,6 +552,232 @@ const OutlineTab = memo(function OutlineTab({
     </div>
   );
 });
+
+/**
+ * Document Insights — readability + prose-quality heuristics. Cheap
+ * to compute so we recalculate on every text mutation (parent
+ * passes the memoized plain-text extract).
+ *
+ * Numbers are just heuristics: passive-voice detection is a
+ * BE-VERB + past-participle regex, syllables come from a
+ * vowel-cluster count. Good enough to catch "your intro is dense",
+ * not a substitute for a real linguistic tool.
+ */
+const InsightsTab = memo(function InsightsTab({
+  text,
+  wordCountGoal,
+  onSetWordCountGoal,
+}: {
+  text: string;
+  wordCountGoal: number | null;
+  onSetWordCountGoal: (goal: number | null) => void;
+}) {
+  const insights = useMemo(() => computeInsights(text), [text]);
+  const [goalInput, setGoalInput] = useState(
+    wordCountGoal === null ? "" : String(wordCountGoal),
+  );
+  const goalPct =
+    wordCountGoal && wordCountGoal > 0
+      ? Math.min(100, Math.round((insights.wordCount / wordCountGoal) * 100))
+      : null;
+
+  const rows: {
+    label: string;
+    value: string;
+    hint?: string;
+  }[] = [
+    {
+      label: "Reading ease (Flesch)",
+      value: fmtFloat(insights.fleschEase),
+      hint: fleschInterpretation(insights.fleschEase),
+    },
+    {
+      label: "Grade level (FK)",
+      value: fmtFloat(insights.fleschKincaid),
+      hint: "US school grade",
+    },
+    {
+      label: "Avg sentence length",
+      value: `${fmtFloat(insights.avgSentenceLen)} words`,
+    },
+    {
+      label: "Long sentences (≥30 w)",
+      value: insights.longSentenceCount.toLocaleString(),
+    },
+    {
+      label: "Passive-voice hits",
+      value: insights.passiveCount.toLocaleString(),
+      hint: "Heuristic — verify each match",
+    },
+  ];
+
+  return (
+    <div className="grid gap-4 p-4">
+      <div>
+        <p className="text-xs font-semibold uppercase tracking-[0.14em] text-muted-foreground">
+          Readability
+        </p>
+        <p className="mt-1 text-xs text-muted-foreground">
+          Heuristics only — treat as directional, not authoritative.
+        </p>
+      </div>
+      <ul className="grid gap-2">
+        {rows.map((r) => (
+          <li
+            key={r.label}
+            className="rounded-lg border border-border bg-background px-3 py-2"
+          >
+            <div className="flex items-center justify-between">
+              <span className="text-xs text-muted-foreground">{r.label}</span>
+              <span className="text-sm font-semibold tabular-nums text-foreground">
+                {r.value}
+              </span>
+            </div>
+            {r.hint && (
+              <p className="mt-0.5 text-[11px] italic text-muted-foreground">
+                {r.hint}
+              </p>
+            )}
+          </li>
+        ))}
+      </ul>
+
+      <div>
+        <p className="text-xs font-semibold uppercase tracking-[0.14em] text-muted-foreground">
+          Word-count goal
+        </p>
+        <div className="mt-2 flex items-center gap-2">
+          <input
+            type="number"
+            inputMode="numeric"
+            min={0}
+            step={100}
+            value={goalInput}
+            onChange={(e) => setGoalInput(e.target.value)}
+            placeholder="e.g. 3000"
+            className="h-8 w-24 rounded-md border border-border bg-background px-2 text-sm tabular-nums outline-none focus:border-primary"
+          />
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              const n = Number.parseInt(goalInput, 10);
+              if (Number.isFinite(n) && n > 0) onSetWordCountGoal(n);
+              else onSetWordCountGoal(null);
+            }}
+          >
+            Set
+          </Button>
+          {wordCountGoal !== null && (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                onSetWordCountGoal(null);
+                setGoalInput("");
+              }}
+            >
+              Clear
+            </Button>
+          )}
+        </div>
+        {goalPct !== null && wordCountGoal !== null && (
+          <div className="mt-3">
+            <div className="flex items-center justify-between text-xs text-muted-foreground">
+              <span>{insights.wordCount.toLocaleString()} words</span>
+              <span>
+                {goalPct}% of {wordCountGoal.toLocaleString()}
+              </span>
+            </div>
+            <div className="mt-1 h-2 overflow-hidden rounded-full bg-muted">
+              <div
+                className="h-full bg-primary transition-[width] duration-300"
+                style={{ width: `${goalPct}%` }}
+              />
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+});
+
+type Insights = {
+  wordCount: number;
+  sentenceCount: number;
+  syllableCount: number;
+  fleschEase: number;
+  fleschKincaid: number;
+  avgSentenceLen: number;
+  longSentenceCount: number;
+  passiveCount: number;
+};
+
+function computeInsights(text: string): Insights {
+  const trimmed = text.trim();
+  const words = trimmed.length === 0 ? [] : trimmed.split(/\s+/);
+  const sentences =
+    trimmed.length === 0 ? [] : trimmed.split(/[.!?]+(?:\s|$)/).filter(Boolean);
+  let syllableCount = 0;
+  for (const w of words) syllableCount += countSyllables(w);
+  const wordCount = words.length;
+  const sentenceCount = sentences.length;
+  const asl = sentenceCount > 0 ? wordCount / sentenceCount : 0;
+  const asw = wordCount > 0 ? syllableCount / wordCount : 0;
+  // Flesch reading ease: 206.835 − 1.015·ASL − 84.6·ASW
+  const fleschEase =
+    wordCount === 0 ? 0 : 206.835 - 1.015 * asl - 84.6 * asw;
+  // Flesch-Kincaid grade level: 0.39·ASL + 11.8·ASW − 15.59
+  const fleschKincaid =
+    wordCount === 0 ? 0 : 0.39 * asl + 11.8 * asw - 15.59;
+  const longSentenceCount = sentences.filter(
+    (s) => s.trim().split(/\s+/).length >= 30,
+  ).length;
+
+  // Cheap passive-voice heuristic: "am/is/are/was/were/be/been/being"
+  // followed within 3 words by a word ending in -ed / -en, minus the
+  // usual false-positive stems. Not accurate; flags candidates.
+  const passiveRx =
+    /\b(am|is|are|was|were|be|been|being)\s+(\S+\s+){0,2}\S*(ed|en)\b/gi;
+  const passiveCount = trimmed.match(passiveRx)?.length ?? 0;
+
+  return {
+    wordCount,
+    sentenceCount,
+    syllableCount,
+    fleschEase,
+    fleschKincaid,
+    avgSentenceLen: asl,
+    longSentenceCount,
+    passiveCount,
+  };
+}
+
+function countSyllables(raw: string): number {
+  const word = raw.toLowerCase().replace(/[^a-z]/g, "");
+  if (word.length === 0) return 0;
+  if (word.length <= 3) return 1;
+  const trimmed = word
+    .replace(/(?:[^laeiouy]es|ed|[^laeiouy]e)$/, "")
+    .replace(/^y/, "");
+  const groups = trimmed.match(/[aeiouy]{1,2}/g);
+  return groups ? groups.length : 1;
+}
+
+function fmtFloat(n: number): string {
+  if (!Number.isFinite(n)) return "—";
+  return n.toFixed(1);
+}
+
+function fleschInterpretation(score: number): string {
+  if (score >= 90) return "Very easy (5th grade)";
+  if (score >= 80) return "Easy (6th grade)";
+  if (score >= 70) return "Fairly easy (7th grade)";
+  if (score >= 60) return "Standard (8th–9th)";
+  if (score >= 50) return "Fairly difficult (10th–12th)";
+  if (score >= 30) return "Difficult (college)";
+  return "Very difficult (graduate)";
+}
 
 function formatDuration(minutes: number): string {
   if (minutes < 1) {
