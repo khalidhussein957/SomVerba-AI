@@ -66,8 +66,13 @@ export const ParagraphSpacing = Extension.create({
           hangingIndent: {
             default: null,
             parseHTML: (el: HTMLElement) => {
-              // Hanging indent = negative text-indent + matching
-              // positive padding-left. Only detect if both are set.
+              // Hanging indent has a specific signature: negative
+              // `text-indent` PLUS matching positive `padding-left`.
+              // Plain `padding-left` alone (e.g. pasted from Google
+              // Docs) is intentionally ignored — nothing else in the
+              // schema reads it and preserving it here would emit an
+              // inline style that doesn't match a hanging-indent
+              // behaviour on re-render.
               const ti = el.style.textIndent?.trim();
               const pl = el.style.paddingLeft?.trim();
               if (!ti || !pl || !ti.startsWith("-")) return null;
@@ -86,18 +91,20 @@ export const ParagraphSpacing = Extension.create({
   },
 
   addCommands() {
-    // Apply the same attribute patch to whichever of paragraph or
-    // heading is active. `updateAttributes` on a non-active type is
-    // a silent no-op, which is fine — the fallback keeps callers
-    // from having to detect the block type first.
+    // Pick the block type currently containing the selection and
+    // patch it. `updateAttributes` returns true even for non-active
+    // types (ProseMirror considers the transaction valid regardless
+    // of whether any node matched), so a `paragraph || heading`
+    // fallback would never advance past the first branch — the
+    // heading case would silently do nothing.
     const set =
       (name: string, value: string | null) =>
-      ({ commands }: import("@tiptap/core").CommandProps) => {
+      ({ editor, commands }: import("@tiptap/core").CommandProps) => {
         const patch: Record<string, string | null> = { [name]: value };
-        return (
-          commands.updateAttributes("paragraph", patch) ||
-          commands.updateAttributes("heading", patch)
-        );
+        if (editor.isActive("heading")) {
+          return commands.updateAttributes("heading", patch);
+        }
+        return commands.updateAttributes("paragraph", patch);
       };
     return {
       setSpaceBefore: (value: string) => set("spaceBefore", value),

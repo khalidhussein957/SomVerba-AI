@@ -594,7 +594,7 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
     if (format === "docx") {
       const t = toast.loading("Building DOCX…");
       try {
-        const { fileName, base64 } = await exportDocxAction({
+        const { fileName, base64, imageCount } = await exportDocxAction({
           documentId: docId,
         });
         const bin = atob(base64);
@@ -605,6 +605,14 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
         });
         triggerDownload(blob, fileName);
         toast.success("Exported as DOCX.", { id: t });
+        // The translator can't inline image binaries yet — surface
+        // the placeholder note once so users aren't surprised when
+        // they open the file and see `[Image: alt — url]` runs.
+        if (imageCount > 0) {
+          toast.info(
+            `${imageCount} image${imageCount === 1 ? "" : "s"} rendered as placeholder text — inline image support arrives in a follow-up.`,
+          );
+        }
       } catch (err) {
         toast.error(err instanceof Error ? err.message : "DOCX export failed.", {
           id: t,
@@ -613,6 +621,15 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
       return;
     }
     if (format === "pdf") {
+      // The PDF exporter needs the live editor DOM (to copy computed
+      // styles onto the clone) — bail early if the ProseMirror root
+      // isn't in the tree yet, which can happen if the user hits
+      // export before the editor mounts on a slow connection.
+      const proseMirror = document.querySelector<HTMLElement>(".ProseMirror");
+      if (!proseMirror) {
+        toast.error("Editor isn't ready yet — try again in a moment.");
+        return;
+      }
       const t = toast.loading("Building PDF…");
       try {
         // Lazy-load so the ~600 kB pdf/canvas bundle doesn't ship on
@@ -620,7 +637,7 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
         const { exportEditorToPdf } = await import("@/lib/export-pdf");
         await exportEditorToPdf({
           title: title || filename,
-          html: editor.getHTML(),
+          editorRoot: proseMirror,
           fileName: `${filename}.pdf`,
         });
         toast.success("Exported as PDF.", { id: t });
@@ -707,11 +724,12 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
     // generated text at the current cursor (not replacing anything).
     //
     // Generation intents (introduction/conclusion/title/abstract)
-    // consume the WHOLE document as context and land at the cursor.
-    // Title is a special case: we still send whole-doc text, but the
-    // result is a one-line title that the user usually wants pasted
-    // into the title field, not the body. We insert into the body for
-    // simplicity; a nicer target could come later.
+    // consume the WHOLE document as context. Placement is opinionated:
+    //   introduction / abstract → top of the document
+    //   conclusion              → end of the document
+    //   title                   → replaces the title field, NOT body
+    // We deliberately don't insert at the cursor because dropping a
+    // paragraph mid-heading (or mid-list) produces garbled output.
     let from: number;
     let to: number;
     let text: string;
@@ -731,18 +749,30 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
       from = cursor;
       to = cursor;
     } else if (isGeneration) {
-      // Send the whole document as the input passage. Truncate at the
-      // plan's char cap on the server; here we just feed everything.
-      text = editor.state.doc.textBetween(
+      // Whole-document context. Truncate to the plan's max input
+      // budget on the client so the user sees a friendly warning
+      // BEFORE we round-trip to the server for a 400.
+      const fullText = editor.state.doc.textBetween(
         0,
         editor.state.doc.content.size,
         "\n\n",
       );
-      if (text.trim().length < 50) {
+      if (fullText.trim().length < 50) {
         toast.error("Write at least a paragraph before generating.");
         return;
       }
-      const cursor = editor.state.selection.to;
+      const cap = maxInputChars;
+      if (fullText.length > cap) {
+        text = fullText.slice(0, cap);
+        toast.info(
+          `Document truncated to ${cap.toLocaleString()} chars for your plan — generation sees the first portion only.`,
+        );
+      } else {
+        text = fullText;
+      }
+      const docSize = editor.state.doc.content.size;
+      const cursor =
+        intent === "conclusion" ? docSize : Math.min(1, docSize);
       from = cursor;
       to = cursor;
     } else {
@@ -763,6 +793,28 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
     setAiLoading(intent);
     setPanelOpen(true);
     setPanelTab("ai");
+    // Title generation short-circuits the Accept/Reject suggestion
+    // panel — the result is a single line, and users expect it to
+    // replace the title field directly. Run the stream but don't
+    // stage a body insertion.
+    if (intent === "title") {
+      try {
+        await streamingRewrite.run({ text, intent, hint, documentId: docId });
+        if (streamingRewrite.status.kind === "done") {
+          const generated = streamingRewrite.status.text.trim();
+          if (generated) {
+            setTitle(generated);
+            void persist({ title: generated });
+            toast.success("Title updated.");
+          }
+        } else if (streamingRewrite.status.kind === "error") {
+          toast.error(streamingRewrite.status.message);
+        }
+      } finally {
+        setAiLoading(null);
+      }
+      return;
+    }
     // Seed the anchoring metadata (from/to/original); the rewritten
     // string comes from the streaming hook and updates live below.
     setSuggestionSeed({ intent, original: text, from, to });

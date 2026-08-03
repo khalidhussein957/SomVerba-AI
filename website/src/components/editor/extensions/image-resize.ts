@@ -27,11 +27,13 @@ export const ImageWithResize = Image.extend({
         },
         renderHTML: (attrs: { width?: string | null }) => {
           if (!attrs.width) return {};
-          // Prefer CSS width so relative sizes work. Absolute pixel
-          // widths in `width` attribute are also honoured by the
-          // browser but style-based sizing survives print + PDF
-          // export better.
-          return { style: `width: ${attrs.width}` };
+          // Prefer CSS width so relative sizes work. Explicitly set
+          // the HTML `width` attribute to an empty string so
+          // Tiptap's base Image extension can't ALSO emit a legacy
+          // `width="…"` attribute that fights the inline style —
+          // Word / PDF exporters that read whichever attribute they
+          // like first would otherwise pick the wrong one.
+          return { style: `width: ${attrs.width}`, width: null };
         },
       },
     };
