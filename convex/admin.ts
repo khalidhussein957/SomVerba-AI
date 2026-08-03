@@ -366,6 +366,41 @@ export const migratePhase75Intents = mutation({
 });
 
 /**
+ * Phase-7.6 sibling: adds the two new rewrite intents (professional,
+ * creative) and the four generation intents (introduction, conclusion,
+ * title, abstract) into every existing plan row. Free stays lean —
+ * generation is a paid affordance.
+ */
+export const migratePhase76Intents = mutation({
+  args: {},
+  returns: v.object({ updated: v.number() }),
+  handler: async (ctx) => {
+    await requireAdmin(ctx);
+    const plans = await ctx.db.query("plans").collect();
+    let updated = 0;
+    for (const plan of plans) {
+      const additions = plan.key === "free"
+        ? []
+        : [
+            "professional",
+            "creative",
+            "introduction",
+            "conclusion",
+            "title",
+            "abstract",
+          ];
+      if (additions.length === 0) continue;
+      const merged = Array.from(new Set([...plan.allowedIntents, ...additions]));
+      if (merged.length !== plan.allowedIntents.length) {
+        await ctx.db.patch(plan._id, { allowedIntents: merged });
+        updated++;
+      }
+    }
+    return { updated };
+  },
+});
+
+/**
  * Admin-only view of every workspace's system prompt. Lets platform
  * admins spot workspace admins who've written broken or off-brand
  * instructions that are shaping every AI output for their team.

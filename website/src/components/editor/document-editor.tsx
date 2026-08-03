@@ -51,11 +51,12 @@ import { TextStyle } from "@tiptap/extension-text-style";
 import { EditorContent, useEditor, useEditorState } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import { diffWordsWithSpace } from "diff";
-import Image from "@tiptap/extension-image";
 import { FindReplace } from "./extensions/find-replace";
+import { ImageWithResize } from "./extensions/image-resize";
 import { FontSize } from "./extensions/font-size";
 import { LineHeight } from "./extensions/line-height";
 import { ListStyle } from "./extensions/list-style";
+import { ParagraphSpacing } from "./extensions/paragraph-spacing";
 import { TextDecor } from "./extensions/text-decor";
 
 type SaveStatus = "idle" | "saving" | "retrying" | "saved" | "error";
@@ -188,6 +189,8 @@ const EDITOR_EXTENSIONS = [
   TaskItem.configure({ nested: false }),
   // Block-level line-height for Word-style spacing controls.
   LineHeight,
+  // Space-before / space-after / hanging-indent controls.
+  ParagraphSpacing,
   // Small caps + letter-spacing marks piggybacking on TextStyle
   // (Phase 7.5).
   TextDecor,
@@ -197,7 +200,8 @@ const EDITOR_EXTENSIONS = [
   FindReplace,
   // Image insertion via existing files.saveUpload pipeline. Inline
   // toggled so images sit within paragraphs, matching Word's default.
-  Image.configure({
+  // Wrapped by ImageWithResize so users can pick a width preset.
+  ImageWithResize.configure({
     inline: false,
     allowBase64: false,
     HTMLAttributes: {
@@ -236,6 +240,7 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
     api.editorImages.generateUploadUrl,
   );
   const saveEditorImage = useAction(api.editorImages.saveEditorImage);
+  const exportDocxAction = useAction(api.exportDocx.run);
 
   const [title, setTitle] = useState("");
   const [saveStatus, setSaveStatus] = useState<SaveStatus>("idle");
@@ -577,11 +582,56 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
    * we don't need a round-trip to Convex. DOCX / PDF need a heavier
    * server-side conversion pipeline — deferred to a follow-up.
    */
-  const onExport = (format: "html" | "markdown" | "text") => {
+  const onExport = async (
+    format: "html" | "markdown" | "text" | "docx" | "pdf",
+  ) => {
     if (!editor) return;
     const filename =
       (title.trim() || "Untitled").replace(/[^\w\s-]/g, "").replace(/\s+/g, "-") ||
       "document";
+
+    // DOCX + PDF exit early via their own code paths.
+    if (format === "docx") {
+      const t = toast.loading("Building DOCX…");
+      try {
+        const { fileName, base64 } = await exportDocxAction({
+          documentId: docId,
+        });
+        const bin = atob(base64);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        const blob = new Blob([bytes], {
+          type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        });
+        triggerDownload(blob, fileName);
+        toast.success("Exported as DOCX.", { id: t });
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : "DOCX export failed.", {
+          id: t,
+        });
+      }
+      return;
+    }
+    if (format === "pdf") {
+      const t = toast.loading("Building PDF…");
+      try {
+        // Lazy-load so the ~600 kB pdf/canvas bundle doesn't ship on
+        // every editor mount.
+        const { exportEditorToPdf } = await import("@/lib/export-pdf");
+        await exportEditorToPdf({
+          title: title || filename,
+          html: editor.getHTML(),
+          fileName: `${filename}.pdf`,
+        });
+        toast.success("Exported as PDF.", { id: t });
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : "PDF export failed.", {
+          id: t,
+        });
+      }
+      return;
+    }
+
     let content = "";
     let mime = "text/plain";
     let ext = "txt";
@@ -600,20 +650,29 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
       ext = "txt";
     }
     const blob = new Blob([content], { type: `${mime};charset=utf-8` });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `${filename}.${ext}`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
+    triggerDownload(blob, `${filename}.${ext}`);
     toast.success(`Exported as ${ext.toUpperCase()}.`);
   };
 
   const onPrint = () => {
     if (typeof window !== "undefined") window.print();
   };
+
+  /**
+   * Kick off a browser file download for a given Blob. Extracted so
+   * DOCX + PDF + text exports share one code path (create link, click,
+   * revoke URL) without accumulating tiny per-format duplicates.
+   */
+  function triggerDownload(blob: Blob, fileName: string): void {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = fileName;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  }
 
   const runAiOnSelection = async (intent: RewriteIntent, hint?: string) => {
     if (!editor) return;
@@ -646,9 +705,21 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
     // last ~2000 chars leading up to the cursor as the seed so the
     // model can produce a natural continuation, and insert the
     // generated text at the current cursor (not replacing anything).
+    //
+    // Generation intents (introduction/conclusion/title/abstract)
+    // consume the WHOLE document as context and land at the cursor.
+    // Title is a special case: we still send whole-doc text, but the
+    // result is a one-line title that the user usually wants pasted
+    // into the title field, not the body. We insert into the body for
+    // simplicity; a nicer target could come later.
     let from: number;
     let to: number;
     let text: string;
+    const isGeneration =
+      intent === "introduction" ||
+      intent === "conclusion" ||
+      intent === "title" ||
+      intent === "abstract";
     if (intent === "continue") {
       const cursor = editor.state.selection.to;
       const docStart = Math.max(0, cursor - 2000);
@@ -657,6 +728,21 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
         toast.error("Write at least a sentence before continuing.");
         return;
       }
+      from = cursor;
+      to = cursor;
+    } else if (isGeneration) {
+      // Send the whole document as the input passage. Truncate at the
+      // plan's char cap on the server; here we just feed everything.
+      text = editor.state.doc.textBetween(
+        0,
+        editor.state.doc.content.size,
+        "\n\n",
+      );
+      if (text.trim().length < 50) {
+        toast.error("Write at least a paragraph before generating.");
+        return;
+      }
+      const cursor = editor.state.selection.to;
       from = cursor;
       to = cursor;
     } else {

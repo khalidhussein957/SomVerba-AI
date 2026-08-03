@@ -64,6 +64,12 @@ const SEED_PLANS = [
       "humanize",
       "simplify",
       "formalize",
+      "professional",
+      "creative",
+      "introduction",
+      "conclusion",
+      "title",
+      "abstract",
     ],
     maxDocuments: 100,
     maxFileStorageMb: 500,
@@ -97,6 +103,12 @@ const SEED_PLANS = [
       "humanize",
       "simplify",
       "formalize",
+      "professional",
+      "creative",
+      "introduction",
+      "conclusion",
+      "title",
+      "abstract",
     ],
     maxDocuments: 500,
     maxFileStorageMb: 2000,
@@ -127,6 +139,12 @@ const SEED_PLANS = [
       "humanize",
       "simplify",
       "formalize",
+      "professional",
+      "creative",
+      "introduction",
+      "conclusion",
+      "title",
+      "abstract",
     ],
     maxDocuments: undefined,
     maxFileStorageMb: 10000,
@@ -198,13 +216,24 @@ export const seedDefaults = mutation({
         if (Object.keys(patch).length > 0) {
           await ctx.db.patch(existing._id, patch);
         }
-        // Phase-7.5 intent union widening. Free gets "simplify"; all
-        // paid plans get the full trio. Mirrors migratePhase75Intents
-        // in convex/admin.ts but runs here so operators don't have to
-        // remember to call the admin migration by hand after deploy.
+        // Phase-7.5 + 7.6 intent-union widening. Free stays lean
+        // (approachability rewrites); paid tiers get the full generation
+        // toolkit. Mirrors migratePhase75Intents / migratePhase76Intents
+        // in convex/admin.ts so operators don't have to remember to call
+        // the admin migration by hand after deploy.
         const additions = existing.key === "free"
           ? ["simplify"]
-          : ["humanize", "simplify", "formalize"];
+          : [
+              "humanize",
+              "simplify",
+              "formalize",
+              "professional",
+              "creative",
+              "introduction",
+              "conclusion",
+              "title",
+              "abstract",
+            ];
         const merged = Array.from(
           new Set([...existing.allowedIntents, ...additions]),
         );

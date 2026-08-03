@@ -5,8 +5,13 @@ import type { EditorRightTab } from "@/stores/ui";
 import {
   BarChart3,
   BookOpen,
+  BookOpenText,
+  Briefcase,
   Check,
   Clock,
+  Feather,
+  FileText,
+  FlagTriangleRight,
   GraduationCap,
   History,
   Leaf,
@@ -16,6 +21,7 @@ import {
   RotateCcw,
   Save,
   Sparkles,
+  Type,
   UserRound,
   Wand2,
   X,
@@ -52,7 +58,13 @@ export type RewriteIntent =
   | "outline"
   | "humanize"
   | "simplify"
-  | "formalize";
+  | "formalize"
+  | "professional"
+  | "creative"
+  | "introduction"
+  | "conclusion"
+  | "title"
+  | "abstract";
 
 export type ActiveSuggestion = {
   intent: RewriteIntent;
@@ -194,6 +206,49 @@ const AI_ACTIONS: {
     hint: "Lift to a professional / academic register",
     icon: GraduationCap,
     requiresSelection: true,
+  },
+  {
+    intent: "professional",
+    label: "Professional",
+    hint: "Polished business-appropriate rewrite",
+    icon: Briefcase,
+    requiresSelection: true,
+  },
+  {
+    intent: "creative",
+    label: "Creative",
+    hint: "Vivid, more evocative phrasing",
+    icon: Feather,
+    requiresSelection: true,
+  },
+  // Generation intents run on the whole document, not a selection.
+  {
+    intent: "introduction",
+    label: "Write intro",
+    hint: "Draft an opening based on the document",
+    icon: BookOpenText,
+    requiresSelection: false,
+  },
+  {
+    intent: "conclusion",
+    label: "Write conclusion",
+    hint: "Close the document with a synthesis",
+    icon: FlagTriangleRight,
+    requiresSelection: false,
+  },
+  {
+    intent: "title",
+    label: "Suggest title",
+    hint: "Propose a concise document title",
+    icon: Type,
+    requiresSelection: false,
+  },
+  {
+    intent: "abstract",
+    label: "Generate abstract",
+    hint: "150–250 word academic abstract",
+    icon: FileText,
+    requiresSelection: false,
   },
 ];
 

@@ -28,6 +28,12 @@ export const rewriteIntentLiteral = v.union(
   v.literal("humanize"),
   v.literal("simplify"),
   v.literal("formalize"),
+  v.literal("professional"),
+  v.literal("creative"),
+  v.literal("introduction"),
+  v.literal("conclusion"),
+  v.literal("title"),
+  v.literal("abstract"),
 );
 
 /**

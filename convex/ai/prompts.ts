@@ -28,6 +28,12 @@ export type PromptId =
   | "rewrite.humanize.v1"
   | "rewrite.simplify.v1"
   | "rewrite.formalize.v1"
+  | "rewrite.professional.v1"
+  | "rewrite.creative.v1"
+  | "generate.introduction.v1"
+  | "generate.conclusion.v1"
+  | "generate.title.v1"
+  | "generate.abstract.v1"
   | "rewrite.improveAcademic.v1"
   | "project.outline.v1"
   | "project.section.v1"
@@ -192,6 +198,54 @@ export const PROMPTS: Record<PromptId, PromptEntry> = {
     user: (text) =>
       `Rewrite this text in a formal, professional register:\n\n${text}`,
   },
+  "rewrite.professional.v1": {
+    id: "rewrite.professional.v1",
+    version: 1,
+    system:
+      "You are a writing assistant. Rewrite the passage in a polished professional register — clear, confident, business-appropriate, no filler. Return ONLY the rewritten text.",
+    user: (text) =>
+      `Rewrite this text in a polished, professional voice:\n\n${text}`,
+  },
+  "rewrite.creative.v1": {
+    id: "rewrite.creative.v1",
+    version: 1,
+    system:
+      "You are a writing assistant with a flair for vivid prose. Rewrite the passage with more evocative language, varied rhythm, and a touch of personality — without inventing new facts. Return ONLY the rewritten text.",
+    user: (text) =>
+      `Rewrite this text with more vivid, creative phrasing (same facts):\n\n${text}`,
+  },
+  "generate.introduction.v1": {
+    id: "generate.introduction.v1",
+    version: 1,
+    system:
+      "You are a writing assistant. Write an introduction (2–4 paragraphs) that opens the given document. Establish context, state the thesis or purpose, and preview the structure. Match the document's register. Return ONLY the introduction text.",
+    user: (text) =>
+      `Draft an introduction for this document:\n\n${text}`,
+  },
+  "generate.conclusion.v1": {
+    id: "generate.conclusion.v1",
+    version: 1,
+    system:
+      "You are a writing assistant. Write a conclusion (1–3 paragraphs) that closes the given document. Restate the thesis in fresh words, synthesize the key points, and gesture toward implications or next steps. Do not introduce new arguments. Return ONLY the conclusion text.",
+    user: (text) =>
+      `Draft a conclusion for this document:\n\n${text}`,
+  },
+  "generate.title.v1": {
+    id: "generate.title.v1",
+    version: 1,
+    system:
+      "You are a writing assistant. Propose a single title for the given document — concise (under 12 words), specific to the content, no colon-subtitle unless the document is clearly academic. Return ONLY the title, no quotes.",
+    user: (text) =>
+      `Suggest a title for this document:\n\n${text}`,
+  },
+  "generate.abstract.v1": {
+    id: "generate.abstract.v1",
+    version: 1,
+    system:
+      "You are an academic writing assistant. Write a structured abstract (150–250 words) for the given document. Cover: background, methods/approach, results/argument, conclusion. Match the discipline's conventions. Return ONLY the abstract, no heading.",
+    user: (text) =>
+      `Draft an abstract for this document:\n\n${text}`,
+  },
   "rewrite.improveAcademic.v1": {
     id: "rewrite.improveAcademic.v1",
     version: 1,
@@ -300,7 +354,13 @@ export type RewriteIntent =
   | "outline"
   | "humanize"
   | "simplify"
-  | "formalize";
+  | "formalize"
+  | "professional"
+  | "creative"
+  | "introduction"
+  | "conclusion"
+  | "title"
+  | "abstract";
 
 export function promptIdForRewriteIntent(intent: RewriteIntent | "chat"): PromptId {
   // "chat" is a valid *intent* (accepted by quota + billing) but has
@@ -338,5 +398,17 @@ export function promptIdForRewriteIntent(intent: RewriteIntent | "chat"): Prompt
       return "rewrite.simplify.v1";
     case "formalize":
       return "rewrite.formalize.v1";
+    case "professional":
+      return "rewrite.professional.v1";
+    case "creative":
+      return "rewrite.creative.v1";
+    case "introduction":
+      return "generate.introduction.v1";
+    case "conclusion":
+      return "generate.conclusion.v1";
+    case "title":
+      return "generate.title.v1";
+    case "abstract":
+      return "generate.abstract.v1";
   }
 }

@@ -41,6 +41,7 @@ import type * as citations from "../citations.js";
 import type * as documents from "../documents.js";
 import type * as editorImages from "../editorImages.js";
 import type * as evidence from "../evidence.js";
+import type * as exportDocx from "../exportDocx.js";
 import type * as extension from "../extension.js";
 import type * as files from "../files.js";
 import type * as http from "../http.js";
@@ -97,6 +98,7 @@ declare const fullApi: ApiFromModules<{
   documents: typeof documents;
   editorImages: typeof editorImages;
   evidence: typeof evidence;
+  exportDocx: typeof exportDocx;
   extension: typeof extension;
   files: typeof files;
   http: typeof http;
