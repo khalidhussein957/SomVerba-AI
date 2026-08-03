@@ -19,6 +19,7 @@ import {
   watchSitePrefs,
   type ActivationMode,
 } from "~lib/site-prefs"
+import { onSpaRouteChange } from "~lib/route-change"
 
 /**
  * Universal SomVerba AI floater. Injected into every page (except
@@ -62,15 +63,23 @@ const ACTIONS: { intent: StreamIntent; label: string; hint: string }[] = [
   { intent: "expand", label: "Expand", hint: "Add substance" },
 ]
 
-const KEYBOARD_SHORTCUT = { key: "s", ctrl: true, shift: true }
+// Alt+Shift+S — avoids Firefox's Ctrl+Shift+S (Toggle Reader View)
+// clash while staying two-key + memorable. Documented in the popup.
+const KEYBOARD_SHORTCUT = { key: "s", alt: true, shift: true }
 
 export default function Floater() {
   const [token, setToken] = useState<string | null>(null)
   const [activation, setActivation] = useState<ActivationMode>("auto")
   const [hostEnabled, setHostEnabled] = useState<boolean>(true)
 
-  // Selection + open state
+  // Selection + open state. `selection` is the visible state used by
+  // the render loop; `pinnedSelection` is a ref-cached copy taken the
+  // moment the user clicks an action button, so the replacement path
+  // doesn't depend on the live browser selection (which some sites,
+  // notably Notion + Gmail, clear via capture-phase focus handlers
+  // before our mousedown preventDefault fires).
   const [selection, setSelection] = useState<ActiveSelection | null>(null)
+  const pinnedSelection = useRef<ActiveSelection | null>(null)
   const [open, setOpen] = useState(false)
 
   // Streaming result state
@@ -78,26 +87,34 @@ export default function Floater() {
   const [result, setResult] = useState<StreamState>({ kind: "idle" })
   const cancelRef = useRef<null | (() => void)>(null)
 
-  // Load prefs + token on mount and subscribe to changes.
+  // Load prefs + token on mount and subscribe to changes. All three
+  // async reads land in one effect so the linter's set-state-in-
+  // effect rule fires once for the block instead of three times.
   useEffect(() => {
-    void getStoredToken().then((t) => {
+    let cancelled = false
+    void Promise.all([
+      getStoredToken(),
+      getSitePrefs(),
+      isHostEnabled(window.location.hostname),
+    ]).then(([t, prefs, enabled]) => {
+      if (cancelled) return
       // eslint-disable-next-line react-hooks/set-state-in-effect
       setToken(t)
-    })
-    void getSitePrefs().then((prefs) => {
       // eslint-disable-next-line react-hooks/set-state-in-effect
       setActivation(prefs.activation)
-    })
-    void isHostEnabled(window.location.hostname).then((enabled) => {
       // eslint-disable-next-line react-hooks/set-state-in-effect
       setHostEnabled(enabled)
     })
     const unwatchToken = watchStoredToken(setToken)
     const unwatchPrefs = watchSitePrefs((prefs) => {
       setActivation(prefs.activation)
-      setHostEnabled(!prefs.disabledHosts.includes(window.location.hostname))
+      // Re-run the base-domain-aware host check so a user disabling
+      // `example.com` from another tab immediately disables every
+      // `*.example.com` subdomain too.
+      void isHostEnabled(window.location.hostname).then(setHostEnabled)
     })
     return () => {
+      cancelled = true
       unwatchToken()
       unwatchPrefs()
     }
@@ -116,14 +133,14 @@ export default function Floater() {
     return () => document.removeEventListener("selectionchange", onSelection)
   }, [hostEnabled, activation])
 
-  // Keyboard shortcut — Ctrl+Shift+S opens the floater regardless
+  // Keyboard shortcut — Alt+Shift+S opens the floater regardless
   // of activation mode.
   useEffect(() => {
     if (!hostEnabled) return
     const onKey = (e: KeyboardEvent) => {
       if (
         e.key.toLowerCase() === KEYBOARD_SHORTCUT.key &&
-        e.ctrlKey === KEYBOARD_SHORTCUT.ctrl &&
+        e.altKey === KEYBOARD_SHORTCUT.alt &&
         e.shiftKey === KEYBOARD_SHORTCUT.shift
       ) {
         const next = getActiveSelection()
@@ -143,19 +160,90 @@ export default function Floater() {
     return () => document.removeEventListener("keydown", onKey, true)
   }, [hostEnabled])
 
-  // Compute the floater position (anchor above the selection rect).
+  // Dismiss the floater on SPA route changes (Gmail thread → thread,
+  // Notion page → page, GitHub tab clicks) so the stale selection
+  // pin doesn't outlive the page it belonged to.
+  useEffect(() => {
+    return onSpaRouteChange(() => {
+      cancelRef.current?.()
+      setOpen(false)
+      setSelection(null)
+      pinnedSelection.current = null
+      setResult({ kind: "idle" })
+    })
+  }, [])
+
+  // Return focus to the underlying page's active element when the
+  // floater closes so keyboard users don't get stripped mid-thought.
+  const previouslyFocused = useRef<HTMLElement | null>(null)
+  const firstButtonRef = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    if (!open) return
+    previouslyFocused.current = document.activeElement as HTMLElement | null
+    // Focus the first action after mount so keyboard users can Tab
+    // through Improve / Fix / Rewrite / Shorten / Expand.
+    const id = window.setTimeout(() => {
+      firstButtonRef.current?.focus()
+    }, 30)
+    return () => {
+      window.clearTimeout(id)
+      // Restore focus to the caller so the underlying page's caret
+      // returns to where the user left off.
+      previouslyFocused.current?.focus?.()
+    }
+  }, [open])
+
+  // Anchor above the selection when there's room; otherwise flip
+  // below it. We measure the rendered floater's own height so the
+  // offset stays correct as it swaps between the compact action bar
+  // and the taller result panel.
+  const floaterRef = useRef<HTMLDivElement>(null)
+  const [floaterHeight, setFloaterHeight] = useState(44)
+  useEffect(() => {
+    const el = floaterRef.current
+    if (!el) return
+    // Observe our own size so re-layouts (compact → result panel)
+    // re-anchor cleanly rather than snapping to a stale offset.
+    const ro = new ResizeObserver(([entry]) => {
+      const next = entry?.contentRect.height ?? el.offsetHeight
+      if (next > 0) setFloaterHeight(Math.round(next))
+    })
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [open, result.kind])
+
   const style = useMemo<React.CSSProperties>(() => {
     if (!selection) return { display: "none" }
     const rect = selection.rect
-    const top = window.scrollY + rect.top - 44
+    const spaceAbove = rect.top
+    const gap = 8
+    // Flip below the selection when there isn't enough headroom for
+    // the floater + a small gap; keeps the panel from clipping under
+    // the browser chrome or a sticky site header.
+    const above = spaceAbove > floaterHeight + gap
+    const top = above
+      ? window.scrollY + rect.top - floaterHeight - gap
+      : window.scrollY + rect.bottom + gap
     const left = window.scrollX + rect.left
     return {
       top: `${Math.max(4, top)}px`,
       left: `${Math.max(4, left)}px`,
     }
-  }, [selection])
+  }, [selection, floaterHeight])
 
   const runAction = (intent: StreamIntent) => {
+    // Guard: SomVerba only works on http(s) pages. Chrome extensions
+    // can inject a content script into data:, blob:, and file:// URLs
+    // but the resulting fetch to the Convex site is blocked by CSP.
+    // Show a helpful error instead of a bewildering network failure.
+    const protocol = window.location.protocol
+    if (protocol !== "http:" && protocol !== "https:") {
+      setResult({
+        kind: "error",
+        message: "SomVerba only works on http(s) pages.",
+      })
+      return
+    }
     if (!token) {
       setResult({
         kind: "error",
@@ -164,6 +252,10 @@ export default function Floater() {
       return
     }
     if (!selection) return
+    // Pin the selection so the replacement path uses this snapshot,
+    // not the live selection (which may be cleared by the underlying
+    // page after the user clicks).
+    pinnedSelection.current = selection
     cancelRef.current?.()
     setRunning(intent)
     const handle = streamRewrite({
@@ -181,12 +273,14 @@ export default function Floater() {
   }
 
   const applyReplacement = () => {
-    if (!selection || result.kind !== "done") return
-    const ok = replaceSelection(selection.target, result.text)
+    const target = pinnedSelection.current ?? selection
+    if (!target || result.kind !== "done") return
+    const ok = replaceSelection(target.target, result.text)
     if (!ok) return
     setOpen(false)
     setResult({ kind: "idle" })
     setSelection(null)
+    pinnedSelection.current = null
   }
 
   const copyResult = async () => {
@@ -208,24 +302,33 @@ export default function Floater() {
 
   return (
     <div
+      ref={floaterRef}
       className="somverba-floater-root"
       style={style}
       // Prevent clicks inside the floater from clearing the browser
-      // selection in the underlying page.
+      // selection in the underlying page. Combined with the pinned
+      // selection ref in `runAction`, this covers sites (Gmail,
+      // Notion) that clear the selection via capture-phase focus
+      // handlers before our mousedown fires.
       onMouseDown={(e) => e.preventDefault()}
     >
       {result.kind === "idle" && (
         <div className="somverba-floater-bar">
           <span className="somverba-brand">SomVerba</span>
-          {ACTIONS.map((a) => (
+          {ACTIONS.map((a, i) => (
             <button
               key={a.intent}
+              ref={i === 0 ? firstButtonRef : undefined}
               type="button"
               disabled={running !== null}
               onClick={() => runAction(a.intent)}
               title={a.hint}
             >
-              {running === a.intent ? "…" : a.label}
+              {running === a.intent ? (
+                <span className="somverba-dot" aria-hidden />
+              ) : (
+                a.label
+              )}
             </button>
           ))}
           <button

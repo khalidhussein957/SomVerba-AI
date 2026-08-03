@@ -569,11 +569,16 @@ insertion inline (still routed through the citations page).
       no long-lived credentials in the DOM.
 - [x] User-controlled activation — two modes: "on selection"
       (default) shows the floater whenever text is selected, or
-      "shortcut only" hides it unless the user hits Ctrl+Shift+S.
+      "shortcut only" hides it unless the user hits Alt+Shift+S.
       Escape always dismisses.
 - [-] Additional shipped surfaces documented for future batches:
       inline chat pane, DOCX/PDF file-drop from the popup,
       workspace switcher in the extension.
+- [-] Extension-side unit tests — deferred; the extension package
+      doesn't yet have a jsdom-based test runner. Follow-up: add
+      vitest + jsdom to `som-verba-ai/package.json` and cover
+      `lib/selection.ts`, `lib/replace.ts`, `lib/site-prefs.ts` +
+      `baseHost`, and `lib/rewrite-stream.ts` SSE parsing.
 
 ## Phase 9: Collaboration and Organizations
 

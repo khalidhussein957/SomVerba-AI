@@ -2,16 +2,16 @@ import type { PlasmoCSConfig } from "plasmo"
 import { useEffect } from "react"
 
 /**
- * Google Docs adapter. Docs paints its own document surface on a
- * <canvas> element (as of Feb 2021), so the browser's native text
- * selection APIs don't return anything useful — `window.getSelection`
- * is always collapsed inside the canvas.
+ * Google Docs adapter. Docs paints its document surface on a
+ * `<canvas>` element (since Feb 2021), so `window.getSelection()`
+ * returns collapsed inside the doc body — the universal floater
+ * has nothing to bind to.
  *
- * A full Docs integration would need the sync-clipboard API (copy →
- * paste back), which is a larger scope. This adapter tags the doc
- * surface with a data attribute so the popup can show a "Google
- * Docs isn't fully supported yet — copy/paste through the popup for
- * now" hint instead of silently doing nothing.
+ * This adapter drops a `<meta>` marker in the page head so the
+ * popup + future features can detect a Docs page and show a
+ * "Docs isn't fully supported yet — copy/paste through the popup"
+ * hint. Also serves as the narrow host-permission match for
+ * docs.google.com.
  */
 
 export const config: PlasmoCSConfig = {

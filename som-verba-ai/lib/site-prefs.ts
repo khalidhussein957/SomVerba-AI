@@ -46,16 +46,57 @@ export async function saveSitePrefs(prefs: SitePrefs): Promise<void> {
   })
 }
 
+/**
+ * Normalise a hostname to its base domain (roughly eTLD+1) so
+ * `disabledHosts` entries don't need an entry per subdomain. This
+ * is a heuristic — a real publicsuffix parser would handle .co.uk
+ * / .com.au correctly, but the cost/benefit of shipping the full
+ * public-suffix list to a browser extension isn't worth it here.
+ *
+ * The heuristic: strip everything before the last two labels
+ * (`sub.example.com` → `example.com`), unless the last two labels
+ * are a known two-part TLD, in which case keep the last three.
+ */
+const TWO_PART_TLDS = new Set([
+  "co.uk", "com.au", "co.nz", "co.jp", "co.kr", "co.in", "co.za",
+  "com.br", "com.mx", "com.tr", "com.sg", "org.uk", "gov.uk",
+  "ac.uk", "ne.jp", "or.jp", "or.kr",
+])
+
+export function baseHost(hostname: string): string {
+  const labels = hostname.split(".").filter(Boolean)
+  if (labels.length <= 2) return hostname
+  const lastTwo = labels.slice(-2).join(".")
+  if (TWO_PART_TLDS.has(lastTwo)) {
+    return labels.slice(-3).join(".")
+  }
+  return lastTwo
+}
+
+/**
+ * `isHostEnabled(host)` returns false when the host — or its base
+ * domain — has been disabled by the user. Matches disabled entries
+ * against both the exact hostname and the base-domain form so users
+ * can disable a whole company (`example.com`) in one click without
+ * enumerating every subdomain.
+ */
 export async function isHostEnabled(host: string): Promise<boolean> {
   const prefs = await getSitePrefs()
-  return !prefs.disabledHosts.includes(host)
+  const base = baseHost(host)
+  return !prefs.disabledHosts.includes(host) && !prefs.disabledHosts.includes(base)
 }
 
 export async function toggleHost(host: string, enabled: boolean): Promise<void> {
   const prefs = await getSitePrefs()
   const set = new Set(prefs.disabledHosts)
-  if (enabled) set.delete(host)
-  else set.add(host)
+  const base = baseHost(host)
+  if (enabled) {
+    set.delete(host)
+    set.delete(base)
+  } else {
+    // Disable the base domain so subdomains are covered too.
+    set.add(base)
+  }
   await saveSitePrefs({ ...prefs, disabledHosts: Array.from(set) })
 }
 

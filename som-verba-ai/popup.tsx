@@ -17,6 +17,7 @@ import {
   watchStoredToken
 } from "./lib/session"
 import {
+  baseHost,
   getSitePrefs,
   saveSitePrefs,
   type ActivationMode
@@ -62,10 +63,18 @@ const actionIntents: Record<Action, RewriteIntent> = {
 
 /**
  * Try to replace the current text selection in the active tab with the
- * given replacement. Works in standard inputs, textareas, and
- * contenteditable regions via document.execCommand("insertText"). Falls
- * back to copying the text to the clipboard if the tab is not scriptable
- * (e.g. chrome:// URLs).
+ * given replacement. Runs a self-contained function via
+ * chrome.scripting.executeScript — it can't import `lib/replace.ts`
+ * because injected functions execute in the tab's isolated world with
+ * no access to the extension's own module graph.
+ *
+ * The injected function mirrors `lib/replace.ts` (setRangeText for
+ * inputs, execCommand("insertText") with Range fallback for
+ * contenteditable). If we ever change the primary logic, keep the
+ * two in sync — see the comment in `lib/replace.ts`.
+ *
+ * Falls back to writing the replacement to the clipboard when the
+ * tab isn't scriptable (chrome://, edge://, view-source://, etc.).
  */
 async function replaceSelectionInActiveTab(replacement: string) {
   try {
@@ -78,6 +87,10 @@ async function replaceSelectionInActiveTab(replacement: string) {
     const [{ result }] = await chrome.scripting.executeScript({
       target: { tabId },
       args: [replacement],
+      // Kept inline (not imported from lib/replace) because
+      // chrome.scripting.executeScript serialises the function into
+      // the target page's isolated world — extension modules aren't
+      // available there.
       func: (text: string) => {
         const active = document.activeElement as
           | HTMLInputElement
@@ -90,11 +103,23 @@ async function replaceSelectionInActiveTab(replacement: string) {
         ) {
           const start = active.selectionStart ?? 0
           const end = active.selectionEnd ?? 0
-          active.setRangeText(text, start, end, "end")
+          // "select" mirrors lib/replace so the caret behaviour matches
+          // (the replaced range is left selected for further edits).
+          active.setRangeText(text, start, end, "select")
           active.dispatchEvent(new Event("input", { bubbles: true }))
+          active.dispatchEvent(new Event("change", { bubbles: true }))
           return true
         }
-        // contenteditable / general selection
+        // contenteditable / general selection — prefer execCommand
+        // for undo-stack fidelity, fall back to Range replacement.
+        if (active && "isContentEditable" in active && active.isContentEditable) {
+          active.focus()
+        }
+        try {
+          if (document.execCommand("insertText", false, text)) return true
+        } catch {
+          /* insertText unavailable — fall through */
+        }
         const selection = window.getSelection()
         if (selection && selection.rangeCount > 0) {
           const range = selection.getRangeAt(0)
@@ -644,7 +669,7 @@ function ResearchView() {
           <li>Search papers by keyword, DOI, or author</li>
           <li>Save verified sources into a workspace collection</li>
           <li>Insert APA / MLA / IEEE / Chicago citations</li>
-          <li>Turn selected text into a research query with Ctrl+Shift+S</li>
+          <li>Turn selected text into a research query with Alt+Shift+S</li>
         </ul>
       </section>
     </main>
@@ -655,6 +680,7 @@ function ResearchView() {
 function InPageAssistantCard() {
   const [activation, setActivation] = useState<ActivationMode>("auto")
   const [activeHost, setActiveHost] = useState<string | null>(null)
+  const [activeProtocol, setActiveProtocol] = useState<string | null>(null)
   const [hostEnabled, setHostEnabled] = useState(true)
   const [loaded, setLoaded] = useState(false)
 
@@ -664,22 +690,33 @@ function InPageAssistantCard() {
       .then((tabs) => {
         const url = tabs[0]?.url ?? ""
         try {
-          const host = url ? new URL(url).hostname : null
-          setActiveHost(host)
+          const parsed = url ? new URL(url) : null
+          setActiveHost(parsed?.hostname ?? null)
+          setActiveProtocol(parsed?.protocol ?? null)
         } catch {
           setActiveHost(null)
+          setActiveProtocol(null)
         }
       })
     void getSitePrefs().then((prefs) => {
       setActivation(prefs.activation)
       if (activeHost) {
-        setHostEnabled(!prefs.disabledHosts.includes(activeHost))
+        const base = baseHost(activeHost)
+        setHostEnabled(
+          !prefs.disabledHosts.includes(activeHost) &&
+            !prefs.disabledHosts.includes(base),
+        )
       }
       setLoaded(true)
     })
     // We intentionally re-run once activeHost resolves.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeHost])
+
+  const isBrowserPage =
+    activeProtocol !== null &&
+    activeProtocol !== "http:" &&
+    activeProtocol !== "https:"
 
   const toggleActivation = async (next: ActivationMode) => {
     setActivation(next)
@@ -693,8 +730,14 @@ function InPageAssistantCard() {
     setHostEnabled(nextEnabled)
     const prefs = await getSitePrefs()
     const set = new Set(prefs.disabledHosts)
-    if (nextEnabled) set.delete(activeHost)
-    else set.add(activeHost)
+    const base = baseHost(activeHost)
+    if (nextEnabled) {
+      set.delete(activeHost)
+      set.delete(base)
+    } else {
+      // Disable the base domain — covers every subdomain in one go.
+      set.add(base)
+    }
     await saveSitePrefs({ ...prefs, disabledHosts: Array.from(set) })
   }
 
@@ -705,10 +748,28 @@ function InPageAssistantCard() {
         className="muted"
         style={{ margin: "6px 0 12px", fontSize: 11, lineHeight: 1.5 }}>
         The floating toolbar that appears next to your selection on any
-        editable field. Ctrl+Shift+S opens it manually.
+        editable field. Alt+Shift+S opens it manually.
       </p>
 
-      {activeHost && (
+      {isBrowserPage && (
+        <p
+          className="muted"
+          style={{
+            margin: "6px 0 12px",
+            padding: "8px 10px",
+            fontSize: 11,
+            lineHeight: 1.5,
+            border: "1px dashed var(--line)",
+            borderRadius: 8,
+            background: "var(--surface)"
+          }}>
+          SomVerba doesn&apos;t run on browser pages (
+          <code style={{ fontFamily: "monospace" }}>{activeProtocol}</code>).
+          Open the assistant on a normal website.
+        </p>
+      )}
+
+      {activeHost && !isBrowserPage && (
         <div
           className="context-line"
           style={{ paddingTop: 0, paddingBottom: 8 }}>

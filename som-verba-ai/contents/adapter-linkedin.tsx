@@ -1,11 +1,10 @@
 import type { PlasmoCSConfig } from "plasmo"
-import { useEffect } from "react"
 
 /**
- * LinkedIn adapter. The post-composer and message-composer are both
- * `div[contenteditable=true][role=textbox]`. The universal floater
- * handles both. This adapter tags them for future analytics /
- * "SomVerba is active on this composer" surfaces in the popup.
+ * LinkedIn adapter. Post + message composers are both
+ * `contenteditable=true role=textbox`, handled by the universal
+ * floater. Adapter's role: narrow host-permission match so the
+ * install prompt lists "linkedin.com" explicitly.
  */
 
 export const config: PlasmoCSConfig = {
@@ -13,23 +12,6 @@ export const config: PlasmoCSConfig = {
   run_at: "document_idle",
 }
 
-const LI_COMPOSER =
-  'div[contenteditable="true"][role="textbox"], ' +
-  '.ql-editor[contenteditable="true"]'
-
 export default function LinkedInAdapter() {
-  useEffect(() => {
-    const tag = () => {
-      for (const el of document.querySelectorAll(LI_COMPOSER)) {
-        if (el instanceof HTMLElement) {
-          el.dataset.somverbaEditor = "linkedin-composer"
-        }
-      }
-    }
-    tag()
-    const observer = new MutationObserver(tag)
-    observer.observe(document.body, { childList: true, subtree: true })
-    return () => observer.disconnect()
-  }, [])
   return null
 }

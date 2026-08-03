@@ -116,9 +116,22 @@ export function streamRewrite(args: {
       }
     } catch (err) {
       if ((err as Error).name === "AbortError") return
+      // Distinguish common failure modes so users get actionable
+      // messages instead of the generic "couldn't reach" catch-all:
+      //   - TypeError: fetch failed / CORS blocked / offline
+      //   - Anything else: log the raw message to the console for
+      //     support triage.
+      const raw = err instanceof Error ? err.message : String(err)
+      if (typeof console !== "undefined") {
+        console.warn("[SomVerba] stream error:", raw)
+      }
+      const online =
+        typeof navigator !== "undefined" ? navigator.onLine : true
       args.onDelta({
         kind: "error",
-        message: "Couldn't reach SomVerba — check your connection.",
+        message: online
+          ? "Couldn't reach SomVerba — the server may be blocked by the site's CSP."
+          : "You appear to be offline.",
       })
     }
   }

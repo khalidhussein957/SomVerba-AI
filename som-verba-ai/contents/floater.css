@@ -5,6 +5,10 @@
 
 .somverba-floater-root {
   position: absolute;
+  /* Match Grammarly's ceiling — most modal / notification stacks on
+     the open web sit below 2^31 - 1, so parking just under it makes
+     the floater visible on top of almost any host stack (Gmail,
+     Notion, Slack, etc.) without going all the way to INT_MAX. */
   z-index: 2147483000;
   font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   font-size: 13px;
@@ -103,7 +107,26 @@
 .somverba-preview {
   margin: 0;
   white-space: pre-wrap;
+  /* Prevent long unbroken strings (URLs, hashes) from blowing past
+     the 320px panel and overflowing horizontally off-screen. */
+  word-break: break-word;
+  overflow-wrap: anywhere;
   color: #0f172a;
+}
+
+/* Pulsing dot shown in the compact action bar while a stream is
+   in flight (Word / Grammarly-style progress hint). */
+.somverba-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  animation: somverba-pulse 900ms ease-in-out infinite;
+}
+@keyframes somverba-pulse {
+  0%, 100% { opacity: 0.35; transform: scale(0.85); }
+  50% { opacity: 1; transform: scale(1.15); }
 }
 
 .somverba-loading {
