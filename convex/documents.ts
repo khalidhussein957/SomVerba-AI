@@ -51,7 +51,7 @@ async function requireUser(ctx: QueryCtx | MutationCtx): Promise<Id<"users">> {
  * role in its workspace. Legacy docs without a workspaceId only allow
  * their creator (which matches the pre-Phase-3 ownership model exactly).
  */
-async function loadDocumentWithRole(
+export async function loadDocumentWithRole(
   ctx: QueryCtx | MutationCtx,
   docId: Id<"documents">,
   minimum: Role,

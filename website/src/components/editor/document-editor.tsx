@@ -235,7 +235,7 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
   const generateImageUploadUrl = useMutation(
     api.editorImages.generateUploadUrl,
   );
-  const saveEditorImage = useMutation(api.editorImages.saveEditorImage);
+  const saveEditorImage = useAction(api.editorImages.saveEditorImage);
 
   const [title, setTitle] = useState("");
   const [saveStatus, setSaveStatus] = useState<SaveStatus>("idle");
@@ -337,15 +337,20 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
     },
   });
 
-  // Live plain-text extract for the Stats tab. `useEditorState`
-  // subscribes to the editor's transaction stream and re-renders only
-  // when the selector's return value changes, avoiding the manual
-  // on("update") + setState pattern the React 19 lint rule flags.
-  const documentText =
-    useEditorState({
-      editor,
-      selector: (ctx) => ctx.editor?.getText() ?? "",
-    }) ?? "";
+  // Live plain-text extract for the Stats tab. We select the doc
+  // reference (not the text!) so `useEditorState` only re-renders when
+  // the doc actually mutates — selection changes leave doc identity
+  // intact and don't force a full-doc walk on every arrow key. The
+  // text is derived via useMemo keyed on the doc identity.
+  const currentDoc = useEditorState({
+    editor,
+    selector: (ctx) => ctx.editor?.state.doc ?? null,
+    equalityFn: (a, b) => a === b,
+  });
+  const documentText = useMemo(
+    () => currentDoc?.textContent ?? "",
+    [currentDoc],
+  );
 
   const persist = useCallback(
     async (patch: { title?: string; contentJson?: string }) => {
@@ -428,6 +433,14 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
   const canEdit =
     doc !== null && doc !== undefined &&
     (doc.role === "editor" || doc.role === "admin");
+
+  // Reset the "initial content loaded" flag whenever the docId
+  // changes so navigating between documents re-seeds the editor.
+  // Without this, the ref carries state from the previous document
+  // and the new one boots empty.
+  useEffect(() => {
+    initialized.current = false;
+  }, [docId]);
 
   // Load document once; kick off an initial suggestion pass only if
   // the panel is showing grammar (no point burning quota to fill a
@@ -533,16 +546,21 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
         toggleFocusMode();
         return;
       }
-      // Ctrl/Cmd + F opens Find & Replace (browser Find is still
-      // available via Ctrl+Shift+G or the menu).
+      // Ctrl/Cmd + F opens Find & Replace, but ONLY when focus is
+      // inside the editor — otherwise we'd hijack the browser's
+      // native Find on every page that happens to render a doc, with
+      // no reliable escape hatch (Cmd+Shift+G is Find-Next, not
+      // Find-Open, on both Chrome and Safari).
       if (mod && !e.shiftKey && !e.altKey && (e.key === "f" || e.key === "F")) {
-        e.preventDefault();
-        setFindOpen(true);
+        if (editor?.isFocused) {
+          e.preventDefault();
+          setFindOpen(true);
+        }
       }
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [focusMode, panelOpen, setPanelOpen, toggleFocusMode]);
+  }, [editor, focusMode, panelOpen, setPanelOpen, toggleFocusMode]);
 
   const onDelete = async () => {
     if (!window.confirm("Delete this document? This can't be undone.")) return;
@@ -675,7 +693,7 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
   const onInsertImage = async (file: File) => {
     if (!editor || !canEdit) return;
     try {
-      const url = await generateImageUploadUrl({});
+      const url = await generateImageUploadUrl({ documentId: docId });
       const res = await fetch(url, {
         method: "POST",
         headers: { "Content-Type": file.type },
@@ -684,6 +702,7 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
       if (!res.ok) throw new Error(`Upload failed (${res.status})`);
       const { storageId } = (await res.json()) as { storageId: string };
       const { url: imageUrl } = await saveEditorImage({
+        documentId: docId,
         storageId: storageId as unknown as Id<"_storage">,
         contentType: file.type,
         size: file.size,

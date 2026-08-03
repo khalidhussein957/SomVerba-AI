@@ -50,8 +50,15 @@ export const ListStyle = Extension.create({
     return {
       setOrderedListStyle:
         (style: "1" | "a" | "A" | "i" | "I") =>
-        ({ commands }) =>
-          commands.updateAttributes("orderedList", { listStyle: style }),
+        ({ editor, commands }) => {
+          // updateAttributes silently succeeds even when the caret
+          // isn't inside an ordered list, leaving the user wondering
+          // why the numbering didn't change. Refuse explicitly so the
+          // ribbon can surface a helpful "select a numbered list
+          // first" toast.
+          if (!editor.isActive("orderedList")) return false;
+          return commands.updateAttributes("orderedList", { listStyle: style });
+        },
     };
   },
 });

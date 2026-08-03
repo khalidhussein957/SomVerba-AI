@@ -21,7 +21,7 @@ import {
   X,
 } from "lucide-react";
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { checkPlanGate } from "@/lib/plan-gate";
 import { cn } from "@/lib/utils";
@@ -964,6 +964,36 @@ function FormattedPreview({
   html: string;
   emptyText: string | null;
 }) {
+  const containerRef = useRef<HTMLDivElement>(null);
+
+  // Historical previews may reference image storage that has since
+  // been deleted (org offboarding, GC sweeper). `dangerouslySetInnerHTML`
+  // strips inline handlers, so we attach an `onerror` listener after
+  // mount that swaps broken `<img>` for a compact placeholder note.
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const imgs = el.querySelectorAll<HTMLImageElement>("img");
+    const swap = (img: HTMLImageElement) => {
+      const label = document.createElement("span");
+      label.className =
+        "inline-flex items-center gap-1 rounded-md border border-dashed border-border bg-background/60 px-2 py-1 text-xs italic text-muted-foreground";
+      label.textContent = `Image unavailable${img.alt ? `: ${img.alt}` : ""}`;
+      img.replaceWith(label);
+    };
+    const handlers: Array<() => void> = [];
+    imgs.forEach((img) => {
+      if (img.complete && img.naturalWidth === 0) {
+        swap(img);
+        return;
+      }
+      const onErr = () => swap(img);
+      img.addEventListener("error", onErr);
+      handlers.push(() => img.removeEventListener("error", onErr));
+    });
+    return () => handlers.forEach((off) => off());
+  }, [html]);
+
   if (emptyText) {
     return (
       <p className="mt-2 rounded-md bg-muted p-2 text-xs italic text-muted-foreground">
@@ -973,6 +1003,7 @@ function FormattedPreview({
   }
   return (
     <div
+      ref={containerRef}
       className="prose prose-sm mt-2 max-h-64 max-w-none overflow-y-auto rounded-md bg-muted p-3 text-secondary-foreground [&_a]:text-primary [&_h1]:text-base [&_h2]:text-sm [&_h3]:text-sm [&_p]:my-1 [&_table]:w-full [&_th]:border [&_th]:border-border [&_th]:px-1 [&_th]:py-0.5 [&_td]:border [&_td]:border-border [&_td]:px-1 [&_td]:py-0.5"
       dangerouslySetInnerHTML={{ __html: html }}
     />

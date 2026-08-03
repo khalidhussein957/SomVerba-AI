@@ -216,3 +216,27 @@ section[id] {
 .ProseMirror .tableWrapper {
   overflow-x: auto;
 }
+
+/* Find & replace decoration classes — applied by the FindReplace
+   ProseMirror plugin. Match colour matches the highlight mark so the
+   two feel like one visual language; the active-match variant uses a
+   ring so users can still see the underlying text colour. */
+.ProseMirror .somverba-find-match {
+  background: color-mix(in oklab, var(--primary) 25%, transparent);
+  border-radius: 2px;
+}
+.ProseMirror .somverba-find-match--active {
+  background: color-mix(in oklab, var(--primary) 55%, transparent);
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+}
+
+/* Inline images inserted via the ribbon. Constrain width so a
+   phone photo doesn't blow past the editor gutter. */
+.ProseMirror img.sv-editor-image {
+  max-width: 100%;
+  height: auto;
+  display: block;
+  margin: 0.75rem auto;
+  border-radius: 6px;
+}

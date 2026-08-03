@@ -48,8 +48,12 @@ export const TextDecor = Extension.create({
           letterSpacing: {
             default: null,
             parseHTML: (element: HTMLElement) => {
-              const v = element.style.letterSpacing;
-              return v ? v : null;
+              const v = element.style.letterSpacing?.trim();
+              // Reject "normal" + empty so repeated paste/copy cycles
+              // don't stack `letter-spacing: normal` on every span
+              // and bloat the DOM. Any *explicit* value survives.
+              if (!v || v === "normal") return null;
+              return v;
             },
             renderHTML: (attrs: { letterSpacing?: string | null }) => {
               if (!attrs.letterSpacing) return {};

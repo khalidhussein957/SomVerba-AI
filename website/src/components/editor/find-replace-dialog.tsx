@@ -42,6 +42,14 @@ export function FindReplaceDialog({
   const [showReplace, setShowReplace] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
+  // If the editor unmounts while the modal is open (e.g. the user
+  // navigates away mid-search) the dialog would just silently no-op.
+  // Auto-close so the UI reflects that Find isn't currently
+  // operating on anything.
+  useEffect(() => {
+    if (editor === null) onClose();
+  }, [editor, onClose]);
+
   // Sync the plugin state whenever the query or options change. This
   // stays inside a query-parameter effect (not a subscription) so we
   // treat the editor as an external system to write into — no

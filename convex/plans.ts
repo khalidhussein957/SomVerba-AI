@@ -198,6 +198,19 @@ export const seedDefaults = mutation({
         if (Object.keys(patch).length > 0) {
           await ctx.db.patch(existing._id, patch);
         }
+        // Phase-7.5 intent union widening. Free gets "simplify"; all
+        // paid plans get the full trio. Mirrors migratePhase75Intents
+        // in convex/admin.ts but runs here so operators don't have to
+        // remember to call the admin migration by hand after deploy.
+        const additions = existing.key === "free"
+          ? ["simplify"]
+          : ["humanize", "simplify", "formalize"];
+        const merged = Array.from(
+          new Set([...existing.allowedIntents, ...additions]),
+        );
+        if (merged.length !== existing.allowedIntents.length) {
+          await ctx.db.patch(existing._id, { allowedIntents: merged });
+        }
       }
     }
     return { inserted };

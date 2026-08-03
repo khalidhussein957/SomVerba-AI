@@ -289,6 +289,22 @@ export default defineSchema({
     .index("by_user", ["userId"])
     .index("by_storage", ["storageId"]),
 
+  // Inline images embedded directly in a document body. Distinct from
+  // `files` because these aren't research sources — they're page
+  // content — and don't participate in the extraction pipeline. We
+  // still track them per-document so a future sweeper can GC storage
+  // when a document is deleted or an image is removed from its body.
+  editorImages: defineTable({
+    documentId: v.id("documents"),
+    workspaceId: v.optional(v.id("workspaces")),
+    userId: v.id("users"),
+    storageId: v.id("_storage"),
+    contentType: v.string(),
+    size: v.number(),
+  })
+    .index("by_document", ["documentId"])
+    .index("by_storage", ["storageId"]),
+
   // Citation-ready records: one row per citable source. For files,
   // that's the file itself (title = filename, other metadata blank
   // until the user fills it in). For external search hits, the row

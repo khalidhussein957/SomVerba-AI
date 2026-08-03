@@ -302,8 +302,18 @@ export type RewriteIntent =
   | "simplify"
   | "formalize";
 
-export function promptIdForRewriteIntent(intent: RewriteIntent): PromptId {
-  switch (intent) {
+export function promptIdForRewriteIntent(intent: RewriteIntent | "chat"): PromptId {
+  // "chat" is a valid *intent* (accepted by quota + billing) but has
+  // no rewrite prompt — it's routed through the AI Assistant panel,
+  // not the rewrite action. Refuse loudly so a future caller can't
+  // silently degrade to an empty prompt if the mapping is ever
+  // widened without updating this switch.
+  if ((intent as string) === "chat") {
+    throw new Error(
+      "promptIdForRewriteIntent called with 'chat'; chat has no rewrite prompt.",
+    );
+  }
+  switch (intent as RewriteIntent) {
     case "improve":
       return "rewrite.improve.v1";
     case "rewrite":

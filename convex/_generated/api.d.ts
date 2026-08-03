@@ -16,6 +16,7 @@ import type * as ai_chatStream from "../ai/chatStream.js";
 import type * as ai_context from "../ai/context.js";
 import type * as ai_fileProcess from "../ai/fileProcess.js";
 import type * as ai_grammar from "../ai/grammar.js";
+import type * as ai_intents from "../ai/intents.js";
 import type * as ai_log from "../ai/log.js";
 import type * as ai_pricing from "../ai/pricing.js";
 import type * as ai_projectActions from "../ai/projectActions.js";
@@ -71,6 +72,7 @@ declare const fullApi: ApiFromModules<{
   "ai/context": typeof ai_context;
   "ai/fileProcess": typeof ai_fileProcess;
   "ai/grammar": typeof ai_grammar;
+  "ai/intents": typeof ai_intents;
   "ai/log": typeof ai_log;
   "ai/pricing": typeof ai_pricing;
   "ai/projectActions": typeof ai_projectActions;

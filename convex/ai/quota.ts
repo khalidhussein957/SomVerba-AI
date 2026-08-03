@@ -2,6 +2,7 @@ import { v } from "convex/values";
 import type { Doc, Id } from "../_generated/dataModel";
 import { internalMutation } from "../_generated/server";
 import { rateLimiter } from "../rateLimiter";
+import { intentLiteral } from "./intents";
 
 /**
  * Default-runtime quota gate. Called from `ai/rewrite:run` (Node action)
@@ -17,22 +18,6 @@ import { rateLimiter } from "../rateLimiter";
  *   - Increment the correct monthly usage counter (small vs large)
  *   - Throw when the plan's monthly quota is exhausted
  */
-
-const intentLiteral = v.union(
-  v.literal("improve"),
-  v.literal("rewrite"),
-  v.literal("fix"),
-  v.literal("shorten"),
-  v.literal("expand"),
-  v.literal("tone"),
-  v.literal("ask"),
-  v.literal("continue"),
-  v.literal("outline"),
-  v.literal("humanize"),
-  v.literal("simplify"),
-  v.literal("formalize"),
-  v.literal("chat"),
-);
 
 const FREE_PLAN_KEY = "free";
 

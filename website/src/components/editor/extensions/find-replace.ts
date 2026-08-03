@@ -1,4 +1,5 @@
 import { Extension } from "@tiptap/core";
+import type { Node as PMNode } from "@tiptap/pm/model";
 import { Plugin, PluginKey } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 
@@ -15,8 +16,14 @@ import { Decoration, DecorationSet } from "@tiptap/pm/view";
  *   editor.commands.replaceCurrentMatch(with)       — replace the focused match
  *   editor.commands.replaceAllMatches(query, with)  — replace every match
  *
- * `useFindState(editor)` (in find-replace-ui.tsx) reads the plugin
- * state so the modal can show "3 of 12" style counts.
+ * `readFindState(editor)` is the read-side hook the modal uses to
+ * render the "3 of 12" indicator.
+ *
+ * Position accounting: we walk `doc.descendants` and run the regex on
+ * each text node's own string, so match positions map straight back
+ * to `pos + m.index` — no block-separator offset arithmetic. This is
+ * also what makes matches never span block boundaries (correct
+ * behaviour for a find affordance).
  */
 
 export const findReplacePluginKey = new PluginKey("findReplace");
@@ -57,8 +64,14 @@ function buildRegex(query: string, opts: FindOptions): RegExp | null {
   if (!query) return null;
   // Escape regex metacharacters so the input is treated as a literal.
   const escaped = query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const pattern = opts.wholeWord ? `\\b${escaped}\\b` : escaped;
-  const flags = opts.caseSensitive ? "g" : "gi";
+  // Whole-word: use Unicode-aware lookaround so accented letters and
+  // non-Latin scripts (Somali, Arabic, CJK, etc.) match correctly.
+  // JavaScript's `\b` only knows [A-Za-z0-9_], which would refuse to
+  // whole-word-match "café" or "Somalidha".
+  const pattern = opts.wholeWord
+    ? `(?<![\\p{L}\\p{N}_])${escaped}(?![\\p{L}\\p{N}_])`
+    : escaped;
+  const flags = (opts.caseSensitive ? "gu" : "giu");
   try {
     return new RegExp(pattern, flags);
   } catch {
@@ -66,40 +79,42 @@ function buildRegex(query: string, opts: FindOptions): RegExp | null {
   }
 }
 
-function scanMatches(
-  docText: string,
+/**
+ * Walk every text node in the document and collect regex matches
+ * with their absolute ProseMirror positions. Matches never cross
+ * text-node boundaries, which matches how word processors behave.
+ */
+function scanDocument(
+  doc: PMNode,
   query: string,
   options: FindOptions,
 ): MatchRange[] {
   const rx = buildRegex(query, options);
   if (!rx) return [];
   const out: MatchRange[] = [];
-  let match: RegExpExecArray | null;
-  while ((match = rx.exec(docText)) !== null) {
-    if (match[0].length === 0) {
-      rx.lastIndex += 1;
-      continue;
+  doc.descendants((node, pos) => {
+    if (!node.isText || !node.text) return true;
+    rx.lastIndex = 0;
+    let m: RegExpExecArray | null;
+    while ((m = rx.exec(node.text)) !== null) {
+      if (m[0].length === 0) {
+        rx.lastIndex += 1;
+        continue;
+      }
+      out.push({ from: pos + m.index, to: pos + m.index + m[0].length });
     }
-    out.push({ from: match.index + 1, to: match.index + 1 + match[0].length });
-  }
+    return true;
+  });
   return out;
 }
 
-/**
- * ProseMirror walks nodes to build the text index. We keep it simple
- * and use `state.doc.textBetween` with a `\0` block separator so
- * every character position lines up 1:1 with the doc positions
- * (paragraph boundaries take up one character).
- */
-function docText(doc: import("@tiptap/pm/model").Node): string {
-  return doc.textBetween(0, doc.content.size, "\0", "\0");
-}
-
 function buildDecorations(
+  doc: PMNode,
   matches: MatchRange[],
   activeIndex: number,
 ): DecorationSet {
-  const decos: Decoration[] = matches.map((m, i) =>
+  if (matches.length === 0) return DecorationSet.empty;
+  const decos = matches.map((m, i) =>
     Decoration.inline(m.from, m.to, {
       class:
         i === activeIndex
@@ -107,11 +122,7 @@ function buildDecorations(
           : "somverba-find-match",
     }),
   );
-  return DecorationSet.empty.add(
-    // biome-ignore lint/complexity/noUselessTypeConstraint: DecorationSet doesn't care about the doc arg for empty
-    { nodeSize: 0 } as unknown as import("@tiptap/pm/model").Node,
-    decos,
-  );
+  return DecorationSet.create(doc, decos);
 }
 
 export const FindReplace = Extension.create({
@@ -147,15 +158,14 @@ export const FindReplace = Extension.create({
                   decorations: DecorationSet.empty,
                 };
               } else {
-                const text = docText(tr.doc);
-                const matches = scanMatches(text, query, options);
+                const matches = scanDocument(tr.doc, query, options);
                 const activeIndex = matches.length > 0 ? 0 : -1;
                 next = {
                   query,
                   options,
                   matches,
                   activeIndex,
-                  decorations: buildDecorations(matches, activeIndex),
+                  decorations: buildDecorations(tr.doc, matches, activeIndex),
                 };
               }
             } else if (meta && "activeIndex" in meta) {
@@ -163,12 +173,15 @@ export const FindReplace = Extension.create({
               next = {
                 ...prev,
                 activeIndex,
-                decorations: buildDecorations(prev.matches, activeIndex),
+                decorations: buildDecorations(
+                  tr.doc,
+                  prev.matches,
+                  activeIndex,
+                ),
               };
             } else if (tr.docChanged && prev.query) {
               // Rescan when the doc changes while a query is active.
-              const text = docText(tr.doc);
-              const matches = scanMatches(text, prev.query, prev.options);
+              const matches = scanDocument(tr.doc, prev.query, prev.options);
               const activeIndex =
                 matches.length === 0
                   ? -1
@@ -177,7 +190,7 @@ export const FindReplace = Extension.create({
                 ...prev,
                 matches,
                 activeIndex,
-                decorations: buildDecorations(matches, activeIndex),
+                decorations: buildDecorations(tr.doc, matches, activeIndex),
               };
             } else if (tr.docChanged) {
               next = {
@@ -273,12 +286,12 @@ export const FindReplace = Extension.create({
       replaceAllMatches:
         (query: string, replacement: string, options: FindOptions = {}) =>
         ({ tr, state, dispatch }) => {
-          const text = docText(state.doc);
-          const matches = scanMatches(text, query, options);
+          const matches = scanDocument(state.doc, query, options);
           if (matches.length === 0) return false;
           if (dispatch) {
-            // Walk backwards so earlier ranges stay stable while we
-            // splice later ones.
+            // Walk backwards so earlier positions stay valid while we
+            // splice later ranges — insertText mutates document length
+            // and would invalidate forward offsets otherwise.
             for (let i = matches.length - 1; i >= 0; i--) {
               const m = matches[i];
               tr.insertText(replacement, m.from, m.to);
@@ -293,9 +306,9 @@ export const FindReplace = Extension.create({
 });
 
 /**
- * Read the current find-state from the plugin without subscribing to
- * every editor transaction. The Find & Replace modal uses this + a
- * `selectionUpdate` re-tick to render the "3 of 12" indicator.
+ * Read the current find-state from the plugin. `useEditorState` in
+ * the dialog re-runs this on every transaction so the "N of M"
+ * counter tracks selection + doc changes automatically.
  */
 export function readFindState(
   editor: import("@tiptap/react").Editor | null,
