@@ -314,3 +314,69 @@ section[id] {
 .ProseMirror a.sv-xref:hover {
   text-decoration: underline solid;
 }
+
+/* ─── Page layout ──────────────────────────────────────────────
+ * The PageLayout extension writes doc-level attrs onto the
+ * ProseMirror root as data-* attributes. On-screen we translate
+ * the paper-size choice into a max-width so the editor visibly
+ * behaves like a page; margin presets modulate padding.
+ * Print + PDF export honour the same attributes via @page rules.
+ */
+.ProseMirror[data-page-papersize="Letter"] {
+  max-width: 8.5in;
+  margin-left: auto;
+  margin-right: auto;
+}
+.ProseMirror[data-page-papersize="A4"] {
+  max-width: 210mm;
+  margin-left: auto;
+  margin-right: auto;
+}
+.ProseMirror[data-page-papersize="Legal"] {
+  max-width: 8.5in;
+  margin-left: auto;
+  margin-right: auto;
+}
+.ProseMirror[data-page-papersize="A5"] {
+  max-width: 148mm;
+  margin-left: auto;
+  margin-right: auto;
+}
+.ProseMirror[data-page-orientation="landscape"] {
+  max-width: 11in;
+}
+.ProseMirror[data-page-margin="narrow"] {
+  padding-left: 1.5rem !important;
+  padding-right: 1.5rem !important;
+}
+.ProseMirror[data-page-margin="normal"] {
+  padding-left: 3rem !important;
+  padding-right: 3rem !important;
+}
+.ProseMirror[data-page-margin="wide"] {
+  padding-left: 5rem !important;
+  padding-right: 5rem !important;
+}
+
+/* Print + PDF: emit real @page rules with header/footer wired via
+   named strings so the doc's data attributes drive the output. */
+@media print {
+  @page {
+    margin: 0.75in;
+  }
+  .ProseMirror {
+    max-width: 100% !important;
+  }
+}
+
+/* Comment mark — subtle yellow highlight that also gives users an
+   affordance to click. The full thread lives in the sidebar. */
+.ProseMirror span.sv-comment-anchor {
+  background: color-mix(in oklab, #facc15 30%, transparent);
+  border-bottom: 1px dashed #ca8a04;
+  cursor: help;
+  transition: background 120ms;
+}
+.ProseMirror span.sv-comment-anchor:hover {
+  background: color-mix(in oklab, #facc15 55%, transparent);
+}

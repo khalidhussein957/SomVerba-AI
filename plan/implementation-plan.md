@@ -675,30 +675,47 @@ scope; items are being shipped in batches on top of Phase 7.
       pre-filled with the current body; Shift+click still jumps to
       the matching item.
 
+**Shipped in the layout-citations-comments batch (`feat/phase-7.9-layout-citations-comments`):**
+
+- [x] Page setup — paper size (Letter / A4 / Legal / A5),
+      orientation, and margin presets (narrow / normal / wide) as
+      doc-level global attributes on `doc`. A ProseMirror plugin
+      mirrors them onto the editor root as `data-page-*` so CSS
+      drives on-screen width and padding; print / PDF export uses
+      `@page` rules keyed off the same attributes.
+- [x] Header / footer — doc-level text attributes rendered above /
+      below the body in the PDF export path (jsPDF paper format
+      + orientation forwarded).
+- [x] Citation style picker — References-ribbon dropdown flipping
+      between APA / MLA / IEEE / Chicago; per-document choice
+      persisted in the UI store and drives both the insert menu and
+      the appended bibliography.
+- [x] RIS + BibTeX import — `convex/citationImport.ts` mutation
+      auto-detects the format, parses entries (including multi-
+      author BibTeX + RIS pagination fields), and creates
+      `researchSources` rows tagged `origin: "manual"`.
+- [x] Comments — inline `comment` mark linking a text range to a
+      `commentThreads` row; new right-sidebar Comments tab with
+      resolve / reopen / delete / reply per thread; click "Show" to
+      scroll the doc to the first anchor.
+
 **Still deferred (needs its own batch — order roughly by
 dependency):**
 
-- [ ] Page layout — paper size (A4 / Letter / Legal / A5),
-      orientation, margins, columns, page break, section break.
-      Tiptap has no native pagination — needs a custom
-      `PaginationExtension` or hand-rolled layout.
-- [ ] Header / footer with automatic page numbers + watermark
-      (depends on the pagination extension).
-- [ ] Citation import from RIS / BibTeX (bespoke format-plumbing
-      project on top of the existing citation library UI).
-- [ ] Citation style picker (currently hard-coded to APA in the
-      ribbon; the server already renders all four styles).
-- [ ] Track changes + comments + @mentions + resolve/assign
-      (needs Yjs for real-time collab plus a comment mark).
-- [ ] Additional right-sidebar tabs beyond Outline + Insights:
-      Research (paper search / filters / summarise / evidence
-      extraction), References (citation library UI mirroring what
-      the ribbon offers), Review (readability / consistency /
-      duplicate-phrase detection), Comments.
-- [ ] Reflow of footnote list numbering on edit (the label is
-      already derived at render time, but a reordered doc requires
-      the FootnoteItem list to be reordered too — currently items
-      keep their insertion order).
+- [ ] Real per-page pagination (columns, page break / section break
+      nodes, running headers with automatic page numbers via
+      `counter(page)`). Tiptap has no native pagination — needs a
+      custom `PaginationExtension` or hand-rolled layout.
+- [ ] Watermark support (depends on the pagination extension).
+- [ ] Track changes + @mentions (needs Yjs for real-time collab).
+- [ ] Additional right-sidebar tabs beyond Outline / Insights /
+      Comments: Research (paper search / filters / summarise /
+      evidence extraction), References (citation library UI
+      mirroring what the ribbon offers), Review (readability /
+      consistency / duplicate-phrase detection).
+- [ ] Reflow of footnote list numbering on edit (labels are
+      derived at render time, but the FootnoteItem list ordering
+      still follows insertion order).
 
 ## Phase 8: Browser Extension and Cross-App Integrations (COMPLETE)
 

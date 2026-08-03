@@ -1,6 +1,8 @@
 "use client";
 
+import { api } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
+import { useMutation, useQuery } from "convex/react";
 import type { EditorRightTab } from "@/stores/ui";
 import {
   BarChart3,
@@ -19,6 +21,7 @@ import {
   ListTree,
   Loader2,
   Lock,
+  MessageSquare,
   RefreshCw,
   RotateCcw,
   Save,
@@ -138,6 +141,9 @@ type Props = {
   // Insights tab
   wordCountGoal: number | null;
   onSetWordCountGoal: (goal: number | null) => void;
+
+  // Comments tab
+  documentId: Id<"documents">;
 };
 
 export type OutlineEntry = {
@@ -305,6 +311,7 @@ export function EditorRightPanel(props: Props) {
     onJumpToHeading,
     wordCountGoal,
     onSetWordCountGoal,
+    documentId,
   } = props;
 
   const grammarCount = grammarIssues?.length ?? 0;
@@ -357,6 +364,12 @@ export function EditorRightPanel(props: Props) {
             onClick={() => onTabChange("insights")}
             icon={Gauge}
             label="Insights"
+          />
+          <TabButton
+            active={activeTab === "comments"}
+            onClick={() => onTabChange("comments")}
+            icon={MessageSquare}
+            label="Comments"
           />
         </div>
         <Button
@@ -418,6 +431,7 @@ export function EditorRightPanel(props: Props) {
             onSetWordCountGoal={onSetWordCountGoal}
           />
         )}
+        {activeTab === "comments" && <CommentsTab documentId={documentId} />}
       </div>
     </aside>
   );
@@ -777,6 +791,160 @@ function fleschInterpretation(score: number): string {
   if (score >= 50) return "Fairly difficult (10th–12th)";
   if (score >= 30) return "Difficult (college)";
   return "Very difficult (graduate)";
+}
+
+/**
+ * Comments right-sidebar tab. Fetches all threads for the document
+ * (reactive via useQuery), groups by resolved / open, and lets the
+ * caller add a reply, resolve, reopen, or delete each thread.
+ * Clicking a thread scrolls its first anchor into view via the
+ * `data-thread-id` attribute rendered by the Comment mark.
+ */
+function CommentsTab({ documentId }: { documentId: Id<"documents"> }) {
+  const threads = useQuery(api.comments.listForDocument, { documentId });
+  const addReply = useMutation(api.comments.addReply);
+  const resolve = useMutation(api.comments.resolveThread);
+  const reopen = useMutation(api.comments.reopenThread);
+  const remove = useMutation(api.comments.deleteThread);
+  const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
+
+  if (threads === undefined) {
+    return (
+      <div className="grid gap-2 p-4 text-xs text-muted-foreground">
+        <p>Loading comments…</p>
+      </div>
+    );
+  }
+  if (threads.length === 0) {
+    return (
+      <div className="grid gap-2 p-4 text-xs text-muted-foreground">
+        <p className="font-semibold uppercase tracking-[0.14em]">Comments</p>
+        <p className="italic">
+          Select some text and hit Review → Add comment to start a thread.
+        </p>
+      </div>
+    );
+  }
+
+  const open = threads.filter((t) => t.resolvedAt === undefined);
+  const resolved = threads.filter((t) => t.resolvedAt !== undefined);
+
+  const focusAnchor = (threadId: string) => {
+    const el = document.querySelector<HTMLElement>(
+      `.ProseMirror [data-thread-id="${CSS.escape(threadId)}"]`,
+    );
+    el?.scrollIntoView({ behavior: "smooth", block: "center" });
+  };
+
+  const renderThread = (t: typeof threads[number]) => (
+    <li
+      key={t._id}
+      className="rounded-lg border border-border bg-background p-3"
+    >
+      <div className="flex items-center gap-2">
+        <span className="text-[10px] uppercase tracking-[0.14em] text-muted-foreground">
+          {new Date(t.createdAt).toLocaleString()}
+        </span>
+        <div className="ml-auto flex items-center gap-1">
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => focusAnchor(t.threadId)}
+          >
+            Show
+          </Button>
+          {t.resolvedAt === undefined ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => void resolve({ threadRowId: t._id })}
+            >
+              Resolve
+            </Button>
+          ) : (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => void reopen({ threadRowId: t._id })}
+            >
+              Reopen
+            </Button>
+          )}
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => {
+              if (window.confirm("Delete this comment thread?"))
+                void remove({ threadRowId: t._id });
+            }}
+          >
+            Delete
+          </Button>
+        </div>
+      </div>
+      {t.quote && (
+        <p className="mt-1 truncate rounded-md bg-muted px-2 py-1 text-xs italic text-muted-foreground">
+          “{t.quote}”
+        </p>
+      )}
+      <ol className="mt-2 grid gap-1.5">
+        {t.messages.map((m, i) => (
+          <li
+            key={i}
+            className="rounded-md bg-muted/50 px-2 py-1.5 text-xs text-foreground"
+          >
+            {m.body}
+          </li>
+        ))}
+      </ol>
+      {t.resolvedAt === undefined && (
+        <div className="mt-2 flex items-center gap-2">
+          <input
+            type="text"
+            value={replyDrafts[t._id] ?? ""}
+            onChange={(e) =>
+              setReplyDrafts((s) => ({ ...s, [t._id]: e.target.value }))
+            }
+            placeholder="Reply…"
+            className="h-8 flex-1 rounded-md border border-border bg-background px-2 text-xs outline-none focus:border-primary"
+          />
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              const body = (replyDrafts[t._id] ?? "").trim();
+              if (!body) return;
+              void addReply({ threadRowId: t._id, body });
+              setReplyDrafts((s) => ({ ...s, [t._id]: "" }));
+            }}
+          >
+            Send
+          </Button>
+        </div>
+      )}
+    </li>
+  );
+
+  return (
+    <div className="grid gap-4 p-3">
+      {open.length > 0 && (
+        <div>
+          <p className="px-1 pb-2 text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
+            Open ({open.length})
+          </p>
+          <ul className="grid gap-2">{open.map(renderThread)}</ul>
+        </div>
+      )}
+      {resolved.length > 0 && (
+        <div>
+          <p className="px-1 pb-2 text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
+            Resolved ({resolved.length})
+          </p>
+          <ul className="grid gap-2 opacity-70">{resolved.map(renderThread)}</ul>
+        </div>
+      )}
+    </div>
+  );
 }
 
 function formatDuration(minutes: number): string {

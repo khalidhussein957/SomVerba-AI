@@ -24,7 +24,8 @@ export type EditorRightTab =
   | "history"
   | "stats"
   | "outline"
-  | "insights";
+  | "insights"
+  | "comments";
 
 /**
  * User-customised style overrides for the ribbon's Styles gallery.
@@ -51,6 +52,11 @@ type UIState = {
    * document ID string. Nulling a key removes the goal.
    */
   wordCountGoals: Record<string, number>;
+  /**
+   * Per-document citation style choice. Missing keys fall back to
+   * "apa" — the pre-picker default.
+   */
+  citationStyles: Record<string, CitationStyle>;
 
   setEditorPanelOpen: (open: boolean) => void;
   toggleEditorPanel: () => void;
@@ -61,7 +67,10 @@ type UIState = {
   setStyleOverride: (key: string, patch: StyleOverride) => void;
   resetStyleOverride: (key: string) => void;
   setWordCountGoal: (docId: string, goal: number | null) => void;
+  setCitationStyle: (docId: string, style: CitationStyle) => void;
 };
+
+export type CitationStyle = "apa" | "mla" | "ieee" | "chicago";
 
 export const useUIStore = create<UIState>()(
   persist(
@@ -72,6 +81,7 @@ export const useUIStore = create<UIState>()(
       activeWorkspaceId: null,
       styleOverrides: {},
       wordCountGoals: {},
+      citationStyles: {},
 
       setEditorPanelOpen: (open) => set({ editorPanelOpen: open }),
       toggleEditorPanel: () =>
@@ -100,6 +110,10 @@ export const useUIStore = create<UIState>()(
           else next[docId] = goal;
           return { wordCountGoals: next };
         }),
+      setCitationStyle: (docId, style) =>
+        set((s) => ({
+          citationStyles: { ...s.citationStyles, [docId]: style },
+        })),
     }),
     {
       name: "somverba:ui",
@@ -113,6 +127,7 @@ export const useUIStore = create<UIState>()(
         activeWorkspaceId: state.activeWorkspaceId,
         styleOverrides: state.styleOverrides,
         wordCountGoals: state.wordCountGoals,
+        citationStyles: state.citationStyles,
       }),
       // Do not hydrate from storage until we're on the client, or
       // Next.js will render the server default and immediately swap

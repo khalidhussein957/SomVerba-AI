@@ -44,6 +44,13 @@ type ExportPdfArgs = {
    * runaway 200-page export locks the tab.
    */
   maxChars?: number;
+  /** Text rendered inside a running header on every page. */
+  header?: string;
+  /** Text rendered inside a running footer on every page. */
+  footer?: string;
+  /** jsPDF paper format token. */
+  paperSize?: "Letter" | "A4" | "Legal" | "A5";
+  orientation?: "portrait" | "landscape";
 };
 
 const DEFAULT_MAX_CHARS = 120_000;
@@ -53,6 +60,10 @@ export async function exportEditorToPdf({
   editorRoot,
   fileName,
   maxChars = DEFAULT_MAX_CHARS,
+  header,
+  footer,
+  paperSize = "Letter",
+  orientation = "portrait",
 }: ExportPdfArgs): Promise<void> {
   if (typeof window === "undefined") {
     throw new Error("PDF export can only run in the browser.");
@@ -74,7 +85,7 @@ export async function exportEditorToPdf({
   }
 
   const container = document.createElement("div");
-  container.style.width = "794px"; // A4 @ 96dpi
+  container.style.width = pageWidthPx(paperSize, orientation);
   container.style.padding = "48px";
   container.style.color = "#111";
   container.style.background = "#fff";
@@ -82,6 +93,18 @@ export async function exportEditorToPdf({
     "system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif";
   container.style.fontSize = "14px";
   container.style.lineHeight = "1.6";
+
+  if (header?.trim()) {
+    const headerEl = document.createElement("div");
+    headerEl.textContent = header;
+    headerEl.style.fontSize = "11px";
+    headerEl.style.color = "#666";
+    headerEl.style.textAlign = "center";
+    headerEl.style.marginBottom = "12px";
+    headerEl.style.borderBottom = "1px solid #eee";
+    headerEl.style.paddingBottom = "4px";
+    container.appendChild(headerEl);
+  }
 
   const heading = document.createElement("h1");
   heading.textContent = title;
@@ -99,6 +122,18 @@ export async function exportEditorToPdf({
   inlineComputedStyles(editorRoot, clone);
   container.appendChild(clone);
 
+  if (footer?.trim()) {
+    const footerEl = document.createElement("div");
+    footerEl.textContent = footer;
+    footerEl.style.fontSize = "11px";
+    footerEl.style.color = "#666";
+    footerEl.style.textAlign = "center";
+    footerEl.style.marginTop = "16px";
+    footerEl.style.borderTop = "1px solid #eee";
+    footerEl.style.paddingTop = "4px";
+    container.appendChild(footerEl);
+  }
+
   container.style.position = "fixed";
   container.style.left = "-10000px";
   container.style.top = "0";
@@ -110,7 +145,11 @@ export async function exportEditorToPdf({
         margin: [10, 10, 10, 10],
         filename: fileName,
         html2canvas: { scale: 1.5, useCORS: true, backgroundColor: "#ffffff" },
-        jsPDF: { unit: "mm", format: "a4", orientation: "portrait" },
+        jsPDF: {
+          unit: "mm",
+          format: paperSize.toLowerCase(),
+          orientation,
+        },
         pagebreak: { mode: ["css", "legacy"] },
       })
       .from(container)
@@ -118,6 +157,36 @@ export async function exportEditorToPdf({
   } finally {
     container.remove();
   }
+}
+
+/**
+ * Approximate the target page width in pixels (96 dpi) so the
+ * offscreen container matches jsPDF's chosen paper. The container
+ * width doesn't need to be exact — html2pdf downscales — but a
+ * close match keeps the on-screen editor's proportions.
+ */
+function pageWidthPx(
+  size: "Letter" | "A4" | "Legal" | "A5",
+  orientation: "portrait" | "landscape",
+): string {
+  const widthInches =
+    size === "A4"
+      ? 8.27
+      : size === "A5"
+        ? 5.83
+        : size === "Legal"
+          ? 8.5
+          : 8.5; // Letter
+  const heightInches =
+    size === "A4"
+      ? 11.69
+      : size === "A5"
+        ? 8.27
+        : size === "Legal"
+          ? 14
+          : 11; // Letter
+  const inches = orientation === "landscape" ? heightInches : widthInches;
+  return `${Math.round(inches * 96)}px`;
 }
 
 /**
