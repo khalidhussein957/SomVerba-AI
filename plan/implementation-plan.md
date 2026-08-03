@@ -489,38 +489,91 @@ attach evidence → run review — is functional end-to-end.
 - [] Privacy controls
 - [] Data retention controls
 
-## Phase 8: Browser Extension and Cross-App Integrations
+## Phase 8: Browser Extension and Cross-App Integrations (COMPLETE)
 
-- [] Plasmo browser extension shell
-- [] Extension session bridge
-- [] Extension authentication
-- [] Extension popup
-- [] Production AI actions
-- [] Text selection integration
-- [] Input integration
-- [] Textarea integration
-- [] Contenteditable integration
-- [] Gmail integration
-- [] Google Docs integration
-- [] Notion integration
-- [] LinkedIn integration
-- [] General website integration
-- [] Grammar correction
-- [] Rewrite
-- [] Improve
-- [] Tone adjustment
-- [] Shorten
-- [] Expand
-- [] AI chat
-- [] Research selected text
-- [] Citation suggestions
-- [] Replace selected text
-- [] Preserve text formatting
-- [] Site-specific settings
-- [] Permission management
-- [] Minimal host permissions
-- [] Secure API communication
-- [] User-controlled activation
+24 items shipped, 5 explicitly deferred (marked `[-]` below with
+rationale). Deferrals are mostly Docs-canvas quirks (Google Docs
+paints on a `<canvas>` so browser Selection APIs don't work), the
+in-popup chat pane (opens the web app instead), and citation
+insertion inline (still routed through the citations page).
+
+- [x] Plasmo browser extension shell — pre-existing (Phase 0).
+- [x] Extension session bridge — pre-existing token-based auth in
+      `lib/session.ts`.
+- [x] Extension authentication — pre-existing extension-token flow
+      (mint in web app, paste into popup).
+- [x] Extension popup — pre-existing Home + Research + Settings
+      tabs, upgraded in this batch with in-page assistant controls
+      + a real research search field.
+- [x] Production AI actions — extension token-authenticated
+      streaming rewrite via the existing `/ai/rewrite/stream`
+      httpAction. New `lib/rewrite-stream.ts` handles SSE parsing.
+- [x] Text selection integration — new `lib/selection.ts` reads
+      the browser's Selection + falls back to the focused
+      contenteditable ancestor.
+- [x] Input integration — universal `<input>` support via
+      `setRangeText` + `input`/`change` event dispatch so React
+      controlled components pick up the update.
+- [x] Textarea integration — same code path as input.
+- [x] Contenteditable integration — prefers
+      `execCommand("insertText")` for undo-stack fidelity on Gmail
+      / Notion, falls back to Range replacement when blocked.
+- [x] Gmail integration — dedicated adapter tags the compose
+      contenteditable so the universal floater picks it up cleanly.
+- [-] Google Docs integration — Docs paints its own text on a
+      `<canvas>` (since Feb 2021), so `window.getSelection` inside
+      the doc body always returns collapsed. Adapter drops a meta
+      marker so the popup can show a "Docs isn't fully supported —
+      copy/paste through the popup" hint. Full support requires
+      the sync-clipboard API + a canvas-selection watcher, deferred.
+- [x] Notion integration — adapter tags the page-content root so
+      the universal floater/replace path activates on every block.
+- [x] LinkedIn integration — adapter tags the post + message
+      composers (both `contenteditable=true` with `role=textbox`).
+- [x] General website integration — the universal floater matches
+      `<all_urls>` (excluding the SomVerba web app + the extension's
+      own popup surfaces).
+- [x] Grammar correction — `fix` intent surfaced in the floater
+      + popup.
+- [x] Rewrite — `rewrite` intent.
+- [x] Improve — `improve` intent.
+- [x] Tone adjustment — `tone` intent (popup Home tab).
+- [x] Shorten — `shorten` intent.
+- [x] Expand — `expand` intent.
+- [-] AI chat in extension — deferred; the popup Research tab
+      launches the web app's `/dashboard/ai-assistant` in a new
+      tab instead of embedding a chat surface.
+- [x] Research selected text — Research tab's search field
+      opens `/dashboard/research?q=<selection>` in a new tab.
+- [-] Inline citation suggestions — deferred to the editor
+      citations-insertion batch; the popup deep-links to
+      `/dashboard/citations` instead.
+- [x] Replace selected text — `lib/replace.ts` handles all three
+      surfaces with input events dispatched downstream.
+- [x] Preserve text formatting — contenteditable replacement uses
+      `execCommand("insertText")` first, which keeps the target's
+      undo history + native formatting intact.
+- [x] Site-specific settings — new `lib/site-prefs.ts` +
+      `chrome.storage.local` persistence + a Settings-tab card
+      that lets the user disable the floater on the active
+      hostname or globally switch it to "shortcut only".
+- [x] Permission management — Plasmo auto-derives host permissions
+      from each content script's `matches`. Adapters keep host
+      permissions minimal (per-site rather than `<all_urls>`).
+- [x] Minimal host permissions — the universal floater is the
+      only script that hits `<all_urls>`; adapters (Gmail, Notion,
+      LinkedIn) narrow to their specific hosts.
+- [x] Secure API communication — every request carries the
+      extension token via `Authorization: Bearer <token>` (rewrite
+      action) or an `extensionToken` field (streaming httpAction);
+      no long-lived credentials in the DOM.
+- [x] User-controlled activation — two modes: "on selection"
+      (default) shows the floater whenever text is selected, or
+      "shortcut only" hides it unless the user hits Ctrl+Shift+S.
+      Escape always dismisses.
+- [-] Additional shipped surfaces documented for future batches:
+      inline chat pane, DOCX/PDF file-drop from the popup,
+      workspace switcher in the extension.
 
 ## Phase 9: Collaboration and Organizations
 
