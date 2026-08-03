@@ -69,8 +69,39 @@ export const ImageWithResize = Image.extend({
     ];
   },
 
+  renderHTML({ node, HTMLAttributes }) {
+    // Serialize the caption as a REAL <figure> + <figcaption> so
+    // HTML / Markdown / DOCX / PDF export paths preserve it. Without
+    // this, the caption would live only inside the live NodeView
+    // DOM and every export would silently drop it.
+    const caption = String(node.attrs.caption ?? "");
+    // Strip the caption attribute out of the img's own attrs so the
+    // serialized <img> stays lean. The wrapping figure re-emits it
+    // via <figcaption> content.
+    const { "data-caption": _dropCaption, ...imgAttrs } = HTMLAttributes as Record<
+      string,
+      unknown
+    >;
+    void _dropCaption;
+    if (caption) {
+      return [
+        "figure",
+        { class: "sv-image-figure" },
+        ["img", imgAttrs],
+        ["figcaption", { class: "sv-image-caption" }, caption],
+      ];
+    }
+    return ["img", imgAttrs];
+  },
+
   addNodeView() {
     return ({ node, editor, getPos }) => {
+      // Track any pointer listeners bound during an in-flight drag
+      // so the NodeView's `destroy` hook can rip them out even if
+      // the pointerup event never lands (e.g. the node is torn down
+      // mid-drag via a version restore).
+      const cleanups: Array<() => void> = [];
+
       const figure = document.createElement("figure");
       figure.className = "sv-image-figure";
       figure.style.position = "relative";
@@ -130,8 +161,7 @@ export const ImageWithResize = Image.extend({
           img.style.width = `${pct}%`;
         };
         const onUp = () => {
-          window.removeEventListener("pointermove", onMove);
-          window.removeEventListener("pointerup", onUp);
+          unbind();
           // Commit the resulting width into the node attrs so the
           // next save persists it. Compute inside the callback rather
           // than reading a closed-over value because pointermove may
@@ -150,8 +180,15 @@ export const ImageWithResize = Image.extend({
             });
           }
         };
+        const unbind = () => {
+          window.removeEventListener("pointermove", onMove);
+          window.removeEventListener("pointerup", onUp);
+          const idx = cleanups.indexOf(unbind);
+          if (idx !== -1) cleanups.splice(idx, 1);
+        };
         window.addEventListener("pointermove", onMove);
         window.addEventListener("pointerup", onUp);
+        cleanups.push(unbind);
       };
 
       // Caption (editable via prompt on click while the editor is
@@ -182,6 +219,12 @@ export const ImageWithResize = Image.extend({
           captionEl.textContent = caption;
           captionEl.style.display = caption ? "" : "none";
           return true;
+        },
+        destroy() {
+          // Rip out any in-flight pointer listeners so a version-
+          // restore mid-drag doesn't leak references to the destroyed
+          // image / figure elements.
+          for (const off of cleanups.splice(0)) off();
         },
       };
     };

@@ -28,7 +28,7 @@ import {
   X,
 } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { checkPlanGate } from "@/lib/plan-gate";
 import { cn } from "@/lib/utils";
@@ -482,7 +482,7 @@ function StatsTab({
  * to the heading's ProseMirror position on click. Live-updates via
  * the entries prop (parent drives it off `useEditorState`).
  */
-function OutlineTab({
+const OutlineTab = memo(function OutlineTab({
   entries,
   onJump,
 }: {
@@ -531,7 +531,7 @@ function OutlineTab({
       ))}
     </div>
   );
-}
+});
 
 function formatDuration(minutes: number): string {
   if (minutes < 1) {

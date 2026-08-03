@@ -66,7 +66,12 @@ export const MathInline = Node.create({
     return {
       expr: {
         default: "",
-        parseHTML: (el: HTMLElement) => el.getAttribute("data-expr") ?? "",
+        // Prefer the data-expr attribute (round-tripped by
+        // renderHTML), but fall back to the element's text so a
+        // hand-written span/div with just LaTeX inside still gets
+        // recognised as math.
+        parseHTML: (el: HTMLElement) =>
+          el.getAttribute("data-expr") || el.textContent || "",
         renderHTML: (attrs: { expr: string }) => ({
           "data-expr": attrs.expr,
         }),
@@ -80,21 +85,21 @@ export const MathInline = Node.create({
 
   renderHTML({ node, HTMLAttributes }) {
     const expr = String(node.attrs.expr ?? "");
-    // `[0, { innerHTML }]` isn't a Tiptap-native option; we emit the
-    // rendered HTML by attaching it as a string child inside a span
-    // via the `innerHTML` DOM output. ProseMirror's HTML serializer
-    // treats this fragment as opaque.
+    // Serialize the SOURCE only. ProseMirror's toDOM/renderHTML
+    // contract expects DOM output or a nested spec — passing a raw
+    // KaTeX HTML string here gets text-escaped, which breaks
+    // `editor.getHTML()`, HTML/Markdown export, and the historical
+    // version preview (`generateHTML(json, EDITOR_EXTENSIONS)`).
+    // Consumers that want rendered math re-run KaTeX from the
+    // `data-expr` attribute at display time; the NodeView takes
+    // care of the live editor.
     return [
       "span",
       mergeAttributes(HTMLAttributes, {
         "data-math": "inline",
         class: "somverba-math somverba-math--inline",
       }),
-      // Rendered KaTeX HTML — Tiptap's toDOM expects DOM output, but
-      // we're in renderHTML (serialization) so the string child
-      // becomes plain text. NodeView-based rendering is the right
-      // path for live in-editor display; see MathInlineView usage.
-      renderKatex(expr, false),
+      expr,
     ];
   },
 
@@ -123,18 +128,27 @@ export const MathInline = Node.create({
     return {
       insertMathInline:
         ({ expr }) =>
-        ({ chain }) =>
-          chain()
+        ({ chain }) => {
+          // Reject empty / whitespace-only expressions so a
+          // programmatic caller can't leave an invisible atom node
+          // in the doc that the user then can't select.
+          const cleaned = expr?.trim();
+          if (!cleaned) return false;
+          return chain()
             .focus()
-            .insertContent({ type: "mathInline", attrs: { expr } })
-            .run(),
+            .insertContent({ type: "mathInline", attrs: { expr: cleaned } })
+            .run();
+        },
       insertMathBlock:
         ({ expr }) =>
-        ({ chain }) =>
-          chain()
+        ({ chain }) => {
+          const cleaned = expr?.trim();
+          if (!cleaned) return false;
+          return chain()
             .focus()
-            .insertContent({ type: "mathBlock", attrs: { expr } })
-            .run(),
+            .insertContent({ type: "mathBlock", attrs: { expr: cleaned } })
+            .run();
+        },
     };
   },
 });
@@ -150,7 +164,12 @@ export const MathBlock = Node.create({
     return {
       expr: {
         default: "",
-        parseHTML: (el: HTMLElement) => el.getAttribute("data-expr") ?? "",
+        // Prefer the data-expr attribute (round-tripped by
+        // renderHTML), but fall back to the element's text so a
+        // hand-written span/div with just LaTeX inside still gets
+        // recognised as math.
+        parseHTML: (el: HTMLElement) =>
+          el.getAttribute("data-expr") || el.textContent || "",
         renderHTML: (attrs: { expr: string }) => ({
           "data-expr": attrs.expr,
         }),
@@ -164,13 +183,16 @@ export const MathBlock = Node.create({
 
   renderHTML({ node, HTMLAttributes }) {
     const expr = String(node.attrs.expr ?? "");
+    // Same rationale as MathInline — emit the LaTeX source so
+    // serialization surfaces (export, historical preview) round-trip
+    // cleanly. The NodeView renders live math via KaTeX.
     return [
       "div",
       mergeAttributes(HTMLAttributes, {
         "data-math": "block",
         class: "somverba-math somverba-math--block",
       }),
-      renderKatex(expr, true),
+      expr,
     ];
   },
 

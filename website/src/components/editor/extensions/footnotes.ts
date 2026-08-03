@@ -1,4 +1,4 @@
-import { Node, mergeAttributes } from "@tiptap/core";
+import { Extension, Node, mergeAttributes } from "@tiptap/core";
 
 /**
  * Footnotes / endnotes. Two coupled nodes:
@@ -98,10 +98,16 @@ export const Footnote = Node.create({
         const label = idx >= 0 ? String(idx + 1) : "?";
         dom.textContent = label;
         dom.title = `Footnote ${label} (${refId})`;
-        // Scroll to matching list item on click.
+        // Scroll to matching list item on click. Scoped to the
+        // owning .ProseMirror container so the click doesn't land on
+        // a duplicate ID inside the version-preview pane (which
+        // renders the same footnote list via generateHTML).
         dom.onclick = () => {
           const listItemId = `footnote-item-${refId}`;
-          const target = document.getElementById(listItemId);
+          const owner = dom.closest(".ProseMirror");
+          const target =
+            owner?.querySelector<HTMLElement>(`#${CSS.escape(listItemId)}`) ??
+            null;
           if (target) target.scrollIntoView({ behavior: "smooth", block: "center" });
         };
       };
@@ -176,52 +182,23 @@ export const FootnoteList = Node.create({
 });
 
 /**
- * Registration helper: attach `insertFootnote` on any host extension
- * so callers can `editor.commands.insertFootnote({ note: "..." })`.
+ * Commands-only extension that exposes `insertFootnote`. Must be an
+ * Extension (NOT a Node) — declaring it as `Node.create` with no
+ * schema would register a schema-less node type and corrupt schema
+ * builds when the editor initialises.
  */
-export const FootnoteCommands = Node.create({
+export const FootnoteCommands = Extension.create({
   name: "footnoteCommands",
-  // Purely a command holder — no schema of its own.
   addCommands() {
     return {
       insertFootnote:
-        ({ note }) =>
-        ({ editor, chain }) => {
+        ({ note }: { note: string }) =>
+        ({ chain }) => {
           const refId = newId();
-          // Locate an existing FootnoteList at the bottom of the doc
-          // or append a fresh one so the item lands next to its
-          // siblings (Word-style endnotes appear after body content).
-          const doc = editor.state.doc;
-          const lastChild = doc.lastChild;
-          const hasList = lastChild?.type.name === "footnoteList";
-          if (hasList) {
-            const listPos = doc.content.size - (lastChild?.nodeSize ?? 0);
-            return chain()
-              .focus()
-              .insertContent({
-                type: "footnote",
-                attrs: { refId },
-              })
-              .command(({ tr, dispatch }) => {
-                if (!dispatch) return true;
-                // Append a new footnoteItem inside the existing list.
-                const listNode = doc.lastChild;
-                if (!listNode || listNode.type.name !== "footnoteList") return false;
-                const insertAt = listPos + listNode.nodeSize - 1;
-                tr.insert(
-                  insertAt,
-                  editor.schema.nodes.footnoteItem.create(
-                    { refId },
-                    note ? editor.schema.text(note) : null,
-                  ),
-                );
-                dispatch(tr);
-                return true;
-              })
-              .run();
-          }
-          // No existing list — insert ref + create a fresh list at
-          // end of doc containing the item.
+          // Every position calc runs INSIDE the .command() step
+          // against `tr.doc`, not the pre-chain state — the earlier
+          // insertContent shifts the doc, so anything captured
+          // before the chain runs would point at stale offsets.
           return chain()
             .focus()
             .insertContent({
@@ -230,14 +207,27 @@ export const FootnoteCommands = Node.create({
             })
             .command(({ tr, dispatch, state }) => {
               if (!dispatch) return true;
-              const listNode = state.schema.nodes.footnoteList.create(
-                null,
-                state.schema.nodes.footnoteItem.create(
-                  { refId },
-                  note ? state.schema.text(note) : null,
-                ),
-              );
-              tr.insert(tr.doc.content.size, listNode);
+              const doc = tr.doc;
+              const lastChild = doc.lastChild;
+              const listType = state.schema.nodes.footnoteList;
+              const itemType = state.schema.nodes.footnoteItem;
+              const itemContent = note
+                ? state.schema.text(note)
+                : null;
+              const newItem = itemType.create({ refId }, itemContent);
+              if (lastChild && lastChild.type.name === "footnoteList") {
+                // Append into the existing list. `outerPos` is the
+                // position BEFORE the list's opening token in the
+                // current tr.doc; the list's inside-end is one
+                // position before its closing token.
+                const outerPos = doc.content.size - lastChild.nodeSize;
+                const insertAt = outerPos + lastChild.nodeSize - 1;
+                tr.insert(insertAt, newItem);
+              } else {
+                // No list yet — create one with the single item.
+                const listNode = listType.create(null, newItem);
+                tr.insert(doc.content.size, listNode);
+              }
               dispatch(tr);
               return true;
             })

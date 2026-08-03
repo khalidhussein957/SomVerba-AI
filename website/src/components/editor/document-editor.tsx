@@ -937,11 +937,27 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
         storageId: storageId as unknown as Id<"_storage">,
       });
       const parsed = JSON.parse(json);
-      editor.commands.setContent(parsed, { emitUpdate: true });
-      if (importedTitle && !title.trim()) {
-        setTitle(importedTitle);
-        void persist({ title: importedTitle });
+      // ProseMirror will throw a friendly-ish error if the imported
+      // tree is schema-invalid — guard the setContent call so a bad
+      // import surfaces as a toast instead of crashing the editor.
+      try {
+        editor.commands.setContent(parsed, { emitUpdate: false });
+      } catch (err) {
+        throw new Error(
+          `Imported document didn't fit the editor schema: ${err instanceof Error ? err.message : String(err)}`,
+        );
       }
+      // Persist explicitly rather than relying on the debounced
+      // autosave — emitUpdate: false skips the debounce path so
+      // without this the imported content wouldn't hit the server
+      // until the user typed a stray keystroke. Merge the title in
+      // the same call so the two writes commit as one mutation.
+      const newTitle = importedTitle && !title.trim() ? importedTitle : title;
+      if (newTitle !== title) setTitle(newTitle);
+      await persist({
+        title: newTitle,
+        contentJson: JSON.stringify(editor.getJSON()),
+      });
       toast.success("Imported.", { id: t });
       if (warnings.length > 0) {
         toast.info(

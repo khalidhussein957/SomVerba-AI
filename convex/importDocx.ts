@@ -37,37 +37,72 @@ export const run = action({
     ctx,
     { storageId },
   ): Promise<{ json: string; title: string; warnings: string[] }> => {
-    const blob = await ctx.storage.get(storageId);
-    if (blob === null) throw new Error("Uploaded file is missing.");
-    if (blob.size > MAX_DOCX_BYTES) {
-      throw new Error(
-        `File is too large for import (${(blob.size / 1024 / 1024).toFixed(1)} MB, max ${MAX_DOCX_BYTES / 1024 / 1024} MB).`,
-      );
+    // Read + validate + always clean up. Mammoth's ZIP inflater will
+    // OOM on truly malicious inputs, so we sniff the magic bytes AND
+    // enforce the size cap BEFORE handing the buffer over. And we
+    // always delete the uploaded blob after the action returns — the
+    // import flow is one-shot, so leaving the .docx behind in
+    // storage is pure waste.
+    try {
+      const blob = await ctx.storage.get(storageId);
+      if (blob === null) throw new Error("Uploaded file is missing.");
+      if (blob.size > MAX_DOCX_BYTES) {
+        throw new Error(
+          `File is too large for import (${(blob.size / 1024 / 1024).toFixed(1)} MB, max ${MAX_DOCX_BYTES / 1024 / 1024} MB).`,
+        );
+      }
+      const buffer = Buffer.from(await blob.arrayBuffer());
+      // DOCX is a ZIP; the first four bytes are always `PK\x03\x04`
+      // (or `PK\x05\x06` for empty archives, `PK\x07\x08` for spanned
+      // archives — neither should appear here). Anything else means
+      // the caller uploaded a mis-labelled file and we refuse before
+      // mammoth's inflater tries to allocate.
+      if (
+        buffer.length < 4 ||
+        buffer[0] !== 0x50 ||
+        buffer[1] !== 0x4b ||
+        buffer[2] !== 0x03 ||
+        buffer[3] !== 0x04
+      ) {
+        throw new Error(
+          "Uploaded file isn't a valid .docx (missing ZIP signature).",
+        );
+      }
+      const conversion = await mammoth.convertToHtml({ buffer });
+      const html = conversion.value;
+      const mammothWarnings = conversion.messages
+        .filter((m) => m.type === "warning")
+        .map((m) => m.message);
+
+      // Convex actions run in Node — no DOMParser. Use a tiny hand-
+      // rolled HTML parser that covers the subset mammoth emits:
+      // paragraphs, headings, lists (ul/ol/li), tables, inline marks
+      // (strong/em/u/s/a/code), br. Anything else becomes plain text.
+      const nodes = parseHtml(html);
+
+      // Extract a title from the first heading, if any, for the
+      // "Document" record.
+      const title = findFirstHeadingText(nodes) ?? "Imported document";
+
+      const doc = {
+        type: "doc",
+        content: nodes.length > 0 ? nodes : [{ type: "paragraph" }],
+      };
+      return {
+        json: JSON.stringify(doc),
+        title,
+        warnings: mammothWarnings,
+      };
+    } finally {
+      // Best-effort cleanup — never let a delete failure mask the
+      // real result (the doc content is what the user cares about).
+      await ctx.storage.delete(storageId).catch((err) => {
+        console.error(
+          "importDocx: failed to clean up uploaded blob after import",
+          err,
+        );
+      });
     }
-
-    const buffer = Buffer.from(await blob.arrayBuffer());
-    const conversion = await mammoth.convertToHtml({ buffer });
-    const html = conversion.value;
-    const mammothWarnings = conversion.messages
-      .filter((m) => m.type === "warning")
-      .map((m) => m.message);
-
-    // Convex actions run in Node — no DOMParser. Use a tiny hand-
-    // rolled HTML parser that covers the subset mammoth emits:
-    // paragraphs, headings, lists (ul/ol/li), tables, inline marks
-    // (strong/em/u/s/a/code), br. Anything else becomes plain text.
-    const nodes = parseHtml(html);
-
-    // Extract a title from the first heading, if any, for the
-    // "Document" record.
-    const title = findFirstHeadingText(nodes) ?? "Imported document";
-
-    const doc = { type: "doc", content: nodes.length > 0 ? nodes : [{ type: "paragraph" }] };
-    return {
-      json: JSON.stringify(doc),
-      title,
-      warnings: mammothWarnings,
-    };
   },
 });
 
@@ -145,6 +180,11 @@ type Token =
   | { kind: "close"; tag: string }
   | { kind: "text"; text: string };
 
+// Tags whose contents are not HTML — we skip to the matching close
+// so <script>window.foo</script> in a copy-pasted DOCX doesn't leak
+// its body into the imported doc as literal text.
+const RAW_TEXT_TAGS = new Set(["script", "style"]);
+
 function tokenize(html: string): Token[] {
   const out: Token[] = [];
   let i = 0;
@@ -168,6 +208,17 @@ function tokenize(html: string): Token[] {
       const tag = (spaceIdx === -1 ? body : body.slice(0, spaceIdx)).toLowerCase();
       const attrs = spaceIdx === -1 ? {} : parseAttrs(body.slice(spaceIdx + 1));
       out.push({ kind: "open", tag, attrs, selfClosing });
+      // Raw-text elements swallow their content until the matching
+      // close tag. We seek forward and drop everything in between.
+      if (!selfClosing && RAW_TEXT_TAGS.has(tag)) {
+        const closeIdx = html.toLowerCase().indexOf(`</${tag}>`, i);
+        if (closeIdx === -1) {
+          i = html.length;
+        } else {
+          i = closeIdx + `</${tag}>`.length;
+          out.push({ kind: "close", tag });
+        }
+      }
     } else {
       const next = html.indexOf("<", i);
       const chunk = html.slice(i, next === -1 ? html.length : next);
@@ -182,7 +233,10 @@ function tokenize(html: string): Token[] {
 
 function parseAttrs(s: string): Record<string, string> {
   const attrs: Record<string, string> = {};
-  const rx = /([\w-:]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g;
+  // Require quoted values or a strict unquoted subset — refuse
+  // characters like `>` that would let a malformed attribute close
+  // the tag from the inside. Booleans (no `=`) still match.
+  const rx = /([\w-:]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([\w\-.\/#%@:?&=+]+)))?/g;
   let m: RegExpExecArray | null;
   while ((m = rx.exec(s)) !== null) {
     attrs[m[1].toLowerCase()] = decodeEntities(m[2] ?? m[3] ?? m[4] ?? "");
@@ -190,14 +244,51 @@ function parseAttrs(s: string): Record<string, string> {
   return attrs;
 }
 
+// Named entities mammoth actually emits, plus numeric refs. Anything
+// outside this list falls through unchanged rather than corrupting
+// the input.
+const NAMED_ENTITIES: Record<string, string> = {
+  amp: "&",
+  lt: "<",
+  gt: ">",
+  quot: '"',
+  apos: "'",
+  nbsp: " ",
+  mdash: "—",
+  ndash: "–",
+  hellip: "…",
+  lsquo: "‘",
+  rsquo: "’",
+  ldquo: "“",
+  rdquo: "”",
+  bull: "•",
+  copy: "©",
+  reg: "®",
+  trade: "™",
+  laquo: "«",
+  raquo: "»",
+  middot: "·",
+  para: "¶",
+  sect: "§",
+};
+
 function decodeEntities(s: string): string {
   return s
-    .replace(/&amp;/g, "&")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/&nbsp;/g, " ");
+    .replace(/&#(\d+);/g, (_, dec: string) => {
+      const cp = Number.parseInt(dec, 10);
+      return Number.isFinite(cp) ? String.fromCodePoint(cp) : _;
+    })
+    .replace(/&#x([0-9a-fA-F]+);/g, (_, hex: string) => {
+      const cp = Number.parseInt(hex, 16);
+      return Number.isFinite(cp) ? String.fromCodePoint(cp) : _;
+    })
+    .replace(/&([a-zA-Z]+);/g, (whole, name: string) => {
+      return NAMED_ENTITIES[name] ?? whole;
+    })
+    // Standalone `&#39;` shorthand isn't in NAMED_ENTITIES; the
+    // numeric branch above handles it. The old regex-based fallbacks
+    // for individual entities are replaced by the table lookup.
+    ;
 }
 
 // ── Tree builder ──
@@ -345,8 +436,16 @@ function listChildren(el: ParsedElement): PMNode[] {
 }
 
 function liChildren(el: ParsedElement): PMNode[] {
-  // Ensure list items always contain block children — wrap any bare
-  // inline text into a paragraph so Tiptap accepts the tree.
+  return wrapAsBlocks(el);
+}
+
+/**
+ * Ensure a container that must hold block children (list item, table
+ * cell, blockquote body, …) does so — wrap trailing inline runs into
+ * a paragraph. Without this, mammoth's common `<td>Hello</td>`
+ * pattern would produce `tableCell > text`, which Tiptap rejects.
+ */
+function wrapAsBlocks(el: ParsedElement): PMNode[] {
   const out: PMNode[] = [];
   const pending: PMNode[] = [];
   const flushPending = () => {
@@ -377,6 +476,12 @@ function extractRows(el: ParsedElement): PMNode[] {
           isElement(cellNode) &&
           (cellNode.tag === "td" || cellNode.tag === "th")
         ) {
+          // Tiptap's tableCell / tableHeader schema is `block+`, so
+          // a cell with bare text children (mammoth's most common
+          // output — `<td>Hello</td>`) would produce a schema-invalid
+          // `tableCell > text`. Wrap loose inline runs in a paragraph
+          // the same way liChildren does.
+          const cellContent = wrapAsBlocks(cellNode);
           cells.push({
             type: cellNode.tag === "th" ? "tableHeader" : "tableCell",
             attrs: {
@@ -384,9 +489,7 @@ function extractRows(el: ParsedElement): PMNode[] {
               rowspan: cellNode.attrs.rowspan ? Number(cellNode.attrs.rowspan) : 1,
             },
             content:
-              cellNode.children.length > 0
-                ? cellNode.children.flatMap((c) => nodeToPm(c))
-                : [{ type: "paragraph" }],
+              cellContent.length > 0 ? cellContent : [{ type: "paragraph" }],
           });
         }
       }
