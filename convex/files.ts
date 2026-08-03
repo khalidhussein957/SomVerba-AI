@@ -9,8 +9,9 @@ import {
   type QueryCtx,
   type MutationCtx,
 } from "./_generated/server";
-import { getMembership, roleAtLeast } from "./workspaces";
+import { requireFileStorageQuota } from "./billing/resourceQuota";
 import { rateLimiter } from "./rateLimiter";
+import { getMembership, roleAtLeast } from "./workspaces";
 
 /**
  * File uploads. Convex file storage holds the actual bytes; this
@@ -120,6 +121,13 @@ export const saveUpload = mutation({
       throw new Error(
         `File too large: ${args.size} bytes (limit: ${MAX_FILE_SIZE_BYTES} bytes).`,
       );
+    }
+    // Plan-scoped storage cap (sum of file sizes vs plan.maxFileStorageMb).
+    try {
+      await requireFileStorageQuota(ctx, userId, args.size);
+    } catch (err) {
+      await ctx.storage.delete(args.storageId).catch(() => {});
+      throw err;
     }
     const name = args.name.trim() || "Untitled";
     const fileId = await ctx.db.insert("files", {

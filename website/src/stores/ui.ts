@@ -20,14 +20,26 @@ import { persist, createJSONStorage } from "zustand/middleware";
 
 export type EditorRightTab = "grammar" | "ai" | "history";
 
+/**
+ * User-customised style overrides for the ribbon's Styles gallery.
+ * Any key can be blank to fall back to the default rendering.
+ */
+export type StyleOverride = {
+  fontFamily?: string;
+  fontSize?: string;
+  color?: string;
+};
+
 type UIState = {
   editorPanelOpen: boolean;
   editorPanelTab: EditorRightTab;
   focusMode: boolean;
-  // The workspace the sidebar is currently pointed at. Null means
-  // "use personal (auto-resolved on the server)". Persisted so a
-  // page reload doesn't drop the user's workspace context.
   activeWorkspaceId: Id<"workspaces"> | null;
+  /**
+   * Per-style overrides keyed by preset id (`normal`, `h1`, …).
+   * Persisted across sessions so a user's picks stick.
+   */
+  styleOverrides: Record<string, StyleOverride>;
 
   setEditorPanelOpen: (open: boolean) => void;
   toggleEditorPanel: () => void;
@@ -35,6 +47,8 @@ type UIState = {
   toggleFocusMode: () => void;
   setFocusMode: (on: boolean) => void;
   setActiveWorkspaceId: (id: Id<"workspaces"> | null) => void;
+  setStyleOverride: (key: string, patch: StyleOverride) => void;
+  resetStyleOverride: (key: string) => void;
 };
 
 export const useUIStore = create<UIState>()(
@@ -44,6 +58,7 @@ export const useUIStore = create<UIState>()(
       editorPanelTab: "grammar",
       focusMode: false,
       activeWorkspaceId: null,
+      styleOverrides: {},
 
       setEditorPanelOpen: (open) => set({ editorPanelOpen: open }),
       toggleEditorPanel: () =>
@@ -52,6 +67,19 @@ export const useUIStore = create<UIState>()(
       toggleFocusMode: () => set((s) => ({ focusMode: !s.focusMode })),
       setFocusMode: (on) => set({ focusMode: on }),
       setActiveWorkspaceId: (id) => set({ activeWorkspaceId: id }),
+      setStyleOverride: (key, patch) =>
+        set((s) => ({
+          styleOverrides: {
+            ...s.styleOverrides,
+            [key]: { ...s.styleOverrides[key], ...patch },
+          },
+        })),
+      resetStyleOverride: (key) =>
+        set((s) => {
+          const next = { ...s.styleOverrides };
+          delete next[key];
+          return { styleOverrides: next };
+        }),
     }),
     {
       name: "somverba:ui",
@@ -63,6 +91,7 @@ export const useUIStore = create<UIState>()(
         editorPanelOpen: state.editorPanelOpen,
         editorPanelTab: state.editorPanelTab,
         activeWorkspaceId: state.activeWorkspaceId,
+        styleOverrides: state.styleOverrides,
       }),
       // Do not hydrate from storage until we're on the client, or
       // Next.js will render the server default and immediately swap

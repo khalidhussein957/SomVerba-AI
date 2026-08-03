@@ -24,7 +24,7 @@ import { Input } from "@/components/ui/input";
 import { useDebouncedCallback } from "@/lib/debounce";
 import { useStreamingRewrite } from "@/lib/use-streaming-rewrite";
 import { useUIStore } from "@/stores/ui";
-import { EditorToolbar } from "./editor-toolbar";
+import { EditorRibbon } from "./editor-ribbon";
 import {
   EditorRightPanel,
   type ActiveSuggestion,
@@ -33,17 +33,106 @@ import {
 } from "./editor-right-panel";
 
 import { generateHTML } from "@tiptap/core";
+import { Color } from "@tiptap/extension-color";
+import { FontFamily } from "@tiptap/extension-font-family";
+import { Highlight } from "@tiptap/extension-highlight";
 import Placeholder from "@tiptap/extension-placeholder";
+import { Subscript } from "@tiptap/extension-subscript";
+import { Superscript } from "@tiptap/extension-superscript";
 import { Table } from "@tiptap/extension-table";
 import TableCell from "@tiptap/extension-table-cell";
 import TableHeader from "@tiptap/extension-table-header";
 import TableRow from "@tiptap/extension-table-row";
+import TaskItem from "@tiptap/extension-task-item";
+import TaskList from "@tiptap/extension-task-list";
 import TextAlign from "@tiptap/extension-text-align";
+import { TextStyle } from "@tiptap/extension-text-style";
 import { EditorContent, useEditor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import { diffWordsWithSpace } from "diff";
+import { FontSize } from "./extensions/font-size";
+import { LineHeight } from "./extensions/line-height";
 
 type SaveStatus = "idle" | "saving" | "retrying" | "saved" | "error";
+
+/**
+ * Lightweight HTML → Markdown for the export dropdown. Handles the
+ * mark-set the editor produces (bold / italic / code / strike / link /
+ * headings / lists / blockquote / code blocks / hr). Doesn't try to
+ * preserve tables or task lists — anything unrecognised falls through
+ * as inner text so the export stays lossy-but-readable. A full pandoc
+ * pipeline lives in the roadmap for the DOCX / PDF export batch.
+ */
+function htmlToMarkdown(html: string): string {
+  if (typeof window === "undefined") return html;
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  const walk = (node: Node): string => {
+    if (node.nodeType === Node.TEXT_NODE) return node.textContent ?? "";
+    if (node.nodeType !== Node.ELEMENT_NODE) return "";
+    const el = node as HTMLElement;
+    const kids = () =>
+      Array.from(el.childNodes).map(walk).join("");
+    switch (el.tagName) {
+      case "H1":
+        return `# ${kids()}\n\n`;
+      case "H2":
+        return `## ${kids()}\n\n`;
+      case "H3":
+        return `### ${kids()}\n\n`;
+      case "H4":
+        return `#### ${kids()}\n\n`;
+      case "H5":
+        return `##### ${kids()}\n\n`;
+      case "H6":
+        return `###### ${kids()}\n\n`;
+      case "P":
+        return `${kids()}\n\n`;
+      case "STRONG":
+      case "B":
+        return `**${kids()}**`;
+      case "EM":
+      case "I":
+        return `*${kids()}*`;
+      case "S":
+      case "DEL":
+        return `~~${kids()}~~`;
+      case "CODE":
+        return `\`${kids()}\``;
+      case "PRE":
+        return `\n\`\`\`\n${el.textContent ?? ""}\n\`\`\`\n\n`;
+      case "BLOCKQUOTE":
+        return kids()
+          .split("\n")
+          .map((line) => (line.trim() ? `> ${line}` : ">"))
+          .join("\n") + "\n\n";
+      case "UL":
+        return (
+          Array.from(el.children)
+            .map((li) => `- ${walk(li).trim()}`)
+            .join("\n") + "\n\n"
+        );
+      case "OL":
+        return (
+          Array.from(el.children)
+            .map((li, i) => `${i + 1}. ${walk(li).trim()}`)
+            .join("\n") + "\n\n"
+        );
+      case "LI":
+        return kids();
+      case "HR":
+        return `\n---\n\n`;
+      case "A": {
+        const href = el.getAttribute("href") ?? "";
+        return `[${kids()}](${href})`;
+      }
+      case "BR":
+        return "\n";
+      default:
+        return kids();
+    }
+  };
+  return walk(doc.body).trim() + "\n";
+}
 
 // Shared extension list — used by the live editor and by generateHTML
 // when rendering historical versions in the preview. Kept as a module
@@ -51,6 +140,10 @@ type SaveStatus = "idle" | "saving" | "retrying" | "saved" | "error";
 // pay for a fresh array allocation on every preview open.
 const EDITOR_EXTENSIONS = [
   StarterKit.configure({
+    // Cap undo/redo depth so an 8-hour editing session doesn't build
+    // up an unbounded history stack (StarterKit v3 renamed the option
+    // from `history` to `undoRedo`).
+    undoRedo: { depth: 200 },
     link: {
       openOnClick: false,
       autolink: true,
@@ -70,7 +163,42 @@ const EDITOR_EXTENSIONS = [
   TableHeader,
   TableCell,
   Placeholder.configure({ placeholder: "Start writing…" }),
+  // Word-like typography stack:
+  //   TextStyle holds inline span styling (color / font size / family)
+  //   FontFamily binds font-family to TextStyle
+  //   FontSize (custom) adds font-size to TextStyle
+  //   Color binds text color to TextStyle
+  //   Highlight renders a background swatch on selected text
+  //   Subscript / Superscript for math + citations
+  TextStyle,
+  FontFamily.configure({ types: ["textStyle"] }),
+  FontSize,
+  Color.configure({ types: ["textStyle"] }),
+  Highlight.configure({ multicolor: true }),
+  Subscript,
+  Superscript,
+  // Task list ("checklist" in the toolbar) — StarterKit doesn't ship
+  // it. Nested support is off since it complicates keyboard shortcuts.
+  TaskList,
+  TaskItem.configure({ nested: false }),
+  // Block-level line-height for Word-style spacing controls.
+  LineHeight,
 ];
+
+/**
+ * Extension allow-list for `generateHTML` (rendered via
+ * `dangerouslySetInnerHTML` in the version-preview pane).
+ *
+ * Tiptap's HTML serializer only emits the tags each extension
+ * declares in its `renderHTML`; every extension here is either a
+ * built-in that emits safe tags (headings, lists, table cells, code)
+ * or a mark that emits `<span>` with a whitelisted inline `style`.
+ * None expose an "insert arbitrary HTML" primitive.
+ *
+ * If a future extension adds raw HTML capability (image with
+ * `srcdoc`, iframe embed, etc.), the historical preview pane needs
+ * to route the output through DOMPurify before rendering.
+ */
 
 export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
   const router = useRouter();
@@ -297,18 +425,26 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
   // gated on the panel being open on the grammar tab — otherwise we'd
   // hammer the AI provider (and burn Free-plan quota) filling a panel
   // no one is looking at.
+  //
+  // Panel state is read via a ref rather than a dep so opening or
+  // switching tabs doesn't re-bind the Tiptap `update` handler.
+  const panelStateRef = useRef({ panelOpen, panelTab });
+  useEffect(() => {
+    panelStateRef.current = { panelOpen, panelTab };
+  }, [panelOpen, panelTab]);
   useEffect(() => {
     if (!editor) return;
     const handler = () => {
       const json = JSON.stringify(editor.getJSON());
       debouncedSaveContent(json);
-      if (panelOpen && panelTab === "grammar") debouncedAutoCheck();
+      const { panelOpen: openNow, panelTab: tabNow } = panelStateRef.current;
+      if (openNow && tabNow === "grammar") debouncedAutoCheck();
     };
     editor.on("update", handler);
     return () => {
       editor.off("update", handler);
     };
-  }, [editor, debouncedSaveContent, debouncedAutoCheck, panelOpen, panelTab]);
+  }, [editor, debouncedSaveContent, debouncedAutoCheck]);
 
   // Kick a check when the user opens/switches to the grammar tab so
   // they see current suggestions instead of a stale (or empty) panel.
@@ -374,10 +510,73 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
     }
   };
 
+  /**
+   * Export the current document. Uses browser download of a Blob so
+   * we don't need a round-trip to Convex. DOCX / PDF need a heavier
+   * server-side conversion pipeline — deferred to a follow-up.
+   */
+  const onExport = (format: "html" | "markdown" | "text") => {
+    if (!editor) return;
+    const filename =
+      (title.trim() || "Untitled").replace(/[^\w\s-]/g, "").replace(/\s+/g, "-") ||
+      "document";
+    let content = "";
+    let mime = "text/plain";
+    let ext = "txt";
+    if (format === "html") {
+      const html = editor.getHTML();
+      content = `<!doctype html><html><head><meta charset="utf-8"><title>${escapeHtml(title || filename)}</title></head><body>${html}</body></html>`;
+      mime = "text/html";
+      ext = "html";
+    } else if (format === "markdown") {
+      content = htmlToMarkdown(editor.getHTML());
+      mime = "text/markdown";
+      ext = "md";
+    } else {
+      content = editor.getText();
+      mime = "text/plain";
+      ext = "txt";
+    }
+    const blob = new Blob([content], { type: `${mime};charset=utf-8` });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${filename}.${ext}`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    toast.success(`Exported as ${ext.toUpperCase()}.`);
+  };
+
+  const onPrint = () => {
+    if (typeof window !== "undefined") window.print();
+  };
+
   const runAiOnSelection = async (intent: RewriteIntent) => {
     if (!editor) return;
     if (!canEdit) {
       toast.error("You have read-only access to this document.");
+      return;
+    }
+
+    // Plan gate: catch it client-side with a friendly toast + upgrade
+    // link before we fan out to the server. The server-side quota
+    // check in ai/quota.ts is the authoritative guard; this just
+    // spares users the confusing "unavailable" error message.
+    if (
+      usage?.allowedIntents !== undefined &&
+      !usage.allowedIntents.includes(intent)
+    ) {
+      toast.error(
+        `"${intent}" isn't on your ${usage.planName ?? "current"} plan.`,
+        {
+          action: {
+            label: "Upgrade",
+            onClick: () => router.push("/dashboard/subscription"),
+          },
+        },
+      );
       return;
     }
 
@@ -795,7 +994,33 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
         }
       >
         <div className="grid min-w-0 gap-3">
-          {canEdit && <EditorToolbar editor={editor} />}
+          <EditorRibbon
+            editor={editor}
+            canEdit={canEdit}
+            hasSelection={hasSelection}
+            onRunAi={(intent) => void runAiOnSelection(intent)}
+            onOpenPanel={(target) => {
+              setPanelOpen(true);
+              setPanelTab(target);
+            }}
+            onToggleFocus={toggleFocusMode}
+            onTogglePanel={() => setPanelOpen(!panelOpen)}
+            onFindReplace={() =>
+              toast.info(
+                "Find & replace is on the way — use Ctrl+F for now.",
+              )
+            }
+            onExport={onExport}
+            onPrint={onPrint}
+            onDelete={() => void onDelete()}
+            panelOpen={panelOpen}
+            focusMode={focusMode}
+            wordCount={
+              editor
+                ? editor.getText().trim().split(/\s+/).filter(Boolean).length
+                : 0
+            }
+          />
           <div className="relative overflow-hidden rounded-2xl border border-border bg-card">
             <EditorContent editor={editor} />
           </div>
@@ -813,6 +1038,8 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
               onDismissIssue={dismissIssue}
               hasSelection={hasSelection}
               aiLoading={aiLoading}
+              allowedIntents={usage?.allowedIntents ?? null}
+              planName={usage?.planName ?? null}
               onRunAi={(intent) => void runAiOnSelection(intent)}
               activeSuggestion={suggestion}
               onAcceptSuggestion={acceptSuggestion}

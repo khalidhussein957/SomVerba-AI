@@ -8,6 +8,7 @@ import {
   Clock,
   History,
   Loader2,
+  Lock,
   RefreshCw,
   RotateCcw,
   Save,
@@ -15,8 +16,10 @@ import {
   Wand2,
   X,
 } from "lucide-react";
+import Link from "next/link";
 import { useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { checkPlanGate } from "@/lib/plan-gate";
 import { cn } from "@/lib/utils";
 
 export type GrammarCategory =
@@ -81,6 +84,8 @@ type Props = {
   // AI tab
   hasSelection: boolean;
   aiLoading: RewriteIntent | null;
+  allowedIntents: string[] | null;
+  planName: string | null;
   onRunAi: (intent: RewriteIntent) => void;
   activeSuggestion: ActiveSuggestion | null;
   onAcceptSuggestion: () => void;
@@ -171,6 +176,8 @@ export function EditorRightPanel(props: Props) {
     onDismissIssue,
     hasSelection,
     aiLoading,
+    allowedIntents,
+    planName,
     onRunAi,
     activeSuggestion,
     onAcceptSuggestion,
@@ -244,6 +251,8 @@ export function EditorRightPanel(props: Props) {
           <AiTab
             hasSelection={hasSelection}
             loading={aiLoading}
+            allowedIntents={allowedIntents}
+            planName={planName}
             onRun={onRunAi}
             active={activeSuggestion}
             onAccept={onAcceptSuggestion}
@@ -396,6 +405,8 @@ function GrammarTab({
 function AiTab({
   hasSelection,
   loading,
+  allowedIntents,
+  planName,
   onRun,
   active,
   onAccept,
@@ -403,6 +414,8 @@ function AiTab({
 }: {
   hasSelection: boolean;
   loading: RewriteIntent | null;
+  allowedIntents: string[] | null;
+  planName: string | null;
   onRun: (i: RewriteIntent) => void;
   active: ActiveSuggestion | null;
   onAccept: () => void;
@@ -421,33 +434,75 @@ function AiTab({
         </p>
         <div className="mt-3 grid grid-cols-2 gap-2">
           {AI_ACTIONS.map(({ intent, label, hint, icon: Icon, requiresSelection }) => {
+            const gate = checkPlanGate(allowedIntents, intent, planName);
+            const locked = gate.locked;
             const disabled =
-              loading !== null || (requiresSelection && !hasSelection);
+              locked ||
+              loading !== null ||
+              (requiresSelection && !hasSelection);
+            const tooltip =
+              gate.reason ??
+              (requiresSelection && !hasSelection
+                ? "Select some text first."
+                : hint);
+            // Wrap in a span so the tooltip renders even when the
+            // button is disabled — Safari/Firefox drop `title`
+            // events on `<button disabled>`.
             return (
-            <button
-              key={intent}
-              type="button"
-              onClick={() => onRun(intent)}
-              disabled={disabled}
-              className={cn(
-                "flex flex-col items-start gap-1 rounded-lg border border-border bg-background p-3 text-left transition",
-                "hover:border-primary/40 hover:bg-primary/5",
-                "disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:border-border disabled:hover:bg-background",
-              )}
-            >
-              <span className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
-                {loading === intent ? (
-                  <Loader2 className="size-3.5 animate-spin text-primary" />
-                ) : (
-                  <Icon className="size-3.5 text-primary" />
-                )}
-                {label}
+              <span
+                key={intent}
+                title={tooltip}
+                className="block"
+              >
+                <button
+                  type="button"
+                  onClick={() => onRun(intent)}
+                  disabled={disabled}
+                  aria-disabled={disabled || undefined}
+                  tabIndex={locked ? -1 : 0}
+                  aria-label={locked ? `${label} — locked` : label}
+                  className={cn(
+                    "relative flex w-full flex-col items-start gap-1 rounded-lg border border-border bg-background p-3 text-left transition",
+                    "hover:border-primary/40 hover:bg-primary/5",
+                    "disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:border-border disabled:hover:bg-background",
+                    locked && "border-dashed",
+                  )}
+                >
+                  <span className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                    {loading === intent ? (
+                      <Loader2 className="size-3.5 animate-spin text-primary" />
+                    ) : locked ? (
+                      <Lock className="size-3.5 text-muted-foreground" />
+                    ) : (
+                      <Icon className="size-3.5 text-primary" />
+                    )}
+                    {label}
+                  </span>
+                  <span className="text-[10px] text-muted-foreground">
+                    {locked ? `Upgrade from ${planName ?? "Free"}` : hint}
+                  </span>
+                  {locked && (
+                    <span className="absolute right-2 top-2 rounded-full bg-primary/10 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-[0.14em] text-primary">
+                      Pro
+                    </span>
+                  )}
+                </button>
               </span>
-              <span className="text-[10px] text-muted-foreground">{hint}</span>
-            </button>
             );
           })}
         </div>
+        {allowedIntents !== null &&
+          AI_ACTIONS.some((a) => checkPlanGate(allowedIntents, a.intent).locked) && (
+            <p className="mt-3 rounded-md border border-primary/30 bg-primary/5 p-2 text-[11px] text-primary">
+              <Link
+                href="/dashboard/subscription"
+                className="font-semibold underline-offset-2 hover:underline"
+              >
+                Upgrade your plan
+              </Link>{" "}
+              to unlock the locked actions.
+            </p>
+          )}
       </div>
 
       {active && (

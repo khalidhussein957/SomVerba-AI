@@ -1,5 +1,6 @@
 import { v } from "convex/values";
 import { internalMutation } from "../_generated/server";
+import { requireResearchQuota } from "../billing/resourceQuota";
 import { rateLimiter } from "../rateLimiter";
 
 /**
@@ -48,6 +49,10 @@ export const checkLimit = internalMutation({
  * Rate-gate a research search. Called from ai/research.search
  * before we fan out to external providers so a runaway client
  * can't burn our polite-usage quotas on Crossref / OpenAlex / etc.
+ *
+ * Also enforces the plan-level monthly research query cap set in
+ * `plans.monthlyResearchQueries` (Phase 7). Undefined on the plan =
+ * unlimited.
  */
 export const checkResearchLimit = internalMutation({
   args: { userId: v.id("users") },
@@ -56,6 +61,20 @@ export const checkResearchLimit = internalMutation({
     await rateLimiter.limit(ctx, "researchSearch", {
       key: userId,
       throws: true,
+    });
+    // Enforce plan-level monthly cap. Marker row goes in *after* the
+    // check so a quota-hit request doesn't count toward next month's
+    // usage. `feature: "research-search"` is the sentinel
+    // `requireResearchQuota` looks for.
+    await requireResearchQuota(ctx, userId);
+    await ctx.db.insert("aiRequests", {
+      userId,
+      feature: "research-search",
+      model: "n/a",
+      inputTokens: 0,
+      outputTokens: 0,
+      latencyMs: 0,
+      status: "success",
     });
     return null;
   },

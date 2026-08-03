@@ -7,7 +7,7 @@ import { useConvex } from "convex/react";
 import { Eye, EyeOff, LoaderCircle } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   Controller,
   useForm,
@@ -27,6 +27,10 @@ import { PhoneInput } from "@/components/ui/phone-input";
 import { Separator } from "@/components/ui/separator";
 import { getCountry } from "@/lib/countries";
 import { toastFirstError } from "@/lib/form";
+import {
+  readPendingPlanFromQuery,
+  stashPendingPlan,
+} from "@/lib/pending-plan";
 import {
   signInSchema,
   signUpSchema,
@@ -126,7 +130,26 @@ function PasswordField({
 export function AuthForm({ mode }: AuthFormProps) {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const redirectTo = safeRedirect(searchParams.get("redirect"));
+  // Memoize the parsed plan so we don't re-parse on every render.
+  const pendingFromQuery = useMemo(
+    () => readPendingPlanFromQuery(searchParams),
+    [searchParams],
+  );
+  // Stash the plan intent into sessionStorage via an effect so we
+  // don't mutate storage during render (React 19 double-render in
+  // strict mode would otherwise fire the write twice on mount).
+  useEffect(() => {
+    if (pendingFromQuery !== null) {
+      stashPendingPlan(pendingFromQuery);
+    }
+  }, [pendingFromQuery]);
+  const defaultRedirect = pendingFromQuery
+    ? `/dashboard/subscription?checkout=${pendingFromQuery.planKey}&interval=${pendingFromQuery.interval}`
+    : DEFAULT_REDIRECT;
+  const redirectTo =
+    safeRedirect(searchParams.get("redirect")) === DEFAULT_REDIRECT
+      ? defaultRedirect
+      : safeRedirect(searchParams.get("redirect"));
   const { signIn } = useAuthActions();
   const convex = useConvex();
   const isSignUp = mode === "sign-up";

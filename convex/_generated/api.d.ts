@@ -30,6 +30,10 @@ import type * as ai_rewrite from "../ai/rewrite.js";
 import type * as ai_stream from "../ai/stream.js";
 import type * as aiContext from "../aiContext.js";
 import type * as auth from "../auth.js";
+import type * as billing from "../billing.js";
+import type * as billing_resourceQuota from "../billing/resourceQuota.js";
+import type * as billing_snap from "../billing/snap.js";
+import type * as billing_webhook from "../billing/webhook.js";
 import type * as chat from "../chat.js";
 import type * as citationFormatters from "../citationFormatters.js";
 import type * as citations from "../citations.js";
@@ -42,6 +46,7 @@ import type * as otp_ResendOTPEmailVerification from "../otp/ResendOTPEmailVerif
 import type * as otp_ResendOTPPasswordReset from "../otp/ResendOTPPasswordReset.js";
 import type * as outlines from "../outlines.js";
 import type * as plans from "../plans.js";
+import type * as privacy from "../privacy.js";
 import type * as projectReviews from "../projectReviews.js";
 import type * as rateLimiter from "../rateLimiter.js";
 import type * as researchSources from "../researchSources.js";
@@ -79,6 +84,10 @@ declare const fullApi: ApiFromModules<{
   "ai/stream": typeof ai_stream;
   aiContext: typeof aiContext;
   auth: typeof auth;
+  billing: typeof billing;
+  "billing/resourceQuota": typeof billing_resourceQuota;
+  "billing/snap": typeof billing_snap;
+  "billing/webhook": typeof billing_webhook;
   chat: typeof chat;
   citationFormatters: typeof citationFormatters;
   citations: typeof citations;
@@ -91,6 +100,7 @@ declare const fullApi: ApiFromModules<{
   "otp/ResendOTPPasswordReset": typeof otp_ResendOTPPasswordReset;
   outlines: typeof outlines;
   plans: typeof plans;
+  privacy: typeof privacy;
   projectReviews: typeof projectReviews;
   rateLimiter: typeof rateLimiter;
   researchSources: typeof researchSources;

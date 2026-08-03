@@ -3,42 +3,162 @@
 import { api } from "@convex/_generated/api";
 import { useAuthActions } from "@convex-dev/auth/react";
 import { useMutation, useQuery } from "convex/react";
-import { LogOut, Menu, ShieldCheck, X } from "lucide-react";
+import {
+  ChevronsUpDown,
+  CreditCard,
+  Loader2,
+  LogOut,
+  Settings,
+  ShieldCheck,
+  Sparkles as SparklesIcon,
+  UserRound,
+} from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
-import { Button } from "@/components/ui/button";
-import { cn } from "@/lib/utils";
-import { adminNav, userNav } from "@/lib/nav-items";
+import { useState } from "react";
 import { WorkspaceSwitcher } from "@/components/nav/workspace-switcher";
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import {
+  Sidebar,
+  SidebarContent,
+  SidebarFooter,
+  SidebarGroup,
+  SidebarGroupContent,
+  SidebarGroupLabel,
+  SidebarHeader,
+  SidebarMenu,
+  SidebarMenuButton,
+  SidebarMenuItem,
+  SidebarRail,
+  useSidebar,
+} from "@/components/ui/sidebar";
+import { adminNavGroups, userNavGroups } from "@/lib/nav-items";
 
+/**
+ * Dashboard sidebar built on the shadcn Sidebar primitive.
+ *
+ * Structure:
+ *   - Header — brand link + WorkspaceSwitcher (user section only)
+ *   - Content — nav grouped into labelled sections (Workspace /
+ *     Research / Setup for users; Platform / Insights / Operations
+ *     for admins). SidebarGroupLabel hides when the sidebar is
+ *     collapsed to icons so the strip stays compact.
+ *   - Footer — user menu (avatar + name/email + chevron) → dropdown
+ *     with Settings, Subscription, admin toggle, and Sign out.
+ */
 type Props = {
   section: "user" | "admin";
 };
 
 export function AppSidebar({ section }: Props) {
-  const items = section === "admin" ? adminNav : userNav;
   const pathname = usePathname();
-  const router = useRouter();
-  const { signOut } = useAuthActions();
-  const user = useQuery(api.users.currentUser);
+  const groups = section === "admin" ? adminNavGroups : userNavGroups;
+  const homeHref = section === "admin" ? "/admin" : "/dashboard";
   const isAdmin = useQuery(api.admin.isCurrentUserAdmin);
+
+  return (
+    <Sidebar collapsible="icon">
+      <SidebarHeader>
+        <SidebarMenu>
+          <SidebarMenuItem>
+            <SidebarMenuButton
+              asChild
+              size="lg"
+              className="hover:bg-transparent focus-visible:bg-transparent active:bg-transparent"
+            >
+              <Link href={homeHref}>
+                <div className="flex aspect-square size-8 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground">
+                  <Image
+                    src="/logo.png"
+                    alt="SomVerba"
+                    width={32}
+                    height={32}
+                    className="size-8 rounded-lg object-cover"
+                  />
+                </div>
+                <div className="grid flex-1 text-left text-sm leading-tight">
+                  <span className="truncate font-semibold tracking-tight text-foreground">
+                    SomVerba <span className="font-normal text-primary">AI</span>
+                  </span>
+                  <span className="truncate text-[10px] uppercase tracking-[0.14em] text-muted-foreground">
+                    {section === "admin" ? "Admin console" : "Writing suite"}
+                  </span>
+                </div>
+              </Link>
+            </SidebarMenuButton>
+          </SidebarMenuItem>
+        </SidebarMenu>
+        {section === "user" && <WorkspaceSwitcher />}
+      </SidebarHeader>
+
+      <SidebarContent>
+        {groups.map((group) => (
+          <SidebarGroup key={group.label}>
+            <SidebarGroupLabel>{group.label}</SidebarGroupLabel>
+            <SidebarGroupContent>
+              <SidebarMenu>
+                {group.items.map((item) => {
+                  const active =
+                    item.href === homeHref
+                      ? pathname === item.href
+                      : pathname === item.href ||
+                        pathname?.startsWith(`${item.href}/`);
+                  return (
+                    <SidebarMenuItem key={item.href}>
+                      <SidebarMenuButton
+                        asChild
+                        isActive={active}
+                        tooltip={item.label}
+                      >
+                        <Link href={item.href}>
+                          <item.icon />
+                          <span>{item.label}</span>
+                        </Link>
+                      </SidebarMenuButton>
+                    </SidebarMenuItem>
+                  );
+                })}
+              </SidebarMenu>
+            </SidebarGroupContent>
+          </SidebarGroup>
+        ))}
+      </SidebarContent>
+
+      <SidebarFooter>
+        <UserMenu section={section} isAdmin={isAdmin ?? false} />
+      </SidebarFooter>
+      <SidebarRail />
+    </Sidebar>
+  );
+}
+
+function UserMenu({
+  section,
+  isAdmin,
+}: {
+  section: "user" | "admin";
+  isAdmin: boolean;
+}) {
+  const user = useQuery(api.users.currentUser);
+  const { signOut } = useAuthActions();
+  const router = useRouter();
   const revokeAllExtensionTokens = useMutation(
     api.extension.revokeAllForCurrentUser,
   );
+  const { isMobile } = useSidebar();
   const [signingOut, setSigningOut] = useState(false);
-  const [mobileOpen, setMobileOpen] = useState(false);
-  const closeMobile = () => setMobileOpen(false);
-
-  // Lock body scroll while drawer is open on mobile.
-  useEffect(() => {
-    if (typeof document === "undefined") return;
-    document.body.style.overflow = mobileOpen ? "hidden" : "";
-    return () => {
-      document.body.style.overflow = "";
-    };
-  }, [mobileOpen]);
+  const [confirmOpen, setConfirmOpen] = useState(false);
 
   const onSignOut = async () => {
     setSigningOut(true);
@@ -49,157 +169,180 @@ export function AppSidebar({ section }: Props) {
         /* best-effort */
       }
       await signOut();
+      // Router.replace before the query subscriptions notice the auth
+      // clear — the dashboard's queries return [] / null for unauth
+      // now (documents.list etc), so we don't crash mid-transition.
       router.replace("/");
     } finally {
       setSigningOut(false);
+      setConfirmOpen(false);
     }
   };
 
-  const homeHref = section === "admin" ? "/admin" : "/dashboard";
-  const oppositeHref =
-    section === "admin" ? "/dashboard?stay=1" : "/admin";
-  const oppositeLabel = section === "admin" ? "Writer view" : "Admin";
+  const name = user?.name ?? "Signed in";
+  const email = user?.email ?? "";
+  const initial = (user?.name?.[0] ?? user?.email?.[0] ?? "?").toUpperCase();
+  const oppositeHref = section === "admin" ? "/dashboard?stay=1" : "/admin";
+  const oppositeLabel =
+    section === "admin" ? "Writer view" : "Admin console";
 
   return (
-    <>
-      {/* Mobile top bar */}
-      <header className="sticky top-0 z-30 flex h-14 items-center justify-between border-b border-sidebar-border bg-background/85 px-4 backdrop-blur-xl lg:hidden">
-        <Link href={homeHref} className="flex items-center gap-2">
-          <Image
-            src="/logo.png"
-            alt="SomVerba"
-            width={36}
-            height={36}
-            className="size-9 rounded-lg object-cover"
-          />
-          <span className="text-sm font-semibold tracking-tight">
-            SomVerba <span className="font-normal text-primary">AI</span>
-          </span>
-        </Link>
-        <button
-          type="button"
-          onClick={() => setMobileOpen((v) => !v)}
-          aria-label={mobileOpen ? "Close menu" : "Open menu"}
-          className="inline-flex size-9 items-center justify-center rounded-lg border border-border bg-background text-foreground"
-        >
-          {mobileOpen ? <X className="size-4" /> : <Menu className="size-4" />}
-        </button>
-      </header>
-
-      {/* Backdrop */}
-      {mobileOpen && (
-        <button
-          type="button"
-          aria-label="Close menu"
-          onClick={() => setMobileOpen(false)}
-          className="fixed inset-0 z-30 bg-foreground/40 backdrop-blur-sm lg:hidden"
+    <SidebarMenu>
+      <SidebarMenuItem>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <SidebarMenuButton
+              size="lg"
+              className="data-[state=open]:bg-sidebar-accent data-[state=open]:text-sidebar-accent-foreground"
+              disabled={signingOut}
+            >
+              <Avatar>
+                {user?.image && (
+                  <AvatarImage src={user.image} alt={name} />
+                )}
+                <AvatarFallback>{initial}</AvatarFallback>
+              </Avatar>
+              <div className="grid flex-1 text-left text-sm leading-tight">
+                <span className="truncate font-medium text-foreground">
+                  {name}
+                </span>
+                {email && (
+                  <span className="truncate text-xs text-muted-foreground">
+                    {email}
+                  </span>
+                )}
+              </div>
+              <ChevronsUpDown className="ml-auto !size-4 text-muted-foreground" />
+            </SidebarMenuButton>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent
+            className="w-(--radix-dropdown-menu-trigger-width) min-w-60 rounded-lg"
+            align="end"
+            side={isMobile ? "bottom" : "right"}
+            sideOffset={4}
+          >
+            <DropdownMenuLabel className="p-0 font-normal">
+              <div className="flex items-center gap-2 px-2 py-2 text-left text-sm">
+                <Avatar>
+                  {user?.image && (
+                    <AvatarImage src={user.image} alt={name} />
+                  )}
+                  <AvatarFallback>{initial}</AvatarFallback>
+                </Avatar>
+                <div className="grid flex-1 text-left leading-tight">
+                  <span className="truncate font-medium">{name}</span>
+                  {email && (
+                    <span className="truncate text-xs text-muted-foreground">
+                      {email}
+                    </span>
+                  )}
+                </div>
+              </div>
+            </DropdownMenuLabel>
+            <DropdownMenuSeparator />
+            <DropdownMenuGroup>
+              <DropdownMenuItem asChild>
+                <Link href="/dashboard/profile">
+                  <UserRound />
+                  <span>Profile</span>
+                </Link>
+              </DropdownMenuItem>
+              <DropdownMenuItem asChild>
+                <Link href="/dashboard/subscription">
+                  <CreditCard />
+                  <span>Subscription</span>
+                </Link>
+              </DropdownMenuItem>
+              <DropdownMenuItem asChild>
+                <Link href="/dashboard/settings">
+                  <Settings />
+                  <span>Settings</span>
+                </Link>
+              </DropdownMenuItem>
+              {isAdmin && (
+                <DropdownMenuItem asChild>
+                  <Link href={oppositeHref}>
+                    {section === "admin" ? <SparklesIcon /> : <ShieldCheck />}
+                    <span>{oppositeLabel}</span>
+                  </Link>
+                </DropdownMenuItem>
+              )}
+            </DropdownMenuGroup>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem
+              variant="destructive"
+              onSelect={(e: Event) => {
+                // Keep the dropdown from closing before the confirm
+                // dialog paints; open the dialog instead.
+                e.preventDefault();
+                setConfirmOpen(true);
+              }}
+              disabled={signingOut}
+            >
+              <LogOut />
+              <span>Sign out</span>
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </SidebarMenuItem>
+      {confirmOpen && (
+        <SignOutDialog
+          name={name}
+          busy={signingOut}
+          onCancel={() => setConfirmOpen(false)}
+          onConfirm={onSignOut}
         />
       )}
+    </SidebarMenu>
+  );
+}
 
-      <aside
-        className={cn(
-          "fixed inset-y-0 left-0 z-40 flex w-72 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground transition-transform lg:sticky lg:top-0 lg:h-svh lg:translate-x-0",
-          mobileOpen ? "translate-x-0" : "-translate-x-full",
-        )}
-      >
-        <div className="flex h-16 items-center gap-2 border-b border-sidebar-border px-5">
-          <Link
-            href={homeHref}
-            className="flex items-center gap-2 text-sm font-semibold tracking-tight text-sidebar-foreground"
+function SignOutDialog({
+  name,
+  busy,
+  onCancel,
+  onConfirm,
+}: {
+  name: string;
+  busy: boolean;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="sign-out-title"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !busy) onCancel();
+      }}
+    >
+      <div className="w-full max-w-sm rounded-2xl border border-border bg-card p-6 shadow-xl">
+        <p id="sign-out-title" className="text-lg font-semibold">
+          Sign out?
+        </p>
+        <p className="mt-2 text-sm text-muted-foreground">
+          You&apos;ll be signed out from this browser and any active browser
+          extension sessions
+          {name && name !== "Signed in" ? ` for ${name}` : ""}. You can
+          sign back in any time.
+        </p>
+        <div className="mt-6 flex justify-end gap-2">
+          <Button variant="outline" onClick={onCancel} disabled={busy}>
+            Stay signed in
+          </Button>
+          <Button
+            variant="destructive"
+            onClick={onConfirm}
+            disabled={busy}
           >
-            <Image
-              src="/logo.png"
-              alt="SomVerba"
-              width={40}
-              height={40}
-              className="size-10 rounded-lg object-cover"
-            />
-            <span className="text-base">
-              SomVerba <span className="font-normal text-primary">AI</span>
-            </span>
-          </Link>
+            {busy && <Loader2 className="size-4 animate-spin" />}
+            <LogOut className="size-4" />
+            {busy ? "Signing out…" : "Sign out"}
+          </Button>
         </div>
-
-        {section === "user" && <WorkspaceSwitcher />}
-
-        <div className="px-5 pt-5">
-          <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-muted-foreground">
-            {section === "admin" ? "Admin platform" : "User platform"}
-          </p>
-        </div>
-
-        <nav className="flex-1 overflow-y-auto px-3 py-3">
-          <ul className="grid gap-0.5">
-            {items.map((item) => {
-              const active =
-                item.href === homeHref
-                  ? pathname === item.href
-                  : pathname === item.href ||
-                    pathname?.startsWith(`${item.href}/`);
-              return (
-                <li key={item.href}>
-                  <Link
-                    href={item.href}
-                    onClick={closeMobile}
-                    className={cn(
-                      "group flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition",
-                      active
-                        ? "bg-sidebar-primary text-sidebar-primary-foreground shadow-sm"
-                        : "text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
-                    )}
-                  >
-                    <item.icon
-                      className={cn(
-                        "size-4 shrink-0",
-                        active
-                          ? "text-sidebar-primary-foreground"
-                          : "text-muted-foreground group-hover:text-sidebar-accent-foreground",
-                      )}
-                    />
-                    <span className="truncate">{item.label}</span>
-                  </Link>
-                </li>
-              );
-            })}
-          </ul>
-        </nav>
-
-        <div className="border-t border-sidebar-border p-4">
-          {isAdmin && (
-            <Link
-              href={oppositeHref}
-              onClick={closeMobile}
-              className="mb-3 flex items-center gap-2 rounded-lg border border-primary/30 bg-primary/10 px-3 py-2 text-xs font-semibold text-primary hover:bg-primary/15"
-            >
-              <ShieldCheck className="size-4" />
-              Switch to {oppositeLabel}
-            </Link>
-          )}
-          <div className="flex items-center gap-3 rounded-lg bg-background/60 p-2">
-            <div className="grid size-9 place-items-center rounded-full bg-primary/15 text-sm font-semibold text-primary">
-              {(user?.name?.[0] ?? user?.email?.[0] ?? "?").toUpperCase()}
-            </div>
-            <div className="min-w-0 flex-1">
-              <p className="truncate text-sm font-medium text-foreground">
-                {user?.name ?? "Signed in"}
-              </p>
-              <p className="truncate text-xs text-muted-foreground">
-                {user?.email ?? ""}
-              </p>
-            </div>
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              onClick={onSignOut}
-              disabled={signingOut}
-              aria-label="Sign out"
-              title="Sign out"
-            >
-              <LogOut className="size-4" />
-            </Button>
-          </div>
-        </div>
-      </aside>
-    </>
+      </div>
+    </div>
   );
 }
