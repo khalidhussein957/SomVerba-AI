@@ -2,6 +2,7 @@ import { v } from "convex/values";
 import type { Doc, Id } from "../_generated/dataModel";
 import { internalMutation } from "../_generated/server";
 import { rateLimiter } from "../rateLimiter";
+import { intentLiteral } from "./intents";
 
 /**
  * Default-runtime quota gate. Called from `ai/rewrite:run` (Node action)
@@ -17,19 +18,6 @@ import { rateLimiter } from "../rateLimiter";
  *   - Increment the correct monthly usage counter (small vs large)
  *   - Throw when the plan's monthly quota is exhausted
  */
-
-const intentLiteral = v.union(
-  v.literal("improve"),
-  v.literal("rewrite"),
-  v.literal("fix"),
-  v.literal("shorten"),
-  v.literal("expand"),
-  v.literal("tone"),
-  v.literal("ask"),
-  v.literal("continue"),
-  v.literal("outline"),
-  v.literal("chat"),
-);
 
 const FREE_PLAN_KEY = "free";
 
@@ -67,7 +55,14 @@ const AUTO_SEED_PLANS = [
     largeModel: "openrouter/google/gemini-2.5-flash",
     // Free gets the basic rewrite intents + chat so the AI Assistant
     // isn't gated behind a paywall. Continue/outline stay Pro-only.
-    allowedIntents: ["improve", "fix", "shorten", "tone", "chat"],
+    allowedIntents: [
+      "improve",
+      "fix",
+      "shorten",
+      "tone",
+      "chat",
+      "simplify",
+    ],
   },
   {
     key: "pro",
@@ -89,6 +84,9 @@ const AUTO_SEED_PLANS = [
       "continue",
       "outline",
       "chat",
+      "humanize",
+      "simplify",
+      "formalize",
     ],
   },
   {
@@ -111,6 +109,9 @@ const AUTO_SEED_PLANS = [
       "continue",
       "outline",
       "chat",
+      "humanize",
+      "simplify",
+      "formalize",
     ],
   },
 ];

@@ -27,7 +27,14 @@ const SEED_PLANS = [
     smallThresholdChars: 500,
     smallModel: "openrouter/google/gemini-2.5-flash-lite",
     largeModel: "openrouter/google/gemini-2.5-flash",
-    allowedIntents: ["improve", "fix", "shorten", "tone", "chat"],
+    allowedIntents: [
+      "improve",
+      "fix",
+      "shorten",
+      "tone",
+      "chat",
+      "simplify",
+    ],
     // Phase 7 resource caps. undefined = unlimited.
     maxDocuments: 5,
     maxFileStorageMb: 25,
@@ -54,6 +61,9 @@ const SEED_PLANS = [
       "continue",
       "outline",
       "chat",
+      "humanize",
+      "simplify",
+      "formalize",
     ],
     maxDocuments: 100,
     maxFileStorageMb: 500,
@@ -84,6 +94,9 @@ const SEED_PLANS = [
       "continue",
       "outline",
       "chat",
+      "humanize",
+      "simplify",
+      "formalize",
     ],
     maxDocuments: 500,
     maxFileStorageMb: 2000,
@@ -111,6 +124,9 @@ const SEED_PLANS = [
       "continue",
       "outline",
       "chat",
+      "humanize",
+      "simplify",
+      "formalize",
     ],
     maxDocuments: undefined,
     maxFileStorageMb: 10000,
@@ -181,6 +197,19 @@ export const seedDefaults = mutation({
         }
         if (Object.keys(patch).length > 0) {
           await ctx.db.patch(existing._id, patch);
+        }
+        // Phase-7.5 intent union widening. Free gets "simplify"; all
+        // paid plans get the full trio. Mirrors migratePhase75Intents
+        // in convex/admin.ts but runs here so operators don't have to
+        // remember to call the admin migration by hand after deploy.
+        const additions = existing.key === "free"
+          ? ["simplify"]
+          : ["humanize", "simplify", "formalize"];
+        const merged = Array.from(
+          new Set([...existing.allowedIntents, ...additions]),
+        );
+        if (merged.length !== existing.allowedIntents.length) {
+          await ctx.db.patch(existing._id, { allowedIntents: merged });
         }
       }
     }

@@ -18,7 +18,7 @@ import { persist, createJSONStorage } from "zustand/middleware";
  *      layout with the sidebar visible.
  */
 
-export type EditorRightTab = "grammar" | "ai" | "history";
+export type EditorRightTab = "grammar" | "ai" | "history" | "stats";
 
 /**
  * User-customised style overrides for the ribbon's Styles gallery.

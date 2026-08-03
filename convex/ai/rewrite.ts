@@ -5,6 +5,7 @@ import { v } from "convex/values";
 import { internal } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
 import { action } from "../_generated/server";
+import { rewriteIntentLiteral as intentLiteral } from "./intents";
 import { estimateCostMicroUsd } from "./pricing";
 import { getPrompt, promptIdForRewriteIntent } from "./prompts";
 import {
@@ -13,18 +14,6 @@ import {
   generateTextWithFallback,
   type FallbackAttempt,
 } from "./providers";
-
-const intentLiteral = v.union(
-  v.literal("improve"),
-  v.literal("rewrite"),
-  v.literal("fix"),
-  v.literal("shorten"),
-  v.literal("expand"),
-  v.literal("tone"),
-  v.literal("ask"),
-  v.literal("continue"),
-  v.literal("outline"),
-);
 // Prompts live in convex/ai/prompts.ts under versioned ids
 // ("rewrite.improve.v1", etc.) so we can bump versions without
 // touching this file and log which template produced each output.

@@ -64,6 +64,9 @@ export const rewriteStream = httpAction(async (ctx, request) => {
     "ask",
     "continue",
     "outline",
+    "humanize",
+    "simplify",
+    "formalize",
   ] as const;
   const intent =
     typeof body.intent === "string" &&
