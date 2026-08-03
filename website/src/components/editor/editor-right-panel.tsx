@@ -3,16 +3,20 @@
 import type { Id } from "@convex/_generated/dataModel";
 import type { EditorRightTab } from "@/stores/ui";
 import {
+  BarChart3,
   BookOpen,
   Check,
   Clock,
+  GraduationCap,
   History,
+  Leaf,
   Loader2,
   Lock,
   RefreshCw,
   RotateCcw,
   Save,
   Sparkles,
+  UserRound,
   Wand2,
   X,
 } from "lucide-react";
@@ -45,7 +49,10 @@ export type RewriteIntent =
   | "tone"
   | "ask"
   | "continue"
-  | "outline";
+  | "outline"
+  | "humanize"
+  | "simplify"
+  | "formalize";
 
 export type ActiveSuggestion = {
   intent: RewriteIntent;
@@ -86,7 +93,7 @@ type Props = {
   aiLoading: RewriteIntent | null;
   allowedIntents: string[] | null;
   planName: string | null;
-  onRunAi: (intent: RewriteIntent) => void;
+  onRunAi: (intent: RewriteIntent, hint?: string) => void;
   activeSuggestion: ActiveSuggestion | null;
   onAcceptSuggestion: () => void;
   onRejectSuggestion: () => void;
@@ -105,6 +112,10 @@ type Props = {
     | null;
   savingVersion: boolean;
   restoringVersionId: Id<"versions"> | null;
+
+  // Stats tab
+  documentText: string;
+  grammarIssueCount: number;
 };
 
 const AI_ACTIONS: {
@@ -163,6 +174,27 @@ const AI_ACTIONS: {
     icon: Wand2,
     requiresSelection: true,
   },
+  {
+    intent: "humanize",
+    label: "Humanize",
+    hint: "Rewrite so it sounds like a real person",
+    icon: UserRound,
+    requiresSelection: true,
+  },
+  {
+    intent: "simplify",
+    label: "Simplify",
+    hint: "Plain-English rewrite for a general reader",
+    icon: Leaf,
+    requiresSelection: true,
+  },
+  {
+    intent: "formalize",
+    label: "Formalize",
+    hint: "Lift to a professional / academic register",
+    icon: GraduationCap,
+    requiresSelection: true,
+  },
 ];
 
 export function EditorRightPanel(props: Props) {
@@ -193,6 +225,8 @@ export function EditorRightPanel(props: Props) {
     diffChunks,
     savingVersion,
     restoringVersionId,
+    documentText,
+    grammarIssueCount,
   } = props;
 
   const grammarCount = grammarIssues?.length ?? 0;
@@ -226,6 +260,12 @@ export function EditorRightPanel(props: Props) {
                   ? `${HISTORY_BADGE_CAP}+`
                   : versions.length || null
             }
+          />
+          <TabButton
+            active={activeTab === "stats"}
+            onClick={() => onTabChange("stats")}
+            icon={BarChart3}
+            label="Stats"
           />
         </div>
         <Button
@@ -274,9 +314,96 @@ export function EditorRightPanel(props: Props) {
             restoringId={restoringVersionId}
           />
         )}
+        {activeTab === "stats" && (
+          <StatsTab text={documentText} grammarIssueCount={grammarIssueCount} />
+        )}
       </div>
     </aside>
   );
+}
+
+/**
+ * Document statistics — words, characters, sentences, paragraphs,
+ * plus derived reading + speaking time estimates. Purely client-side
+ * so it re-computes instantly as the user types (parent passes the
+ * live plain-text extract).
+ *
+ * Reading rate: 238 wpm (Brysbaert 2019 meta-analysis average).
+ * Speaking rate: 130 wpm (comfortable presentation pace).
+ */
+function StatsTab({
+  text,
+  grammarIssueCount,
+}: {
+  text: string;
+  grammarIssueCount: number;
+}) {
+  const trimmed = text.trim();
+  const wordCount =
+    trimmed.length === 0 ? 0 : trimmed.split(/\s+/).length;
+  const charCount = text.length;
+  const charCountNoSpaces = text.replace(/\s/g, "").length;
+  const sentenceCount =
+    trimmed.length === 0
+      ? 0
+      : trimmed.split(/[.!?]+(?:\s|$)/).filter(Boolean).length;
+  const paragraphCount =
+    trimmed.length === 0
+      ? 0
+      : text.split(/\n{2,}/).filter((p) => p.trim().length > 0).length;
+  const readingMinutes = wordCount / 238;
+  const speakingMinutes = wordCount / 130;
+
+  const rows: { label: string; value: string }[] = [
+    { label: "Words", value: wordCount.toLocaleString() },
+    { label: "Characters", value: charCount.toLocaleString() },
+    { label: "Characters (no spaces)", value: charCountNoSpaces.toLocaleString() },
+    { label: "Sentences", value: sentenceCount.toLocaleString() },
+    { label: "Paragraphs", value: paragraphCount.toLocaleString() },
+    { label: "Reading time", value: formatDuration(readingMinutes) },
+    { label: "Speaking time", value: formatDuration(speakingMinutes) },
+    {
+      label: "Grammar issues",
+      value: grammarIssueCount.toLocaleString(),
+    },
+  ];
+
+  return (
+    <div className="grid gap-4 p-4">
+      <div>
+        <p className="text-xs font-semibold uppercase tracking-[0.14em] text-muted-foreground">
+          Document insights
+        </p>
+        <p className="mt-1 text-xs text-muted-foreground">
+          Live counts update as you type.
+        </p>
+      </div>
+      <ul className="grid gap-2">
+        {rows.map((r) => (
+          <li
+            key={r.label}
+            className="flex items-center justify-between rounded-lg border border-border bg-background px-3 py-2"
+          >
+            <span className="text-xs text-muted-foreground">{r.label}</span>
+            <span className="text-sm font-semibold tabular-nums text-foreground">
+              {r.value}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function formatDuration(minutes: number): string {
+  if (minutes < 1) {
+    const seconds = Math.max(1, Math.round(minutes * 60));
+    return `${seconds}s`;
+  }
+  if (minutes < 60) return `${Math.round(minutes)} min`;
+  const hours = Math.floor(minutes / 60);
+  const rem = Math.round(minutes % 60);
+  return `${hours}h ${rem}m`;
 }
 
 function TabButton({

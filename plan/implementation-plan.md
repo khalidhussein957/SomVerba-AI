@@ -588,14 +588,30 @@ scope; items are being shipped in batches on top of Phase 7.
 - [x] All 17 Phase-7 editor-review findings shipped (see review
       comment on `be8cd63`).
 
-**Deferred (needs its own batch — order roughly by dependency):**
+**Shipped in the editor-v3 batch (`feat/phase-7.5-editor-v3`):**
 
-- [ ] Find & replace modal — inline highlight of matches + step
-      through.
-- [ ] Statistics panel — words / chars / sentences / paragraphs /
-      reading time / speaking time / grammar issues / citations.
-- [ ] Image insertion via file upload (Tiptap Image extension +
-      Convex storage). Resize + caption + alt text.
+- [x] Find & replace modal — inline highlight of matches, N-of-M
+      counter, case-sensitive / whole-word toggles, Enter/Shift+Enter
+      to step, Ctrl/Cmd+F opens.
+- [x] Statistics panel — words / chars (with + without spaces) /
+      sentences / paragraphs / reading time / speaking time /
+      grammar issues, live-updated via `useEditorState`.
+- [x] Image insertion via file upload — new `editorImages` module
+      wraps `ctx.storage` and gets served back through the Tiptap
+      Image extension. Alt text seeded from filename.
+- [x] Small caps + letter-spacing marks (piggyback on TextStyle).
+- [x] Alphabetical / Roman-numeral ordered list variants (via
+      OrderedList `type` attribute + `listStyle` extension).
+- [x] AI writing extras — Humanize / Simplify / Formalize as
+      distinct rewrite intents with new versioned prompts.
+- [x] Tone dropdown in Review ribbon — 8 presets (Professional /
+      Friendly / Confident / Persuasive / Concise / Empathetic /
+      Formal / Casual) firing the `tone` intent with the preset as
+      the hint.
+
+**Still deferred (needs its own batch — order roughly by
+dependency):**
+
 - [ ] DOCX import (mammoth → prose json).
 - [ ] DOCX export (docx.js — needs a Convex Node action).
 - [ ] PDF export (puppeteer server-side or jsPDF client-side).
@@ -606,13 +622,12 @@ scope; items are being shipped in batches on top of Phase 7.
       Tiptap has no native pagination — needs a custom
       `PaginationExtension` or hand-rolled layout.
 - [ ] Header / footer with automatic page numbers + watermark.
-- [ ] Small caps + hanging indent + paragraph-before/after spacing
-      + letter-spacing controls.
-- [ ] Alphabetical / Roman-numeral ordered lists (via
-      OrderedList `type` attribute).
+- [ ] Hanging indent + paragraph-before/after spacing controls.
 - [ ] Citation library UI — insert / edit / search / import RIS +
       BibTeX; already have `researchSources` + `citations`
       formatters, just need the toolbar surface.
+- [ ] Image resize + caption editing (basic insertion shipped;
+      resize handles + caption still to build).
 - [ ] Track changes + comments + @mentions + resolve/assign
       (needs Yjs for real-time collab plus a comment mark).
 - [ ] Additional right-sidebar tabs: Research (paper search /
@@ -621,12 +636,9 @@ scope; items are being shipped in batches on top of Phase 7.
       (grammar / readability / consistency / duplicate-phrase
       detection), Comments, Document Insights (readability score /
       progress bar / word-count goal).
-- [ ] AI writing extras — Humanize / Simplify / Formalize /
-      Professional-Rewrite / Creative-Rewrite as distinct
-      intents; per-tone dropdown (Professional / Academic /
-      Friendly / Casual / Formal / Confident / Persuasive /
-      Neutral) plus Write Introduction / Write Conclusion /
-      Generate Title / Generate Abstract as generation buttons.
+- [ ] Professional-Rewrite / Creative-Rewrite intents; Write
+      Introduction / Write Conclusion / Generate Title / Generate
+      Abstract as generation buttons.
 
 ## Phase 8: Browser Extension and Cross-App Integrations (COMPLETE)
 

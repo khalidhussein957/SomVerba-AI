@@ -340,6 +340,32 @@ export const migratePhase4Intents = mutation({
 });
 
 /**
+ * Phase 7.5 sibling of the above: unions the new humanize / simplify /
+ * formalize rewrite intents into existing plans. Free gets only
+ * "simplify" (approachability); everyone else gets the full trio.
+ */
+export const migratePhase75Intents = mutation({
+  args: {},
+  returns: v.object({ updated: v.number() }),
+  handler: async (ctx) => {
+    await requireAdmin(ctx);
+    const plans = await ctx.db.query("plans").collect();
+    let updated = 0;
+    for (const plan of plans) {
+      const additions = plan.key === "free"
+        ? ["simplify"]
+        : ["humanize", "simplify", "formalize"];
+      const merged = Array.from(new Set([...plan.allowedIntents, ...additions]));
+      if (merged.length !== plan.allowedIntents.length) {
+        await ctx.db.patch(plan._id, { allowedIntents: merged });
+        updated++;
+      }
+    }
+    return { updated };
+  },
+});
+
+/**
  * Admin-only view of every workspace's system prompt. Lets platform
  * admins spot workspace admins who've written broken or off-brand
  * instructions that are shaping every AI output for their team.

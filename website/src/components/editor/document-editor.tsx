@@ -25,6 +25,7 @@ import { useDebouncedCallback } from "@/lib/debounce";
 import { useStreamingRewrite } from "@/lib/use-streaming-rewrite";
 import { useUIStore } from "@/stores/ui";
 import { EditorRibbon } from "./editor-ribbon";
+import { FindReplaceDialog } from "./find-replace-dialog";
 import {
   EditorRightPanel,
   type ActiveSuggestion,
@@ -47,11 +48,15 @@ import TaskItem from "@tiptap/extension-task-item";
 import TaskList from "@tiptap/extension-task-list";
 import TextAlign from "@tiptap/extension-text-align";
 import { TextStyle } from "@tiptap/extension-text-style";
-import { EditorContent, useEditor } from "@tiptap/react";
+import { EditorContent, useEditor, useEditorState } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import { diffWordsWithSpace } from "diff";
+import Image from "@tiptap/extension-image";
+import { FindReplace } from "./extensions/find-replace";
 import { FontSize } from "./extensions/font-size";
 import { LineHeight } from "./extensions/line-height";
+import { ListStyle } from "./extensions/list-style";
+import { TextDecor } from "./extensions/text-decor";
 
 type SaveStatus = "idle" | "saving" | "retrying" | "saved" | "error";
 
@@ -183,6 +188,22 @@ const EDITOR_EXTENSIONS = [
   TaskItem.configure({ nested: false }),
   // Block-level line-height for Word-style spacing controls.
   LineHeight,
+  // Small caps + letter-spacing marks piggybacking on TextStyle
+  // (Phase 7.5).
+  TextDecor,
+  // Ordered-list numbering variants (1 / a / A / i / I).
+  ListStyle,
+  // In-editor find & replace with match highlighting.
+  FindReplace,
+  // Image insertion via existing files.saveUpload pipeline. Inline
+  // toggled so images sit within paragraphs, matching Word's default.
+  Image.configure({
+    inline: false,
+    allowBase64: false,
+    HTMLAttributes: {
+      class: "sv-editor-image",
+    },
+  }),
 ];
 
 /**
@@ -211,6 +232,10 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
   // response; the editor gets the snappier stream instead.
   const streamingRewrite = useStreamingRewrite();
   const checkGrammar = useAction(api.ai.grammar.check);
+  const generateImageUploadUrl = useMutation(
+    api.editorImages.generateUploadUrl,
+  );
+  const saveEditorImage = useMutation(api.editorImages.saveEditorImage);
 
   const [title, setTitle] = useState("");
   const [saveStatus, setSaveStatus] = useState<SaveStatus>("idle");
@@ -255,6 +280,7 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
   const [previewMode, setPreviewMode] = useState<"formatted" | "diff">(
     "formatted",
   );
+  const [findOpen, setFindOpen] = useState(false);
   const initialized = useRef(false);
   const lastCheckedTextRef = useRef<string>("");
   const grammarLoadingRef = useRef(false);
@@ -310,6 +336,16 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
       },
     },
   });
+
+  // Live plain-text extract for the Stats tab. `useEditorState`
+  // subscribes to the editor's transaction stream and re-renders only
+  // when the selector's return value changes, avoiding the manual
+  // on("update") + setState pattern the React 19 lint rule flags.
+  const documentText =
+    useEditorState({
+      editor,
+      selector: (ctx) => ctx.editor?.getText() ?? "",
+    }) ?? "";
 
   const persist = useCallback(
     async (patch: { title?: string; contentJson?: string }) => {
@@ -473,6 +509,7 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
     };
   }, [editor]);
 
+
   // Keyboard shortcuts. Held at the window level (not the editor) so
   // they work even when focus is outside the ProseMirror instance.
   // - Escape                exits focus mode (escape hatch)
@@ -494,6 +531,13 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
       if (mod && e.shiftKey && (e.key === "F" || e.key === "f")) {
         e.preventDefault();
         toggleFocusMode();
+        return;
+      }
+      // Ctrl/Cmd + F opens Find & Replace (browser Find is still
+      // available via Ctrl+Shift+G or the menu).
+      if (mod && !e.shiftKey && !e.altKey && (e.key === "f" || e.key === "F")) {
+        e.preventDefault();
+        setFindOpen(true);
       }
     };
     window.addEventListener("keydown", handler);
@@ -553,7 +597,7 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
     if (typeof window !== "undefined") window.print();
   };
 
-  const runAiOnSelection = async (intent: RewriteIntent) => {
+  const runAiOnSelection = async (intent: RewriteIntent, hint?: string) => {
     if (!editor) return;
     if (!canEdit) {
       toast.error("You have read-only access to this document.");
@@ -618,13 +662,40 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
     // Seed the anchoring metadata (from/to/original); the rewritten
     // string comes from the streaming hook and updates live below.
     setSuggestionSeed({ intent, original: text, from, to });
-    await streamingRewrite.run({ text, intent, documentId: docId });
+    await streamingRewrite.run({ text, intent, hint, documentId: docId });
     // If the stream ended without a seed reset (i.e. the user didn't
     // Accept/Reject mid-stream) we can safely clear the loading flag.
     setAiLoading(null);
     if (streamingRewrite.status.kind === "error") {
       toast.error(streamingRewrite.status.message);
       setSuggestionSeed(null);
+    }
+  };
+
+  const onInsertImage = async (file: File) => {
+    if (!editor || !canEdit) return;
+    try {
+      const url = await generateImageUploadUrl({});
+      const res = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": file.type },
+        body: file,
+      });
+      if (!res.ok) throw new Error(`Upload failed (${res.status})`);
+      const { storageId } = (await res.json()) as { storageId: string };
+      const { url: imageUrl } = await saveEditorImage({
+        storageId: storageId as unknown as Id<"_storage">,
+        contentType: file.type,
+        size: file.size,
+      });
+      editor
+        .chain()
+        .focus()
+        .setImage({ src: imageUrl, alt: file.name })
+        .run();
+      toast.success(`Inserted ${file.name}`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Image upload failed.");
     }
   };
 
@@ -998,18 +1069,15 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
             editor={editor}
             canEdit={canEdit}
             hasSelection={hasSelection}
-            onRunAi={(intent) => void runAiOnSelection(intent)}
+            onRunAi={(intent, hint) => void runAiOnSelection(intent, hint)}
             onOpenPanel={(target) => {
               setPanelOpen(true);
               setPanelTab(target);
             }}
             onToggleFocus={toggleFocusMode}
             onTogglePanel={() => setPanelOpen(!panelOpen)}
-            onFindReplace={() =>
-              toast.info(
-                "Find & replace is on the way — use Ctrl+F for now.",
-              )
-            }
+            onFindReplace={() => setFindOpen(true)}
+            onInsertImage={(file) => void onInsertImage(file)}
             onExport={onExport}
             onPrint={onPrint}
             onDelete={() => void onDelete()}
@@ -1040,7 +1108,7 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
               aiLoading={aiLoading}
               allowedIntents={usage?.allowedIntents ?? null}
               planName={usage?.planName ?? null}
-              onRunAi={(intent) => void runAiOnSelection(intent)}
+              onRunAi={(intent, hint) => void runAiOnSelection(intent, hint)}
               activeSuggestion={suggestion}
               onAcceptSuggestion={acceptSuggestion}
               onRejectSuggestion={() => setSuggestionSeed(null)}
@@ -1055,10 +1123,16 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
               diffChunks={diffChunks}
               savingVersion={savingVersion}
               restoringVersionId={restoringVersionId}
+              documentText={documentText}
+              grammarIssueCount={grammarIssues?.length ?? 0}
             />
           </div>
         )}
       </div>
+
+      {findOpen && (
+        <FindReplaceDialog editor={editor} onClose={() => setFindOpen(false)} />
+      )}
 
       <RestoreConfirmDialog
         open={pendingRestoreId !== null}

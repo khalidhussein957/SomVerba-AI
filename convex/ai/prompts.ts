@@ -25,6 +25,9 @@ export type PromptId =
   | "rewrite.ask.v1"
   | "rewrite.continue.v1"
   | "rewrite.outline.v1"
+  | "rewrite.humanize.v1"
+  | "rewrite.simplify.v1"
+  | "rewrite.formalize.v1"
   | "rewrite.improveAcademic.v1"
   | "project.outline.v1"
   | "project.section.v1"
@@ -165,6 +168,30 @@ export const PROMPTS: Record<PromptId, PromptEntry> = {
     user: (text, hint) =>
       `Expand this outline into prose${hint ? ` (${hint})` : ""}. Keep it clear and grounded; don't add points that aren't implied by the outline.\n\nOutline:\n\n${text}`,
   },
+  "rewrite.humanize.v1": {
+    id: "rewrite.humanize.v1",
+    version: 1,
+    system:
+      "You are a writing assistant. Rewrite text so it sounds like a real person wrote it, not an LLM. Preserve meaning. Vary sentence length; use contractions where natural; drop stock AI phrases (\"delve into\", \"in conclusion\", \"it's important to note\"). Return ONLY the rewritten text.",
+    user: (text) =>
+      `Humanize this text — keep the meaning, but make it read like natural human writing:\n\n${text}`,
+  },
+  "rewrite.simplify.v1": {
+    id: "rewrite.simplify.v1",
+    version: 1,
+    system:
+      "You are a writing assistant. Simplify the text so a general reader (roughly 8th-grade level) can understand it easily. Replace jargon with plain words, shorten long sentences, and keep the original meaning. Return ONLY the simplified text.",
+    user: (text) =>
+      `Simplify this text without losing meaning:\n\n${text}`,
+  },
+  "rewrite.formalize.v1": {
+    id: "rewrite.formalize.v1",
+    version: 1,
+    system:
+      "You are a writing assistant. Rewrite the text in a formal register suitable for professional or academic contexts. Remove contractions and colloquialisms, favor precise vocabulary, and keep the argument intact. Return ONLY the rewritten text.",
+    user: (text) =>
+      `Rewrite this text in a formal, professional register:\n\n${text}`,
+  },
   "rewrite.improveAcademic.v1": {
     id: "rewrite.improveAcademic.v1",
     version: 1,
@@ -270,7 +297,10 @@ export type RewriteIntent =
   | "tone"
   | "ask"
   | "continue"
-  | "outline";
+  | "outline"
+  | "humanize"
+  | "simplify"
+  | "formalize";
 
 export function promptIdForRewriteIntent(intent: RewriteIntent): PromptId {
   switch (intent) {
@@ -292,5 +322,11 @@ export function promptIdForRewriteIntent(intent: RewriteIntent): PromptId {
       return "rewrite.continue.v1";
     case "outline":
       return "rewrite.outline.v1";
+    case "humanize":
+      return "rewrite.humanize.v1";
+    case "simplify":
+      return "rewrite.simplify.v1";
+    case "formalize":
+      return "rewrite.formalize.v1";
   }
 }

@@ -40,7 +40,10 @@ export type RewriteIntent =
   | "tone"
   | "ask"
   | "continue"
-  | "outline";
+  | "outline"
+  | "humanize"
+  | "simplify"
+  | "formalize";
 
 export function useStreamingRewrite() {
   const token = useAuthToken();

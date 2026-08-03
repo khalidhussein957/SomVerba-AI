@@ -28,6 +28,9 @@ const intentLiteral = v.union(
   v.literal("ask"),
   v.literal("continue"),
   v.literal("outline"),
+  v.literal("humanize"),
+  v.literal("simplify"),
+  v.literal("formalize"),
   v.literal("chat"),
 );
 
@@ -67,7 +70,14 @@ const AUTO_SEED_PLANS = [
     largeModel: "openrouter/google/gemini-2.5-flash",
     // Free gets the basic rewrite intents + chat so the AI Assistant
     // isn't gated behind a paywall. Continue/outline stay Pro-only.
-    allowedIntents: ["improve", "fix", "shorten", "tone", "chat"],
+    allowedIntents: [
+      "improve",
+      "fix",
+      "shorten",
+      "tone",
+      "chat",
+      "simplify",
+    ],
   },
   {
     key: "pro",
@@ -89,6 +99,9 @@ const AUTO_SEED_PLANS = [
       "continue",
       "outline",
       "chat",
+      "humanize",
+      "simplify",
+      "formalize",
     ],
   },
   {
@@ -111,6 +124,9 @@ const AUTO_SEED_PLANS = [
       "continue",
       "outline",
       "chat",
+      "humanize",
+      "simplify",
+      "formalize",
     ],
   },
 ];

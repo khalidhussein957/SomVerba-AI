@@ -24,6 +24,9 @@ const intentLiteral = v.union(
   v.literal("ask"),
   v.literal("continue"),
   v.literal("outline"),
+  v.literal("humanize"),
+  v.literal("simplify"),
+  v.literal("formalize"),
 );
 // Prompts live in convex/ai/prompts.ts under versioned ids
 // ("rewrite.improve.v1", etc.) so we can bump versions without

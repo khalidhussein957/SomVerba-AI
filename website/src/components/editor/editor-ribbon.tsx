@@ -26,10 +26,12 @@ import {
   RotateCcw,
   FileText,
   Focus,
+  GraduationCap,
   Highlighter,
   Image as ImageIcon,
   Indent,
   Italic,
+  Leaf,
   Link2,
   List,
   ListChecks,
@@ -58,6 +60,7 @@ import {
   Type,
   Underline,
   Undo,
+  UserRound,
   Wand2,
 } from "lucide-react";
 import {
@@ -122,11 +125,24 @@ type RibbonProps = {
   editor: Editor | null;
   canEdit: boolean;
   hasSelection: boolean;
-  onRunAi: (intent: "improve" | "fix" | "rewrite" | "shorten" | "expand") => void;
+  onRunAi: (
+    intent:
+      | "improve"
+      | "fix"
+      | "rewrite"
+      | "shorten"
+      | "expand"
+      | "humanize"
+      | "simplify"
+      | "formalize"
+      | "tone",
+    hint?: string,
+  ) => void;
   onOpenPanel: (tab: "ai" | "grammar" | "history") => void;
   onToggleFocus: () => void;
   onTogglePanel: () => void;
   onFindReplace: () => void;
+  onInsertImage: (file: File) => void | Promise<void>;
   onExport: (format: "html" | "markdown" | "text") => void;
   onPrint: () => void;
   onDelete: () => void;
@@ -442,6 +458,62 @@ function RTile({
   );
 }
 
+/**
+ * Tone picker for the Review ribbon. Fires the `tone` rewrite intent
+ * with the preset name as the hint so the prompt template can inline
+ * it. The 8 presets cover the range most SomVerba users write in —
+ * confirmed against Grammarly/Wordtune tone taxonomies.
+ */
+const TONE_PRESETS = [
+  "Professional",
+  "Friendly",
+  "Confident",
+  "Persuasive",
+  "Concise",
+  "Empathetic",
+  "Formal",
+  "Casual",
+] as const;
+
+function ToneMenu({
+  disabled,
+  onPick,
+}: {
+  disabled?: boolean;
+  onPick: (tone: string) => void;
+}) {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <button
+          type="button"
+          disabled={disabled}
+          aria-label="Change tone"
+          title="Change tone"
+          className={cn(
+            "inline-flex h-14 min-w-14 flex-col items-center justify-center gap-0.5 rounded-md px-2 text-[10px] font-medium text-muted-foreground transition hover:bg-muted hover:text-foreground disabled:opacity-40",
+          )}
+        >
+          <Palette className="size-5" />
+          <span className="max-w-16 truncate text-center leading-tight">
+            Tone
+          </span>
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="min-w-40">
+        {TONE_PRESETS.map((preset) => (
+          <DropdownMenuItem
+            key={preset}
+            onClick={() => onPick(preset.toLowerCase())}
+          >
+            {preset}
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
 // ─── HOME ─────────────────────────────────────────────────────────
 
 function HomeRibbon({
@@ -708,7 +780,11 @@ function HomeRibbon({
 
 // ─── INSERT ───────────────────────────────────────────────────────
 
-function InsertRibbon({ editor }: RibbonProps & { editor: Editor }) {
+function InsertRibbon({
+  editor,
+  onInsertImage,
+}: RibbonProps & { editor: Editor }) {
+  const imageInputRef = useRef<HTMLInputElement>(null);
   return (
     <div className="scrollbar-hide flex items-stretch gap-2 overflow-x-auto">
       <RibbonGroup label="Tables">
@@ -728,10 +804,19 @@ function InsertRibbon({ editor }: RibbonProps & { editor: Editor }) {
       <RibbonSep />
 
       <RibbonGroup label="Illustrations">
+        <input
+          ref={imageInputRef}
+          type="file"
+          accept="image/png,image/jpeg,image/gif,image/webp,image/svg+xml"
+          className="hidden"
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            e.target.value = "";
+            if (file) void onInsertImage(file);
+          }}
+        />
         <RTile
-          onClick={() =>
-            toast.info("Image upload arrives with the DOCX export batch.")
-          }
+          onClick={() => imageInputRef.current?.click()}
           label="Image"
           icon={ImageIcon}
         />
@@ -957,6 +1042,33 @@ function ReviewRibbon({
           label="Expand"
           icon={ArrowDown}
           disabled={!canRunSelection}
+        />
+      </RibbonGroup>
+
+      <RibbonSep />
+
+      <RibbonGroup label="Rewrite as">
+        <RTile
+          onClick={() => onRunAi("humanize")}
+          label="Humanize"
+          icon={UserRound}
+          disabled={!canRunSelection}
+        />
+        <RTile
+          onClick={() => onRunAi("simplify")}
+          label="Simplify"
+          icon={Leaf}
+          disabled={!canRunSelection}
+        />
+        <RTile
+          onClick={() => onRunAi("formalize")}
+          label="Formalize"
+          icon={GraduationCap}
+          disabled={!canRunSelection}
+        />
+        <ToneMenu
+          disabled={!canRunSelection}
+          onPick={(tone) => onRunAi("tone", tone)}
         />
       </RibbonGroup>
 

@@ -38,6 +38,7 @@ import type * as chat from "../chat.js";
 import type * as citationFormatters from "../citationFormatters.js";
 import type * as citations from "../citations.js";
 import type * as documents from "../documents.js";
+import type * as editorImages from "../editorImages.js";
 import type * as evidence from "../evidence.js";
 import type * as extension from "../extension.js";
 import type * as files from "../files.js";
@@ -92,6 +93,7 @@ declare const fullApi: ApiFromModules<{
   citationFormatters: typeof citationFormatters;
   citations: typeof citations;
   documents: typeof documents;
+  editorImages: typeof editorImages;
   evidence: typeof evidence;
   extension: typeof extension;
   files: typeof files;
