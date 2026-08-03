@@ -16,6 +16,12 @@ import {
   setStoredToken,
   watchStoredToken
 } from "./lib/session"
+import {
+  baseHost,
+  getSitePrefs,
+  saveSitePrefs,
+  type ActivationMode
+} from "./lib/site-prefs"
 
 import "./popup.css"
 
@@ -57,10 +63,18 @@ const actionIntents: Record<Action, RewriteIntent> = {
 
 /**
  * Try to replace the current text selection in the active tab with the
- * given replacement. Works in standard inputs, textareas, and
- * contenteditable regions via document.execCommand("insertText"). Falls
- * back to copying the text to the clipboard if the tab is not scriptable
- * (e.g. chrome:// URLs).
+ * given replacement. Runs a self-contained function via
+ * chrome.scripting.executeScript — it can't import `lib/replace.ts`
+ * because injected functions execute in the tab's isolated world with
+ * no access to the extension's own module graph.
+ *
+ * The injected function mirrors `lib/replace.ts` (setRangeText for
+ * inputs, execCommand("insertText") with Range fallback for
+ * contenteditable). If we ever change the primary logic, keep the
+ * two in sync — see the comment in `lib/replace.ts`.
+ *
+ * Falls back to writing the replacement to the clipboard when the
+ * tab isn't scriptable (chrome://, edge://, view-source://, etc.).
  */
 async function replaceSelectionInActiveTab(replacement: string) {
   try {
@@ -73,6 +87,10 @@ async function replaceSelectionInActiveTab(replacement: string) {
     const [{ result }] = await chrome.scripting.executeScript({
       target: { tabId },
       args: [replacement],
+      // Kept inline (not imported from lib/replace) because
+      // chrome.scripting.executeScript serialises the function into
+      // the target page's isolated world — extension modules aren't
+      // available there.
       func: (text: string) => {
         const active = document.activeElement as
           | HTMLInputElement
@@ -85,11 +103,23 @@ async function replaceSelectionInActiveTab(replacement: string) {
         ) {
           const start = active.selectionStart ?? 0
           const end = active.selectionEnd ?? 0
-          active.setRangeText(text, start, end, "end")
+          // "select" mirrors lib/replace so the caret behaviour matches
+          // (the replaced range is left selected for further edits).
+          active.setRangeText(text, start, end, "select")
           active.dispatchEvent(new Event("input", { bubbles: true }))
+          active.dispatchEvent(new Event("change", { bubbles: true }))
           return true
         }
-        // contenteditable / general selection
+        // contenteditable / general selection — prefer execCommand
+        // for undo-stack fidelity, fall back to Range replacement.
+        if (active && "isContentEditable" in active && active.isContentEditable) {
+          active.focus()
+        }
+        try {
+          if (document.execCommand("insertText", false, text)) return true
+        } catch {
+          /* insertText unavailable — fall through */
+        }
         const selection = window.getSelection()
         if (selection && selection.rangeCount > 0) {
           const range = selection.getRangeAt(0)
@@ -567,6 +597,14 @@ function HomeView({ user, token }: { user: ExtensionUser; token: string }) {
 
 // ─── Research view ─────────────────────────────────────────
 function ResearchView() {
+  const [query, setQuery] = useState("")
+  const searchOnWeb = () => {
+    const trimmed = query.trim()
+    const url = trimmed
+      ? `${WEB_URL}/dashboard/research?q=${encodeURIComponent(trimmed)}`
+      : `${WEB_URL}/dashboard/research`
+    chrome.tabs.create({ url })
+  }
   return (
     <main className="main">
       <section className="greeting">
@@ -578,37 +616,194 @@ function ResearchView() {
         </h1>
       </section>
 
-      <section className="card empty-selection">
-        <span className="icon-tile">⌕</span>
-        <div>
-          <strong>Academic research is coming soon</strong>
-          <p>
-            Search academic papers, filter by date and author, and drop verified
-            citations into your draft.
-          </p>
-        </div>
+      <section className="card">
+        <div className="section-title">Search academic papers</div>
+        <p
+          className="muted"
+          style={{ margin: "6px 0 10px", fontSize: 11, lineHeight: 1.5 }}>
+          Runs through Crossref, OpenAlex, arXiv, and Semantic Scholar in
+          your workspace — opens in a new tab so you can save + cite.
+        </p>
+        <input
+          type="search"
+          placeholder="e.g. large language models 2024"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") searchOnWeb()
+          }}
+          style={{
+            width: "100%",
+            boxSizing: "border-box",
+            padding: "10px 12px",
+            borderRadius: 10,
+            border: "1px solid var(--line)",
+            background: "var(--surface)",
+            color: "var(--ink-strong)",
+            fontSize: 13,
+            outline: "none"
+          }}
+        />
+        <button
+          className="button primary wide"
+          type="button"
+          style={{ marginTop: 10 }}
+          onClick={searchOnWeb}>
+          Search on the web <span>↗</span>
+        </button>
       </section>
 
       <section className="card accent">
         <div className="section-heading">
           <span className="icon-tile small">✦</span>
-          What you&apos;ll be able to do
+          What you can do
         </div>
-        <ul style={{ margin: "10px 0 0 18px", padding: 0, color: "var(--ink-soft)", fontSize: 12, lineHeight: 1.7 }}>
-          <li>Find real academic sources by keyword and date</li>
-          <li>Summarize a PDF or abstract in one click</li>
-          <li>Insert APA / MLA / Chicago citations inline</li>
-          <li>Organize sources into research collections</li>
+        <ul
+          style={{
+            margin: "10px 0 0 18px",
+            padding: 0,
+            color: "var(--ink-soft)",
+            fontSize: 12,
+            lineHeight: 1.7
+          }}>
+          <li>Search papers by keyword, DOI, or author</li>
+          <li>Save verified sources into a workspace collection</li>
+          <li>Insert APA / MLA / IEEE / Chicago citations</li>
+          <li>Turn selected text into a research query with Alt+Shift+S</li>
         </ul>
       </section>
-
-      <button
-        className="workspace-button"
-        type="button"
-        onClick={() => chrome.tabs.create({ url: WEB_URL + "/#research" })}>
-        Learn more on the web <span>↗</span>
-      </button>
     </main>
+  )
+}
+
+// ─── In-page assistant card (settings tab) ─────────────────
+function InPageAssistantCard() {
+  const [activation, setActivation] = useState<ActivationMode>("auto")
+  const [activeHost, setActiveHost] = useState<string | null>(null)
+  const [activeProtocol, setActiveProtocol] = useState<string | null>(null)
+  const [hostEnabled, setHostEnabled] = useState(true)
+  const [loaded, setLoaded] = useState(false)
+
+  useEffect(() => {
+    void chrome.tabs
+      .query({ active: true, currentWindow: true })
+      .then((tabs) => {
+        const url = tabs[0]?.url ?? ""
+        try {
+          const parsed = url ? new URL(url) : null
+          setActiveHost(parsed?.hostname ?? null)
+          setActiveProtocol(parsed?.protocol ?? null)
+        } catch {
+          setActiveHost(null)
+          setActiveProtocol(null)
+        }
+      })
+    void getSitePrefs().then((prefs) => {
+      setActivation(prefs.activation)
+      if (activeHost) {
+        const base = baseHost(activeHost)
+        setHostEnabled(
+          !prefs.disabledHosts.includes(activeHost) &&
+            !prefs.disabledHosts.includes(base),
+        )
+      }
+      setLoaded(true)
+    })
+    // We intentionally re-run once activeHost resolves.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeHost])
+
+  const isBrowserPage =
+    activeProtocol !== null &&
+    activeProtocol !== "http:" &&
+    activeProtocol !== "https:"
+
+  const toggleActivation = async (next: ActivationMode) => {
+    setActivation(next)
+    const prefs = await getSitePrefs()
+    await saveSitePrefs({ ...prefs, activation: next })
+  }
+
+  const toggleHost = async () => {
+    if (!activeHost) return
+    const nextEnabled = !hostEnabled
+    setHostEnabled(nextEnabled)
+    const prefs = await getSitePrefs()
+    const set = new Set(prefs.disabledHosts)
+    const base = baseHost(activeHost)
+    if (nextEnabled) {
+      set.delete(activeHost)
+      set.delete(base)
+    } else {
+      // Disable the base domain — covers every subdomain in one go.
+      set.add(base)
+    }
+    await saveSitePrefs({ ...prefs, disabledHosts: Array.from(set) })
+  }
+
+  return (
+    <section className="card">
+      <div className="section-title">In-page assistant</div>
+      <p
+        className="muted"
+        style={{ margin: "6px 0 12px", fontSize: 11, lineHeight: 1.5 }}>
+        The floating toolbar that appears next to your selection on any
+        editable field. Alt+Shift+S opens it manually.
+      </p>
+
+      {isBrowserPage && (
+        <p
+          className="muted"
+          style={{
+            margin: "6px 0 12px",
+            padding: "8px 10px",
+            fontSize: 11,
+            lineHeight: 1.5,
+            border: "1px dashed var(--line)",
+            borderRadius: 8,
+            background: "var(--surface)"
+          }}>
+          SomVerba doesn&apos;t run on browser pages (
+          <code style={{ fontFamily: "monospace" }}>{activeProtocol}</code>).
+          Open the assistant on a normal website.
+        </p>
+      )}
+
+      {activeHost && !isBrowserPage && (
+        <div
+          className="context-line"
+          style={{ paddingTop: 0, paddingBottom: 8 }}>
+          <span style={{ maxWidth: 160, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+            {activeHost}
+          </span>
+          <button
+            type="button"
+            onClick={toggleHost}
+            disabled={!loaded}
+            className="text-button"
+            style={{
+              color: hostEnabled ? "var(--primary)" : "var(--ink-soft)"
+            }}>
+            {hostEnabled ? "Enabled" : "Disabled"}
+          </button>
+        </div>
+      )}
+
+      <div className="context-line">
+        <span>Show automatically</span>
+        <button
+          type="button"
+          onClick={() =>
+            toggleActivation(activation === "auto" ? "shortcut" : "auto")
+          }
+          className="text-button"
+          style={{
+            color: activation === "auto" ? "var(--primary)" : "var(--ink-soft)"
+          }}>
+          {activation === "auto" ? "On selection" : "Shortcut only"}
+        </button>
+      </div>
+    </section>
   )
 }
 
@@ -700,6 +895,8 @@ function SettingsView({
           Manage plan ↗
         </button>
       </section>
+
+      <InPageAssistantCard />
 
       <section className="card">
         <div className="section-title">Preferences</div>
