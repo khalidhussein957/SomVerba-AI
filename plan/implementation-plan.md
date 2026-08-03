@@ -609,12 +609,30 @@ scope; items are being shipped in batches on top of Phase 7.
       Formal / Casual) firing the `tone` intent with the preset as
       the hint.
 
+**Shipped in the exports-ai batch (`feat/phase-7.6-editor-exports-ai`):**
+
+- [x] DOCX export — `convex/exportDocx.ts` Node action walks the
+      Tiptap ProseMirror JSON and emits docx primitives (paragraphs,
+      headings 1–6, lists, tables, code, blockquote, hard break,
+      image placeholder, mark styles).
+- [x] PDF export — client-side html2pdf.js dynamic import so the
+      600 kB bundle stays out of the initial editor JS. Renders A4
+      portrait, 2× scale for retina.
+- [x] 6 new AI intents — Professional-Rewrite, Creative-Rewrite
+      (selection-based), and Write Introduction / Write Conclusion
+      / Generate Title / Generate Abstract (whole-document
+      generation, insert at cursor). Prompts, quota validators,
+      plan seed + `migratePhase76Intents` helper.
+- [x] Paragraph spacing extension — space-before / space-after /
+      hanging-indent as global attributes on `paragraph` + `heading`,
+      wired to the Layout ribbon.
+- [x] Image resize — `width` attribute on the Image node with a
+      25 / 50 / 75 / 100 % preset picker in the Insert ribbon.
+
 **Still deferred (needs its own batch — order roughly by
 dependency):**
 
 - [ ] DOCX import (mammoth → prose json).
-- [ ] DOCX export (docx.js — needs a Convex Node action).
-- [ ] PDF export (puppeteer server-side or jsPDF client-side).
 - [ ] Equations / LaTeX (KaTeX render + inline / block math node).
 - [ ] Footnotes + endnotes + cross-references.
 - [ ] Page layout — paper size (A4 / Letter / Legal / A5),
@@ -622,12 +640,11 @@ dependency):**
       Tiptap has no native pagination — needs a custom
       `PaginationExtension` or hand-rolled layout.
 - [ ] Header / footer with automatic page numbers + watermark.
-- [ ] Hanging indent + paragraph-before/after spacing controls.
 - [ ] Citation library UI — insert / edit / search / import RIS +
       BibTeX; already have `researchSources` + `citations`
       formatters, just need the toolbar surface.
-- [ ] Image resize + caption editing (basic insertion shipped;
-      resize handles + caption still to build).
+- [ ] Image drag-handle resize + caption editing (preset resize
+      shipped; free-form drag + caption still to build).
 - [ ] Track changes + comments + @mentions + resolve/assign
       (needs Yjs for real-time collab plus a comment mark).
 - [ ] Additional right-sidebar tabs: Research (paper search /
@@ -636,9 +653,6 @@ dependency):**
       (grammar / readability / consistency / duplicate-phrase
       detection), Comments, Document Insights (readability score /
       progress bar / word-count goal).
-- [ ] Professional-Rewrite / Creative-Rewrite intents; Write
-      Introduction / Write Conclusion / Generate Title / Generate
-      Abstract as generation buttons.
 
 ## Phase 8: Browser Extension and Cross-App Integrations (COMPLETE)
 

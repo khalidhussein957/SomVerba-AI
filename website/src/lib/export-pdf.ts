@@ -1,0 +1,205 @@
+/**
+ * Client-side PDF export. Uses html2pdf.js (html2canvas + jsPDF) so
+ * the export runs in the browser — no server round-trip, no
+ * puppeteer, no chromium.
+ *
+ * Instead of stuffing the raw editor HTML into a fresh div (which
+ * loses every Tailwind Prose + `.sv-editor-image` + table style
+ * bound to the parent page), we clone the live `.ProseMirror` node,
+ * copy the computed styles onto every descendant, and hand *that*
+ * clone to html2pdf. The exported PDF then matches what the user
+ * sees on screen instead of unstyled browser defaults.
+ */
+
+/**
+ * Minimal shape for html2pdf's default export. Enough to typecheck
+ * the fluent chain we actually use; anything else stays `unknown`
+ * so future refactors are forced through this file rather than
+ * spreading across callers.
+ */
+type Html2PdfOptions = {
+  margin?: number | number[];
+  filename?: string;
+  html2canvas?: Record<string, unknown>;
+  jsPDF?: Record<string, unknown>;
+  pagebreak?: { mode?: string[] };
+};
+
+type Html2PdfChain = {
+  set: (opts: Html2PdfOptions) => Html2PdfChain;
+  from: (el: HTMLElement) => Html2PdfChain;
+  save: () => Promise<void>;
+};
+
+type Html2PdfFactory = () => Html2PdfChain;
+
+type ExportPdfArgs = {
+  title: string;
+  editorRoot: HTMLElement;
+  fileName: string;
+  /**
+   * Optional soft cap. If the editor's textContent length exceeds
+   * this, we throw before rasterising — html2canvas + jsPDF
+   * saturates the main thread linearly with document size, and a
+   * runaway 200-page export locks the tab.
+   */
+  maxChars?: number;
+};
+
+const DEFAULT_MAX_CHARS = 120_000;
+
+export async function exportEditorToPdf({
+  title,
+  editorRoot,
+  fileName,
+  maxChars = DEFAULT_MAX_CHARS,
+}: ExportPdfArgs): Promise<void> {
+  if (typeof window === "undefined") {
+    throw new Error("PDF export can only run in the browser.");
+  }
+
+  const textLength = editorRoot.textContent?.length ?? 0;
+  if (textLength > maxChars) {
+    throw new Error(
+      `Document is too long for browser PDF export (${textLength.toLocaleString()} chars, cap ${maxChars.toLocaleString()}). Try Export → DOCX or split the document.`,
+    );
+  }
+
+  const mod: unknown = await import("html2pdf.js");
+  const html2pdf = pickHtml2Pdf(mod);
+  if (html2pdf === null) {
+    throw new Error(
+      "PDF export library failed to load — the html2pdf.js shape changed. Update lib/export-pdf.ts.",
+    );
+  }
+
+  const container = document.createElement("div");
+  container.style.width = "794px"; // A4 @ 96dpi
+  container.style.padding = "48px";
+  container.style.color = "#111";
+  container.style.background = "#fff";
+  container.style.fontFamily =
+    "system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif";
+  container.style.fontSize = "14px";
+  container.style.lineHeight = "1.6";
+
+  const heading = document.createElement("h1");
+  heading.textContent = title;
+  heading.style.margin = "0 0 24px";
+  heading.style.fontSize = "28px";
+  heading.style.fontWeight = "600";
+  container.appendChild(heading);
+
+  // Clone the live editor node so the PDF inherits its styling.
+  // Then walk both trees in lockstep and copy the computed styles
+  // from the source onto the clone as inline styles — html2canvas
+  // only sees inline + external stylesheets, so without this the
+  // clone would render with browser defaults.
+  const clone = editorRoot.cloneNode(true) as HTMLElement;
+  inlineComputedStyles(editorRoot, clone);
+  container.appendChild(clone);
+
+  container.style.position = "fixed";
+  container.style.left = "-10000px";
+  container.style.top = "0";
+  document.body.appendChild(container);
+
+  try {
+    await html2pdf()
+      .set({
+        margin: [10, 10, 10, 10],
+        filename: fileName,
+        html2canvas: { scale: 1.5, useCORS: true, backgroundColor: "#ffffff" },
+        jsPDF: { unit: "mm", format: "a4", orientation: "portrait" },
+        pagebreak: { mode: ["css", "legacy"] },
+      })
+      .from(container)
+      .save();
+  } finally {
+    container.remove();
+  }
+}
+
+/**
+ * html2pdf.js publishes its factory as `module.default` under most
+ * bundlers but bare `module` in a few legacy ones. Probe both, and
+ * fall back to `null` (which the caller turns into a friendly error)
+ * rather than blindly casting to a function type.
+ */
+function pickHtml2Pdf(mod: unknown): Html2PdfFactory | null {
+  if (typeof mod === "function") return mod as Html2PdfFactory;
+  if (mod !== null && typeof mod === "object") {
+    const maybeDefault = (mod as { default?: unknown }).default;
+    if (typeof maybeDefault === "function") {
+      return maybeDefault as Html2PdfFactory;
+    }
+  }
+  return null;
+}
+
+/**
+ * Walk `source` and `clone` in parallel and inline the computed
+ * styles from the former onto the latter. We copy a curated list
+ * of properties (colors, typography, spacing, borders, table
+ * layout) rather than the full computed-style bag — that keeps the
+ * inline `style` attribute small enough that html2canvas doesn't
+ * choke, and avoids leaking width/height layout values that would
+ * fight the A4 container we're targeting.
+ */
+const STYLE_PROPS = [
+  "color",
+  "background-color",
+  "background",
+  "font-family",
+  "font-size",
+  "font-weight",
+  "font-style",
+  "font-variant",
+  "text-align",
+  "text-decoration",
+  "text-transform",
+  "line-height",
+  "letter-spacing",
+  "margin-top",
+  "margin-right",
+  "margin-bottom",
+  "margin-left",
+  "padding-top",
+  "padding-right",
+  "padding-bottom",
+  "padding-left",
+  "border",
+  "border-top",
+  "border-right",
+  "border-bottom",
+  "border-left",
+  "border-collapse",
+  "border-radius",
+  "list-style-type",
+  "list-style-position",
+  "vertical-align",
+  "text-indent",
+];
+
+function inlineComputedStyles(source: Element, clone: Element): void {
+  if (
+    !(source instanceof HTMLElement) ||
+    !(clone instanceof HTMLElement)
+  ) {
+    return;
+  }
+  const cs = window.getComputedStyle(source);
+  const cloneStyle = clone.style;
+  for (const prop of STYLE_PROPS) {
+    const value = cs.getPropertyValue(prop);
+    if (value && value !== "initial" && value !== "normal") {
+      cloneStyle.setProperty(prop, value);
+    }
+  }
+  const sourceKids = source.children;
+  const cloneKids = clone.children;
+  const n = Math.min(sourceKids.length, cloneKids.length);
+  for (let i = 0; i < n; i++) {
+    inlineComputedStyles(sourceKids[i], cloneKids[i]);
+  }
+}

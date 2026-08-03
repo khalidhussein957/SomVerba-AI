@@ -43,7 +43,13 @@ export type RewriteIntent =
   | "outline"
   | "humanize"
   | "simplify"
-  | "formalize";
+  | "formalize"
+  | "professional"
+  | "creative"
+  | "introduction"
+  | "conclusion"
+  | "title"
+  | "abstract";
 
 export function useStreamingRewrite() {
   const token = useAuthToken();

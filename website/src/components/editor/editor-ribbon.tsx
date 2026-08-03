@@ -143,7 +143,9 @@ type RibbonProps = {
   onTogglePanel: () => void;
   onFindReplace: () => void;
   onInsertImage: (file: File) => void | Promise<void>;
-  onExport: (format: "html" | "markdown" | "text") => void;
+  onExport: (
+    format: "html" | "markdown" | "text" | "docx" | "pdf",
+  ) => void;
   onPrint: () => void;
   onDelete: () => void;
   panelOpen: boolean;
@@ -229,7 +231,9 @@ function RibbonTabBar({
   onQuickRedo: () => void;
   canUndo: boolean;
   canRedo: boolean;
-  onExport: (format: "html" | "markdown" | "text") => void;
+  onExport: (
+    format: "html" | "markdown" | "text" | "docx" | "pdf",
+  ) => void;
   onPrint: () => void;
   onDelete: () => void;
   canEdit: boolean;
@@ -297,7 +301,9 @@ function FileMenuButton({
   onDelete,
   canEdit,
 }: {
-  onExport: (format: "html" | "markdown" | "text") => void;
+  onExport: (
+    format: "html" | "markdown" | "text" | "docx" | "pdf",
+  ) => void;
   onPrint: () => void;
   onDelete: () => void;
   canEdit: boolean;
@@ -325,19 +331,13 @@ function FileMenuButton({
           <span>Export as plain text</span>
         </DropdownMenuItem>
         <DropdownMenuSeparator />
-        <DropdownMenuItem
-          onSelect={() => toast.info("DOCX export arrives with the next batch.")}
-        >
+        <DropdownMenuItem onSelect={() => onExport("docx")}>
           <FileText />
           <span>Export as DOCX</span>
-          <DropdownMenuShortcut>Soon</DropdownMenuShortcut>
         </DropdownMenuItem>
-        <DropdownMenuItem
-          onSelect={() => toast.info("PDF export arrives with the next batch.")}
-        >
+        <DropdownMenuItem onSelect={() => onExport("pdf")}>
           <FileText />
           <span>Export as PDF</span>
-          <DropdownMenuShortcut>Soon</DropdownMenuShortcut>
         </DropdownMenuItem>
         <DropdownMenuSeparator />
         <DropdownMenuItem onSelect={onPrint}>
@@ -820,6 +820,7 @@ function InsertRibbon({
           label="Image"
           icon={ImageIcon}
         />
+        <ImageSizeMenu editor={editor} />
       </RibbonGroup>
 
       <RibbonSep />
@@ -928,6 +929,7 @@ function LayoutRibbon({ editor }: RibbonProps & { editor: Editor }) {
             (editor.getAttributes("paragraph").lineHeight as string) ?? ""
           }
         />
+        <ParagraphSpacingMenu editor={editor} />
       </RibbonGroup>
 
       <RibbonSep />
@@ -1994,6 +1996,153 @@ function LineHeightPicker({
         </Popover.Positioner>
       </Popover.Portal>
     </Popover.Root>
+  );
+}
+
+/**
+ * Space-before / space-after / hanging-indent picker for the Layout
+ * ribbon. Values pass through as CSS lengths ("0.5rem", "12px") so
+ * the ParagraphSpacing extension can re-emit them verbatim.
+ */
+const SPACING_STEPS = [
+  { label: "None", value: "" },
+  { label: "Small", value: "0.5rem" },
+  { label: "Medium", value: "1rem" },
+  { label: "Large", value: "1.5rem" },
+  { label: "Extra large", value: "2.5rem" },
+];
+
+const HANGING_STEPS = [
+  { label: "None", value: "" },
+  { label: "Small", value: "0.5rem" },
+  { label: "Medium", value: "1rem" },
+  { label: "Large", value: "1.5rem" },
+  { label: "Extra large", value: "2rem" },
+];
+
+/**
+ * Image size picker. Only enabled while the caret is inside an image
+ * node; hard-coded 25/50/75/100% presets keep the affordance quick.
+ * Fine-grained resize (drag handles) is a future follow-up.
+ */
+const IMAGE_WIDTHS = ["25%", "50%", "75%", "100%"];
+
+function ImageSizeMenu({ editor }: { editor: Editor }) {
+  const isImage = editor.isActive("image");
+  const current =
+    (editor.getAttributes("image").width as string | undefined) ?? "";
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        disabled={!isImage}
+        className={cn(
+          "inline-flex h-14 min-w-14 flex-col items-center justify-center gap-0.5 rounded-md px-2 text-[10px] font-medium text-muted-foreground transition hover:bg-muted hover:text-foreground disabled:opacity-40",
+          isImage && current && "bg-primary/10 text-primary",
+        )}
+        title="Image size"
+        aria-label="Image size"
+      >
+        <Ruler className="size-5" />
+        <span className="max-w-16 truncate text-center leading-tight">
+          Size
+        </span>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="min-w-32">
+        {IMAGE_WIDTHS.map((w) => (
+          <DropdownMenuItem
+            key={w}
+            onClick={() => editor.chain().focus().setImageWidth(w).run()}
+            className={cn(current === w && "bg-primary/10 text-primary")}
+          >
+            {w}
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+function ParagraphSpacingMenu({ editor }: { editor: Editor }) {
+  const currentBefore =
+    ((editor.getAttributes("paragraph").spaceBefore as string) ||
+      (editor.getAttributes("heading").spaceBefore as string) ||
+      "") ?? "";
+  const currentAfter =
+    ((editor.getAttributes("paragraph").spaceAfter as string) ||
+      (editor.getAttributes("heading").spaceAfter as string) ||
+      "") ?? "";
+  const currentHanging =
+    ((editor.getAttributes("paragraph").hangingIndent as string) ||
+      (editor.getAttributes("heading").hangingIndent as string) ||
+      "") ?? "";
+  const active = Boolean(currentBefore || currentAfter || currentHanging);
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        className={cn(
+          "inline-flex size-8 items-center justify-center rounded-md text-sm transition",
+          active
+            ? "bg-primary/10 text-primary"
+            : "text-muted-foreground hover:bg-muted hover:text-foreground",
+        )}
+        title="Paragraph spacing"
+        aria-label="Paragraph spacing"
+      >
+        <Ruler className="size-4" />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="min-w-48">
+        <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
+          Space before
+        </div>
+        {SPACING_STEPS.map((step) => (
+          <DropdownMenuItem
+            key={`b-${step.label}`}
+            onClick={() =>
+              step.value
+                ? editor.chain().focus().setSpaceBefore(step.value).run()
+                : editor.chain().focus().unsetSpaceBefore().run()
+            }
+            className={cn(currentBefore === step.value && "bg-primary/10 text-primary")}
+          >
+            {step.label}
+          </DropdownMenuItem>
+        ))}
+        <DropdownMenuSeparator />
+        <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
+          Space after
+        </div>
+        {SPACING_STEPS.map((step) => (
+          <DropdownMenuItem
+            key={`a-${step.label}`}
+            onClick={() =>
+              step.value
+                ? editor.chain().focus().setSpaceAfter(step.value).run()
+                : editor.chain().focus().unsetSpaceAfter().run()
+            }
+            className={cn(currentAfter === step.value && "bg-primary/10 text-primary")}
+          >
+            {step.label}
+          </DropdownMenuItem>
+        ))}
+        <DropdownMenuSeparator />
+        <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
+          Hanging indent
+        </div>
+        {HANGING_STEPS.map((step) => (
+          <DropdownMenuItem
+            key={`h-${step.label}`}
+            onClick={() =>
+              step.value
+                ? editor.chain().focus().setHangingIndent(step.value).run()
+                : editor.chain().focus().unsetHangingIndent().run()
+            }
+            className={cn(currentHanging === step.value && "bg-primary/10 text-primary")}
+          >
+            {step.label}
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 
