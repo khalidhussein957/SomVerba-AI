@@ -6,6 +6,7 @@ import { useMutation, useQuery } from "convex/react";
 import type { EditorRightTab } from "@/stores/ui";
 import {
   BarChart3,
+  BookMarked,
   BookOpen,
   BookOpenText,
   Briefcase,
@@ -151,6 +152,11 @@ type Props = {
    * has been deleted.
    */
   liveCommentThreadIds: ReadonlySet<string>;
+
+  // References tab
+  workspaceId: Id<"workspaces"> | null;
+  citationStyle: "apa" | "mla" | "ieee" | "chicago";
+  onInsertCitation: (inText: string) => void;
 };
 
 export type OutlineEntry = {
@@ -320,6 +326,9 @@ export function EditorRightPanel(props: Props) {
     onSetWordCountGoal,
     documentId,
     liveCommentThreadIds,
+    workspaceId,
+    citationStyle,
+    onInsertCitation,
   } = props;
 
   const grammarCount = grammarIssues?.length ?? 0;
@@ -378,6 +387,12 @@ export function EditorRightPanel(props: Props) {
             onClick={() => onTabChange("comments")}
             icon={MessageSquare}
             label="Comments"
+          />
+          <TabButton
+            active={activeTab === "references"}
+            onClick={() => onTabChange("references")}
+            icon={BookMarked}
+            label="Refs"
           />
         </div>
         <Button
@@ -443,6 +458,13 @@ export function EditorRightPanel(props: Props) {
           <CommentsTab
             documentId={documentId}
             liveThreadIds={liveCommentThreadIds}
+          />
+        )}
+        {activeTab === "references" && (
+          <ReferencesTab
+            workspaceId={workspaceId}
+            style={citationStyle}
+            onInsert={onInsertCitation}
           />
         )}
       </div>
@@ -977,6 +999,94 @@ function CommentsTab({
           </p>
           <ul className="grid gap-2 opacity-70">{resolved.map(renderThread)}</ul>
         </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * References tab — full list of every citable source in the current
+ * workspace with a search filter and a one-click insert. Mirrors the
+ * ribbon Insert menu but stays open in the sidebar so users can
+ * scan a long library while writing.
+ */
+function ReferencesTab({
+  workspaceId,
+  style,
+  onInsert,
+}: {
+  workspaceId: Id<"workspaces"> | null;
+  style: "apa" | "mla" | "ieee" | "chicago";
+  onInsert: (inText: string) => void;
+}) {
+  const rendered = useQuery(
+    api.citations.renderAll,
+    workspaceId ? { workspaceId, style } : "skip",
+  );
+  const [filter, setFilter] = useState("");
+  if (!workspaceId) {
+    return (
+      <div className="grid gap-2 p-4 text-xs text-muted-foreground">
+        <p className="font-semibold uppercase tracking-[0.14em]">References</p>
+        <p className="italic">
+          Move this document into a workspace to browse its citation
+          library.
+        </p>
+      </div>
+    );
+  }
+  if (rendered === undefined) {
+    return (
+      <div className="grid gap-2 p-4 text-xs text-muted-foreground">
+        <p>Loading references…</p>
+      </div>
+    );
+  }
+  const trimmed = filter.trim().toLowerCase();
+  const items = trimmed
+    ? rendered.filter(
+        (r) =>
+          r.inText.toLowerCase().includes(trimmed) ||
+          r.bibliography.toLowerCase().includes(trimmed),
+      )
+    : rendered;
+  return (
+    <div className="grid gap-3 p-3">
+      <div className="flex items-center gap-2">
+        <p className="text-xs font-semibold uppercase tracking-[0.14em] text-muted-foreground">
+          {style.toUpperCase()} — {rendered.length}
+        </p>
+      </div>
+      <input
+        type="search"
+        value={filter}
+        onChange={(e) => setFilter(e.target.value)}
+        placeholder="Filter…"
+        className="h-8 rounded-md border border-border bg-background px-2 text-sm outline-none focus:border-primary"
+      />
+      {items.length === 0 ? (
+        <p className="p-2 text-xs italic text-muted-foreground">
+          {rendered.length === 0
+            ? "No sources yet — import RIS/BibTeX or add via the citation manager."
+            : "No matches."}
+        </p>
+      ) : (
+        <ul className="grid gap-1.5">
+          {items.map((item) => (
+            <li key={item.sourceId}>
+              <button
+                type="button"
+                onClick={() => onInsert(item.inText)}
+                className="grid w-full gap-0.5 rounded-md border border-border bg-background px-3 py-2 text-left transition hover:bg-muted"
+              >
+                <span className="text-sm font-medium">{item.inText}</span>
+                <span className="text-[11px] text-muted-foreground">
+                  {item.bibliography}
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
       )}
     </div>
   );

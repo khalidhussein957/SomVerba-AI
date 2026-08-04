@@ -36,7 +36,16 @@ type JsPdfInstance = {
   setPage: (n: number) => void;
   setFontSize: (size: number) => void;
   setTextColor: (r: number, g?: number, b?: number) => void;
-  text: (text: string, x: number, y: number, opts?: { align?: string }) => void;
+  text: (
+    text: string,
+    x: number,
+    y: number,
+    opts?: { align?: string; angle?: number },
+  ) => void;
+  saveGraphicsState?: () => void;
+  restoreGraphicsState?: () => void;
+  setGState?: (state: unknown) => void;
+  GState?: new (opts: { opacity: number }) => unknown;
 };
 
 type Html2PdfChain = {
@@ -67,6 +76,8 @@ type ExportPdfArgs = {
   header?: string;
   /** Text rendered inside a running footer on every page. */
   footer?: string;
+  /** Optional watermark; drawn diagonally behind body content. */
+  watermark?: string;
   /** jsPDF paper format token. */
   paperSize?: "Letter" | "A4" | "Legal" | "A5";
   orientation?: "portrait" | "landscape";
@@ -81,6 +92,7 @@ export async function exportEditorToPdf({
   maxChars = DEFAULT_MAX_CHARS,
   header,
   footer,
+  watermark,
   paperSize = "Letter",
   orientation = "portrait",
 }: ExportPdfArgs): Promise<void> {
@@ -149,6 +161,7 @@ export async function exportEditorToPdf({
     // jsPDF's internal counter so they follow the actual page count.
     const trimmedHeader = header?.trim() ?? "";
     const trimmedFooter = footer?.trim() ?? "";
+    const trimmedWatermark = watermark?.trim() ?? "";
     await html2pdf()
       .set({
         margin: [15, 10, 15, 10],
@@ -167,10 +180,35 @@ export async function exportEditorToPdf({
         const pageCount = pdf.internal.getNumberOfPages();
         const pageWidth = pdf.internal.pageSize.getWidth();
         const pageHeight = pdf.internal.pageSize.getHeight();
-        pdf.setFontSize(9);
-        pdf.setTextColor(120, 120, 120);
         for (let i = 1; i <= pageCount; i++) {
           pdf.setPage(i);
+
+          // Watermark first so text sits underneath (jsPDF draws in
+          // painter's order; we can't push it behind the html2canvas
+          // raster, but a light-grey diagonal string still reads as
+          // a watermark against the raster).
+          if (trimmedWatermark) {
+            const save = pdf.saveGraphicsState;
+            const restore = pdf.restoreGraphicsState;
+            const gsSet = pdf.setGState;
+            const GState = pdf.GState;
+            if (save && restore && gsSet && GState) {
+              save.call(pdf);
+              gsSet.call(pdf, new GState({ opacity: 0.12 }));
+            }
+            pdf.setFontSize(80);
+            pdf.setTextColor(160, 160, 160);
+            pdf.text(trimmedWatermark, pageWidth / 2, pageHeight / 2, {
+              align: "center",
+              angle: 30,
+            });
+            if (save && restore && gsSet && GState) {
+              restore.call(pdf);
+            }
+          }
+
+          pdf.setFontSize(9);
+          pdf.setTextColor(120, 120, 120);
           if (trimmedHeader) {
             pdf.text(trimmedHeader, pageWidth / 2, 8, { align: "center" });
           }

@@ -935,6 +935,7 @@ function LayoutRibbon({ editor }: RibbonProps & { editor: Editor }) {
   const margin = String(docAttrs.margin ?? "normal");
   const headerText = String(docAttrs.headerText ?? "");
   const footerText = String(docAttrs.footerText ?? "");
+  const watermark = String(docAttrs.watermark ?? "");
   return (
     <div className="scrollbar-hide flex items-stretch gap-2 overflow-x-auto">
       <RibbonGroup label="Page setup">
@@ -966,6 +967,17 @@ function LayoutRibbon({ editor }: RibbonProps & { editor: Editor }) {
             if (next !== null) editor.chain().setPageFooter(next).run();
           }}
           label={footerText ? "Footer ✓" : "Footer"}
+          icon={Rows3}
+        />
+        <RTile
+          onClick={() => {
+            const next = window.prompt(
+              "Watermark (e.g. DRAFT, CONFIDENTIAL — leave blank to clear):",
+              watermark,
+            );
+            if (next !== null) editor.chain().setWatermark(next).run();
+          }}
+          label={watermark ? "Watermark ✓" : "Watermark"}
           icon={Rows3}
         />
       </RibbonGroup>
@@ -1004,10 +1016,13 @@ function LayoutRibbon({ editor }: RibbonProps & { editor: Editor }) {
 
       <RibbonGroup label="Arrange">
         <RTile
-          onClick={() =>
-            toast.info("Section / page breaks arrive with the layout batch.")
-          }
-          label="Break"
+          onClick={() => editor.chain().focus().insertPageBreak().run()}
+          label="Page break"
+          icon={Minus}
+        />
+        <RTile
+          onClick={() => editor.chain().focus().insertSectionBreak().run()}
+          label="Section break"
           icon={Minus}
         />
       </RibbonGroup>

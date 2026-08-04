@@ -1,4 +1,6 @@
 import { Extension, Node, mergeAttributes } from "@tiptap/core";
+import type { Node as PMNode } from "@tiptap/pm/model";
+import { Plugin, PluginKey } from "@tiptap/pm/state";
 
 /**
  * Footnotes / endnotes. Two coupled nodes:
@@ -210,8 +212,102 @@ export const FootnoteList = Node.create({
  * schema would register a schema-less node type and corrupt schema
  * builds when the editor initialises.
  */
+const footnoteReflowPluginKey = new PluginKey("footnoteReflow");
+
 export const FootnoteCommands = Extension.create({
   name: "footnoteCommands",
+
+  /**
+   * Reflow the trailing FootnoteList so its items appear in the
+   * same order as their references in the body. Runs as an
+   * appendTransaction — piggybacks on any doc-changing transaction
+   * so users get "reordering follows reading order" for free.
+   *
+   * Idempotent: if the list already matches body order (or the doc
+   * has no footnotes), we skip dispatching a transaction.
+   */
+  addProseMirrorPlugins() {
+    return [
+      new Plugin({
+        key: footnoteReflowPluginKey,
+        appendTransaction: (trs, _oldState, newState) => {
+          // Skip if none of the transactions touched the doc — this
+          // fires on every selection change otherwise.
+          if (!trs.some((t) => t.docChanged)) return null;
+
+          const doc = newState.doc;
+          const last = doc.lastChild;
+          if (!last || last.type.name !== "footnoteList") return null;
+
+          // Body order = refIds in appearance order (dedup keeps the
+          // first occurrence). List order = current item order.
+          const bodyOrder: string[] = [];
+          const seen = new Set<string>();
+          doc.descendants((node) => {
+            if (node.type.name === "footnoteList") return false;
+            if (node.type.name === "footnote") {
+              const id = String(node.attrs.refId ?? "");
+              if (id && !seen.has(id)) {
+                seen.add(id);
+                bodyOrder.push(id);
+              }
+            }
+            return true;
+          });
+
+          const listItems: PMNode[] = [];
+          last.forEach((child) => listItems.push(child));
+          const currentOrder = listItems.map((n) =>
+            String(n.attrs.refId ?? ""),
+          );
+
+          // Build a stable target order: refs cited in the body,
+          // followed by any orphan items whose refs no longer exist
+          // (so we don't silently delete their content).
+          const byRefId = new Map<string, PMNode>();
+          for (const item of listItems) {
+            byRefId.set(String(item.attrs.refId ?? ""), item);
+          }
+          const orderedItems: PMNode[] = [];
+          const usedIds = new Set<string>();
+          for (const id of bodyOrder) {
+            const item = byRefId.get(id);
+            if (item) {
+              orderedItems.push(item);
+              usedIds.add(id);
+            }
+          }
+          for (const item of listItems) {
+            const id = String(item.attrs.refId ?? "");
+            if (!usedIds.has(id)) orderedItems.push(item);
+          }
+
+          const targetOrder = orderedItems.map((n) =>
+            String(n.attrs.refId ?? ""),
+          );
+          if (
+            targetOrder.length === currentOrder.length &&
+            targetOrder.every((id, i) => id === currentOrder[i])
+          ) {
+            return null;
+          }
+
+          const listType = newState.schema.nodes.footnoteList;
+          const replacement = listType.create(null, orderedItems);
+          const listPos = doc.content.size - last.nodeSize;
+          const tr = newState.tr.replaceWith(
+            listPos,
+            listPos + last.nodeSize,
+            replacement,
+          );
+          // Don't emit this as a user-visible history step.
+          tr.setMeta("addToHistory", false);
+          return tr;
+        },
+      }),
+    ];
+  },
+
   addCommands() {
     return {
       insertFootnote:

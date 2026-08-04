@@ -382,6 +382,54 @@ section[id] {
   }
 }
 
+/* Page + section break markers — visible dashed dividers in the
+   editor; both emit page-break-before via inline style (see the
+   extension's renderHTML) so print + PDF paginate at the marker. */
+.ProseMirror .sv-page-break,
+.ProseMirror .sv-section-break {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 1.5rem 0;
+  padding: 0.5rem 0;
+  border-top: 2px dashed var(--border);
+  border-bottom: 2px dashed var(--border);
+  color: var(--muted-foreground);
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.14em;
+  user-select: none;
+}
+.ProseMirror .sv-section-break {
+  border-color: var(--primary);
+  color: var(--primary);
+}
+
+/* Watermark — CSS pseudo-element sitting behind the doc content.
+   The extension writes the text into `data-page-watermark` and this
+   rule pulls it out via attr(). Only shown when the attr is set. */
+.ProseMirror[data-page-watermark]:not([data-page-watermark=""]) {
+  position: relative;
+}
+.ProseMirror[data-page-watermark]:not([data-page-watermark=""])::before {
+  content: attr(data-page-watermark);
+  position: fixed;
+  top: 40%;
+  left: 50%;
+  transform: translate(-50%, -50%) rotate(-30deg);
+  font-size: 6rem;
+  font-weight: 700;
+  color: rgba(0, 0, 0, 0.06);
+  pointer-events: none;
+  user-select: none;
+  z-index: 0;
+  white-space: nowrap;
+}
+.ProseMirror[data-page-watermark]:not([data-page-watermark=""]) > * {
+  position: relative;
+  z-index: 1;
+}
+
 /* Comment mark — subtle yellow highlight that also gives users an
    affordance to click. The full thread lives in the sidebar. */
 .ProseMirror span.sv-comment-anchor {

@@ -58,6 +58,7 @@ import {
   BookmarkCommands,
   CrossReference,
 } from "./extensions/bookmarks";
+import { PageBreak, SectionBreak } from "./extensions/breaks";
 import { Comment } from "./extensions/comment";
 import { FindReplace } from "./extensions/find-replace";
 import { ImageWithResize } from "./extensions/image-resize";
@@ -232,6 +233,9 @@ const EDITOR_EXTENSIONS = [
   PageLayout,
   // Inline comment mark; threads live in convex.commentThreads.
   Comment,
+  // Manual page + section break markers.
+  PageBreak,
+  SectionBreak,
   // Image insertion via existing files.saveUpload pipeline. Inline
   // toggled so images sit within paragraphs, matching Word's default.
   // Wrapped by ImageWithResize so users can pick a width preset.
@@ -748,6 +752,7 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
           fileName: `${filename}.pdf`,
           header: String(docAttrs.headerText ?? ""),
           footer: String(docAttrs.footerText ?? ""),
+          watermark: String(docAttrs.watermark ?? ""),
           paperSize: String(docAttrs.paperSize ?? "Letter") as
             | "Letter"
             | "A4"
@@ -1472,6 +1477,11 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
               }
               documentId={docId}
               liveCommentThreadIds={liveCommentThreadIds}
+              workspaceId={doc?.workspaceId ?? null}
+              citationStyle={citationStyle}
+              onInsertCitation={(inText) => {
+                editor?.chain().focus().insertContent(inText).run();
+              }}
             />
           </div>
         )}

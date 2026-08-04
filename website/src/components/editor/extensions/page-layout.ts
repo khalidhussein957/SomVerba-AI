@@ -34,6 +34,7 @@ declare module "@tiptap/core" {
       setMargin: (m: MarginPreset) => ReturnType;
       setPageHeader: (text: string) => ReturnType;
       setPageFooter: (text: string) => ReturnType;
+      setWatermark: (text: string) => ReturnType;
     };
   }
 }
@@ -48,6 +49,7 @@ const PAGE_LAYOUT_ATTRS = [
   "margin",
   "headerText",
   "footerText",
+  "watermark",
 ] as const;
 
 const pageLayoutPluginKey = new PluginKey("pageLayoutClass");
@@ -65,6 +67,7 @@ export const PageLayout = Extension.create({
           margin: { default: "normal" },
           headerText: { default: "" },
           footerText: { default: "" },
+          watermark: { default: "" },
         },
       },
     ];
@@ -85,6 +88,7 @@ export const PageLayout = Extension.create({
       setMargin: (m: MarginPreset) => patch("margin", m),
       setPageHeader: (text: string) => patch("headerText", text),
       setPageFooter: (text: string) => patch("footerText", text),
+      setWatermark: (text: string) => patch("watermark", text),
     };
   },
 
@@ -116,7 +120,9 @@ export const PageLayout = Extension.create({
                   ? "data-page-header"
                   : key === "footerText"
                     ? "data-page-footer"
-                    : `data-page-${key.toLowerCase()}`;
+                    : key === "watermark"
+                      ? "data-page-watermark"
+                      : `data-page-${key.toLowerCase()}`;
               view.dom.setAttribute(dataKey, value);
             }
           };
