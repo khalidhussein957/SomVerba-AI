@@ -22,6 +22,7 @@ import {
   ClipboardList,
   ClipboardPaste,
   ClipboardType,
+  Columns2,
   Columns3,
   Copy as CopyIcon,
   Eraser,
@@ -1045,6 +1046,16 @@ function LayoutRibbon({ editor }: RibbonProps & { editor: Editor }) {
           onClick={() => editor.chain().focus().insertSectionBreak().run()}
           label="Section break"
           icon={SeparatorHorizontal}
+        />
+        <RTile
+          onClick={() => editor.chain().focus().insertColumns(2).run()}
+          label="2 columns"
+          icon={Columns2}
+        />
+        <RTile
+          onClick={() => editor.chain().focus().insertColumns(3).run()}
+          label="3 columns"
+          icon={Columns3}
         />
       </RibbonGroup>
     </div>

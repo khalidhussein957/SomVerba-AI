@@ -59,6 +59,9 @@ import {
   CrossReference,
 } from "./extensions/bookmarks";
 import { PageBreak, SectionBreak } from "./extensions/breaks";
+import { Columns } from "./extensions/columns";
+import { Mention } from "./extensions/mention";
+import { MentionPicker } from "./mention-picker";
 import { Comment } from "./extensions/comment";
 import { FindReplace } from "./extensions/find-replace";
 import { ImageWithResize } from "./extensions/image-resize";
@@ -236,6 +239,10 @@ const EDITOR_EXTENSIONS = [
   // Manual page + section break markers.
   PageBreak,
   SectionBreak,
+  // Multi-column body wrapper (2 / 3 columns via CSS column-count).
+  Columns,
+  // @mention inline atom + workspace-member trigger plugin.
+  Mention,
   // Image insertion via existing files.saveUpload pipeline. Inline
   // toggled so images sit within paragraphs, matching Word's default.
   // Wrapped by ImageWithResize so users can pick a width preset.
@@ -1497,6 +1504,11 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
       )}
 
       <InlineEditorPopover editor={editor} />
+
+      <MentionPicker
+        editor={editor}
+        workspaceId={doc?.workspaceId ?? null}
+      />
 
       <input
         ref={importFileInputRef}

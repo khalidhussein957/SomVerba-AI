@@ -26,6 +26,8 @@ import {
   RefreshCw,
   RotateCcw,
   Save,
+  ScanSearch,
+  Search,
   Sparkles,
   Type,
   UserRound,
@@ -157,6 +159,9 @@ type Props = {
   workspaceId: Id<"workspaces"> | null;
   citationStyle: "apa" | "mla" | "ieee" | "chicago";
   onInsertCitation: (inText: string) => void;
+
+  // Review tab
+  // (uses documentText already passed for Stats)
 };
 
 export type OutlineEntry = {
@@ -394,6 +399,18 @@ export function EditorRightPanel(props: Props) {
             icon={BookMarked}
             label="Refs"
           />
+          <TabButton
+            active={activeTab === "research"}
+            onClick={() => onTabChange("research")}
+            icon={Search}
+            label="Research"
+          />
+          <TabButton
+            active={activeTab === "review"}
+            onClick={() => onTabChange("review")}
+            icon={ScanSearch}
+            label="Review"
+          />
         </div>
         <Button
           variant="ghost"
@@ -467,6 +484,10 @@ export function EditorRightPanel(props: Props) {
             onInsert={onInsertCitation}
           />
         )}
+        {activeTab === "research" && (
+          <ResearchTab workspaceId={workspaceId} />
+        )}
+        {activeTab === "review" && <ReviewTab text={documentText} />}
       </div>
     </aside>
   );
@@ -1100,6 +1121,377 @@ function ReferencesTab({
     </div>
   );
 }
+
+/**
+ * Research tab — reads workspace research sources directly (not the
+ * formatted citations surface). Shows each source's raw metadata
+ * with an expandable abstract, filtered by a search input. Distinct
+ * from References, which lives on the formatted-citation output.
+ */
+function ResearchTab({
+  workspaceId,
+}: {
+  workspaceId: Id<"workspaces"> | null;
+}) {
+  const sources = useQuery(
+    api.researchSources.listForWorkspace,
+    workspaceId ? { workspaceId } : "skip",
+  );
+  const [filter, setFilter] = useState("");
+  const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const trimmed = filter.trim().toLowerCase();
+  const items = useMemo(() => {
+    if (sources === undefined) return [];
+    if (!trimmed) return sources;
+    return sources.filter((s) => {
+      const hay = [
+        s.title,
+        s.content,
+        s.journal ?? "",
+        s.doi ?? "",
+        ...(s.authors ?? []),
+      ]
+        .join(" ")
+        .toLowerCase();
+      return hay.includes(trimmed);
+    });
+  }, [sources, trimmed]);
+
+  if (!workspaceId) {
+    return (
+      <div className="grid gap-2 p-4 text-xs text-muted-foreground">
+        <p className="font-semibold uppercase tracking-[0.14em]">Research</p>
+        <p className="italic">
+          Move this document into a workspace to browse its research
+          library.
+        </p>
+      </div>
+    );
+  }
+  if (sources === undefined) {
+    return (
+      <div className="grid gap-2 p-4 text-xs text-muted-foreground">
+        <p>Loading research…</p>
+      </div>
+    );
+  }
+  const toggle = (id: string) => {
+    setExpanded((s) => {
+      const next = new Set(s);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+  return (
+    <div className="grid gap-3 p-3">
+      <div className="flex items-center justify-between">
+        <p className="text-xs font-semibold uppercase tracking-[0.14em] text-muted-foreground">
+          Research — {sources.length}
+        </p>
+        <Link
+          href="/dashboard/research"
+          className="text-[11px] text-primary underline-offset-4 hover:underline"
+        >
+          Open library →
+        </Link>
+      </div>
+      <input
+        type="search"
+        value={filter}
+        onChange={(e) => setFilter(e.target.value)}
+        placeholder="Search title / authors / journal / DOI…"
+        className="h-8 rounded-md border border-border bg-background px-2 text-sm outline-none focus:border-primary"
+      />
+      {/* researchSources.listForWorkspace caps at 200 server-side.
+          Surface that so users with larger libraries know why not
+          every source appears — otherwise the sidebar silently
+          truncates. */}
+      {sources.length >= 200 && (
+        <p className="px-1 text-[11px] italic text-muted-foreground">
+          Showing the first 200 sources — open the full library for
+          the complete list.
+        </p>
+      )}
+      {items.length === 0 ? (
+        <p className="p-2 text-xs italic text-muted-foreground">
+          {sources.length === 0
+            ? "No sources yet — upload a PDF or import RIS/BibTeX."
+            : "No matches."}
+        </p>
+      ) : (
+        <ul className="grid gap-2">
+          {items.map((s) => {
+            const isOpen = expanded.has(String(s._id));
+            const authorLine =
+              s.authors && s.authors.length > 0
+                ? s.authors.slice(0, 3).join(", ") +
+                  (s.authors.length > 3 ? " et al." : "")
+                : "";
+            return (
+              <li
+                key={s._id}
+                className="rounded-lg border border-border bg-background p-3"
+              >
+                <button
+                  type="button"
+                  onClick={() => toggle(String(s._id))}
+                  className="grid w-full gap-1 text-left"
+                >
+                  <span className="text-sm font-semibold">{s.title}</span>
+                  <span className="text-[11px] text-muted-foreground">
+                    {[authorLine, s.year, s.journal]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </span>
+                </button>
+                {isOpen && (
+                  <div className="mt-2 grid gap-1 text-xs text-muted-foreground">
+                    {s.content && (
+                      <p className="line-clamp-6 whitespace-pre-wrap">
+                        {s.content}
+                      </p>
+                    )}
+                    {(s.doi || s.url) && (
+                      <p className="text-[11px]">
+                        {s.doi && <span>DOI: {s.doi}</span>}
+                        {s.doi && s.url && <span> · </span>}
+                        {s.url && (
+                          <a
+                            href={s.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="text-primary underline-offset-4 hover:underline"
+                          >
+                            Open source
+                          </a>
+                        )}
+                      </p>
+                    )}
+                  </div>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Review tab — authorship-quality checks distinct from Insights
+ * (which focuses on readability numbers). Surfaces prose issues
+ * users can act on: repeated n-grams, overused words, passive-voice
+ * sentences with a short context snippet.
+ *
+ * All heuristics run client-side against the plain-text extract; no
+ * server round-trip. Trade accuracy for speed — we're a hinter, not
+ * a linter.
+ */
+function ReviewTab({ text }: { text: string }) {
+  const review = useMemo(() => computeReview(text), [text]);
+  if (text.trim().length === 0) {
+    return (
+      <div className="grid gap-2 p-4 text-xs text-muted-foreground">
+        <p className="font-semibold uppercase tracking-[0.14em]">Review</p>
+        <p className="italic">Start writing to see prose-quality hints.</p>
+      </div>
+    );
+  }
+  return (
+    <div className="grid gap-4 p-3">
+      <div>
+        <p className="text-xs font-semibold uppercase tracking-[0.14em] text-muted-foreground">
+          Duplicate phrases
+        </p>
+        {review.duplicates.length === 0 ? (
+          <p className="mt-1 text-xs italic text-muted-foreground">
+            No repeated 3-word phrases detected.
+          </p>
+        ) : (
+          <ul className="mt-1 grid gap-1">
+            {review.duplicates.map((d) => (
+              <li
+                key={d.phrase}
+                className="flex items-center justify-between rounded-md border border-border bg-background px-2 py-1 text-xs"
+              >
+                <span className="italic">“{d.phrase}”</span>
+                <span className="tabular-nums text-muted-foreground">
+                  ×{d.count}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+
+      <div>
+        <p className="text-xs font-semibold uppercase tracking-[0.14em] text-muted-foreground">
+          Overused words
+        </p>
+        {review.overused.length === 0 ? (
+          <p className="mt-1 text-xs italic text-muted-foreground">
+            Vocabulary looks varied.
+          </p>
+        ) : (
+          <ul className="mt-1 flex flex-wrap gap-1">
+            {review.overused.map((w) => (
+              <li
+                key={w.word}
+                className="rounded-full border border-border bg-background px-2 py-0.5 text-xs"
+              >
+                {w.word}{" "}
+                <span className="text-muted-foreground">×{w.count}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+
+      <div>
+        <p className="text-xs font-semibold uppercase tracking-[0.14em] text-muted-foreground">
+          Passive voice
+        </p>
+        {review.passiveSamples.length === 0 ? (
+          <p className="mt-1 text-xs italic text-muted-foreground">
+            No obvious passive-voice hits.
+          </p>
+        ) : (
+          <ul className="mt-1 grid gap-1">
+            {review.passiveSamples.map((s, i) => (
+              <li
+                key={i}
+                className="rounded-md border border-border bg-background px-2 py-1 text-xs italic text-muted-foreground"
+              >
+                “{s}”
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </div>
+  );
+}
+
+type ReviewReport = {
+  duplicates: { phrase: string; count: number }[];
+  overused: { word: string; count: number }[];
+  passiveSamples: string[];
+};
+
+// Common English stop words — excluded from overused-word detection
+// so "the / of / and" don't dominate every list.
+const STOP_WORDS = new Set([
+  "the", "a", "an", "and", "or", "but", "of", "in", "on", "at",
+  "to", "for", "with", "by", "from", "as", "is", "are", "was",
+  "were", "be", "been", "being", "have", "has", "had", "do", "does",
+  "did", "will", "would", "should", "could", "may", "might", "must",
+  "this", "that", "these", "those", "it", "its", "they", "them",
+  "their", "there", "here", "then", "than", "so", "if", "not", "no",
+  "yes", "you", "your", "we", "our", "us", "i", "me", "my", "he",
+  "him", "his", "she", "her", "hers", "one", "two", "some", "any",
+  "all", "each", "every", "such", "same", "other", "which", "who",
+  "what", "where", "when", "why", "how",
+]);
+
+function computeReview(text: string): ReviewReport {
+  const trimmed = text.trim();
+  if (trimmed.length === 0) {
+    return { duplicates: [], overused: [], passiveSamples: [] };
+  }
+
+  // Word tokenisation — lowercase, strip punctuation but keep
+  // digits so numeric tokens ("2024", "50%") contribute to
+  // `words.length` (the overused-word threshold divides by this).
+  const words = trimmed
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s]/gu, " ")
+    .split(/\s+/)
+    .filter(Boolean);
+
+  // Duplicate 3-grams. Skip windows whose middle-word is a stop
+  // word so "one of the" / "in front of" don't dominate.
+  const ngramCounts = new Map<string, number>();
+  for (let i = 0; i + 2 < words.length; i++) {
+    if (STOP_WORDS.has(words[i]) || STOP_WORDS.has(words[i + 2])) continue;
+    const ng = `${words[i]} ${words[i + 1]} ${words[i + 2]}`;
+    ngramCounts.set(ng, (ngramCounts.get(ng) ?? 0) + 1);
+  }
+  const duplicates = Array.from(ngramCounts.entries())
+    .filter(([, count]) => count >= 2)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 10)
+    .map(([phrase, count]) => ({ phrase, count }));
+
+  // Overused single words (length ≥ 4, not stopword). Threshold
+  // scales with doc length so a 200-word document doesn't flag
+  // "however × 3."
+  const wordCounts = new Map<string, number>();
+  for (const w of words) {
+    if (w.length < 4 || STOP_WORDS.has(w)) continue;
+    wordCounts.set(w, (wordCounts.get(w) ?? 0) + 1);
+  }
+  const threshold = Math.max(3, Math.floor(words.length / 200));
+  const overused = Array.from(wordCounts.entries())
+    .filter(([, count]) => count >= threshold)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 12)
+    .map(([word, count]) => ({ word, count }));
+
+  // Passive-voice sample sentences — same shape as the Insights
+  // regex, but we dedupe the samples (the same sentence pasted
+  // twice would otherwise appear twice) and filter -ed/-en words
+  // that aren't verbs (avoid "children were seven" false matches).
+  const sentences = trimmed.split(/[.!?]+(?:\s|$)/).filter(Boolean);
+  const passiveRx =
+    /\b(am|is|are|was|were|be|been|being)\s+((\S+)\s+){0,2}(\S+(ed|en))\b/i;
+  const passiveSamples: string[] = [];
+  const seenSamples = new Set<string>();
+  for (const s of sentences) {
+    if (passiveSamples.length >= 5) break;
+    const m = s.match(passiveRx);
+    if (!m) continue;
+    const participleCandidate = (m[4] ?? "").toLowerCase();
+    if (PASSIVE_FALSE_POSITIVES.has(participleCandidate)) continue;
+    const clean = s.trim();
+    const key = clean.toLowerCase();
+    if (seenSamples.has(key)) continue;
+    seenSamples.add(key);
+    passiveSamples.push(
+      clean.length > 160 ? `${clean.slice(0, 157)}…` : clean,
+    );
+  }
+
+  return { duplicates, overused, passiveSamples };
+}
+
+/**
+ * Common English words ending in -ed/-en that AREN'T past
+ * participles — the passive-voice regex would flag "were seven"
+ * or "is often" as passive without this list.
+ */
+const PASSIVE_FALSE_POSITIVES = new Set<string>([
+  "seven",
+  "eleven",
+  "twelve",
+  "ten",
+  "even",
+  "often",
+  "seen",
+  "open",
+  "children",
+  "given",
+  "olden",
+  "golden",
+  "wooden",
+  "sudden",
+  "hidden",
+  "garden",
+  "linen",
+  "listen",
+  "chosen",
+]);
 
 function formatDuration(minutes: number): string {
   if (minutes < 1) {
