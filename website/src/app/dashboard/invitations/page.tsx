@@ -1,0 +1,159 @@
+"use client";
+
+import { api } from "@convex/_generated/api";
+import type { Id } from "@convex/_generated/dataModel";
+import { useMutation, useQuery } from "convex/react";
+import { Check, Loader2, MailQuestion, X } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { useState } from "react";
+import { toast } from "sonner";
+import { Button } from "@/components/ui/button";
+import { useUIStore } from "@/stores/ui";
+
+/**
+ * Invitee-facing landing page. Lists every pending workspace
+ * invitation for the signed-in user's email and lets them accept
+ * (join the workspace, drop the invite) or decline (drop the invite
+ * silently). Accepting also flips the sidebar's active workspace to
+ * the newly-joined one so the next click lands in the right place.
+ */
+
+const ROLE_COPY: Record<"viewer" | "editor" | "admin", string> = {
+  viewer: "read-only access",
+  editor: "can create and edit documents",
+  admin: "full control including inviting others",
+};
+
+// Wall-clock reads have to happen outside the render body — the
+// react-hooks purity rule flags `Date.now()` inside components. This
+// helper keeps the impurity contained; refreshing after the invite
+// expires is fine since the mutation is server-authoritative anyway.
+function daysUntil(ts: number): number {
+  return Math.max(
+    0,
+    Math.round((ts - Date.now()) / (24 * 60 * 60 * 1000)),
+  );
+}
+
+export default function InvitationsPage() {
+  const invites = useQuery(api.workspaceInvitations.listMine, {});
+  const accept = useMutation(api.workspaceInvitations.accept);
+  const decline = useMutation(api.workspaceInvitations.decline);
+  const setActiveWorkspaceId = useUIStore((s) => s.setActiveWorkspaceId);
+  const router = useRouter();
+  const [busyId, setBusyId] = useState<Id<"workspaceInvitations"> | null>(null);
+
+  const onAccept = async (invitationId: Id<"workspaceInvitations">) => {
+    setBusyId(invitationId);
+    try {
+      const workspaceId = await accept({ invitationId });
+      setActiveWorkspaceId(workspaceId);
+      toast.success("Joined workspace.");
+      router.push("/dashboard/workspace");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Accept failed.");
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const onDecline = async (invitationId: Id<"workspaceInvitations">) => {
+    if (!window.confirm("Decline this invitation?")) return;
+    setBusyId(invitationId);
+    try {
+      await decline({ invitationId });
+      toast.success("Invitation declined.");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Decline failed.");
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  return (
+    <div className="mx-auto max-w-3xl px-5 py-8 sm:px-8">
+      <header>
+        <p className="text-xs font-semibold uppercase tracking-[0.24em] text-primary">
+          Invitations
+        </p>
+        <h1 className="mt-3 text-3xl font-semibold tracking-tight sm:text-4xl">
+          Pending invitations
+        </h1>
+        <p className="mt-2 text-sm text-muted-foreground">
+          Workspace admins send invitations to your email. Accepting
+          adds you as a member with the role they picked.
+        </p>
+      </header>
+
+      <div className="mt-8">
+        {invites === undefined ? (
+          <div className="flex items-center gap-2 rounded-2xl border border-border bg-card p-6 text-sm text-muted-foreground">
+            <Loader2 className="size-4 animate-spin" /> Loading invitations…
+          </div>
+        ) : invites.length === 0 ? (
+          <div className="rounded-2xl border border-dashed border-border bg-background p-10 text-center">
+            <MailQuestion className="mx-auto size-8 text-muted-foreground" />
+            <p className="mt-4 font-semibold">No pending invitations</p>
+            <p className="mt-2 text-sm text-muted-foreground">
+              You&apos;ll see workspace invites here as soon as an admin
+              sends one to your email.
+            </p>
+          </div>
+        ) : (
+          <ul className="grid gap-3">
+            {invites.map((inv) => {
+              const expiresIn = daysUntil(inv.expiresAt);
+              const busy = busyId === inv._id;
+              return (
+                <li
+                  key={inv._id}
+                  className="rounded-2xl border border-border bg-card p-5"
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-4">
+                    <div className="min-w-0">
+                      <p className="text-base font-semibold text-foreground">
+                        {inv.workspaceName ?? "Unnamed workspace"}
+                      </p>
+                      <p className="mt-1 text-xs text-muted-foreground">
+                        Invited as <strong>{inv.role}</strong> —{" "}
+                        {ROLE_COPY[inv.role]}
+                        {inv.invitedByName ? ` · from ${inv.invitedByName}` : ""}
+                      </p>
+                      <p className="mt-1 text-[11px] text-muted-foreground">
+                        Expires in {expiresIn} day
+                        {expiresIn === 1 ? "" : "s"}
+                      </p>
+                    </div>
+                    <div className="flex gap-2">
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={busy}
+                        onClick={() => void onDecline(inv._id)}
+                      >
+                        <X className="size-4" />
+                        Decline
+                      </Button>
+                      <Button
+                        size="sm"
+                        disabled={busy}
+                        onClick={() => void onAccept(inv._id)}
+                      >
+                        {busy ? (
+                          <Loader2 className="size-4 animate-spin" />
+                        ) : (
+                          <Check className="size-4" />
+                        )}
+                        Accept
+                      </Button>
+                    </div>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </div>
+    </div>
+  );
+}

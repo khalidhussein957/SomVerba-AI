@@ -3,6 +3,7 @@
 import { api } from "@convex/_generated/api";
 import { useMutation } from "convex/react";
 import { useEffect, type ReactNode } from "react";
+import { InvitationsBadge } from "@/components/dashboard/invitations-badge";
 import { AppSidebar } from "@/components/nav/app-sidebar";
 import { Separator } from "@/components/ui/separator";
 import {
@@ -62,6 +63,11 @@ export function AppShell({ children, section }: Props) {
             <span className="text-xs font-semibold uppercase tracking-[0.14em] text-muted-foreground">
               {section === "admin" ? "Admin" : "Workspace"}
             </span>
+            {section === "user" && (
+              <div className="ml-auto">
+                <InvitationsBadge />
+              </div>
+            )}
           </header>
         )}
         <div

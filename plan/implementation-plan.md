@@ -896,26 +896,42 @@ insertion inline (still routed through the citations page).
 
 ## Phase 9: Collaboration and Organizations
 
-- [] Shared documents
-- [] Comments
-- [] Mentions
-- [] Real-time presence
-- [] Real-time collaboration
-- [] Activity history
-- [] Document permissions
-- [] Organization workspaces
-- [] Team members
-- [] Team roles
-- [] Team invitations
-- [] Shared AI usage
-- [] Team analytics
-- [] Centralized billing
-- [] University workspaces
-- [] Faculty management
-- [] Student management
-- [] Supervisor access
-- [] Assignment workspaces
-- [] Institutional analytics
+Shared documents / comments / mentions / activity history / document
+permissions / organization workspaces / team members / team roles /
+shared AI usage all landed across Phases 6.x → 7.x (workspaces +
+membership tables, comment threads with `@mention` support, notifications
+inbox, per-workspace AI usage aggregation, viewer/editor/admin roles).
+This phase covers the two collaboration features that weren't yet
+shipped and the remaining institutional-tier scope.
+
+### Phase 9.1 — Team invitations + team analytics (COMPLETE)
+
+- [x] `workspaceInvitations` table + CRUD (`convex/workspaceInvitations.ts`)
+      — admin `invite` (upserts on workspace+email, 30-day TTL),
+      `revoke`, invitee `listMine` / `accept` / `decline`, plus
+      `listForWorkspace` for the settings picker.
+- [x] Team analytics query (`convex/teamAnalytics.ts`) — per-workspace,
+      per-member monthly rollup covering docsAuthored, aiRequests
+      (small + large tiers), commentsPosted, mentionsReceived, with
+      row + workspace-total shapes. Viewer+ access; bounded reads.
+- [x] Invitation UI — admin invite form now falls back from
+      direct-add to pending invite when the target email has no
+      account yet; workspace settings page lists pending invites with
+      revoke; `/dashboard/invitations` for invitees to accept/decline;
+      header `MailPlus` badge shows pending count.
+- [x] `/dashboard/team` — sortable per-member table with workspace
+      totals row, tied to the sidebar's active workspace.
+
+### Still deferred (needs its own batch — order roughly by dependency)
+
+- [ ] Real-time presence — remote caret + selection highlights. Blocked
+      on Phase 11 (Yjs sync layer).
+- [ ] Real-time collaboration — see Phase 11.
+- [ ] Centralized billing — per-workspace subscription + seat count
+      instead of per-user. Needs a Stripe workspace-plan model.
+- [ ] University workspaces — institutional-tier scope: faculty /
+      student / supervisor role hierarchies, assignment workspaces,
+      institutional analytics.
 
 ## Phase 10: Advanced Intelligence
 

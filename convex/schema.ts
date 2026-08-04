@@ -208,6 +208,30 @@ export default defineSchema({
     .index("by_user", ["userId"])
     .index("by_workspace_and_user", ["workspaceId", "userId"]),
 
+  // Outstanding invitations to a workspace. Rows are consumed by
+  // `acceptInvitation` (moves to `workspaceMembers`) or discarded
+  // by `declineInvitation` / `revokeInvitation` / TTL expiry. Email
+  // is stored lowercased so lookups are case-insensitive.
+  workspaceInvitations: defineTable({
+    workspaceId: v.id("workspaces"),
+    email: v.string(),
+    role: v.union(
+      v.literal("viewer"),
+      v.literal("editor"),
+      v.literal("admin"),
+    ),
+    invitedBy: v.id("users"),
+    createdAt: v.number(),
+    /** UTC ms after which the invitation is invalid. Server checks
+     *  on accept; the UI hides expired rows. */
+    expiresAt: v.number(),
+  })
+    .index("by_workspace", ["workspaceId"])
+    .index("by_email", ["email"])
+    // Prevent duplicate outstanding invitations for the same
+    // (workspace, email) — enforced by the mutation.
+    .index("by_workspace_and_email", ["workspaceId", "email"]),
+
   // Per-user AI personalisation. Feeds every rewrite + chat request
   // with the user's role, academic level, preferred tone, document
   // type, and free-form custom instructions. Optional across the

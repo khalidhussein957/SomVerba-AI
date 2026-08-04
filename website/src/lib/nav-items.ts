@@ -16,6 +16,7 @@ import {
   Settings,
   ShieldAlert,
   Sparkles,
+  UsersRound,
   Users,
   Wallet,
 } from "lucide-react";
@@ -44,6 +45,7 @@ export const userNavGroups: NavGroup[] = [
       { href: "/dashboard/workspace", label: "Writing", icon: Sparkles },
       { href: "/dashboard/projects", label: "Projects", icon: FolderKanban },
       { href: "/dashboard/documents", label: "Documents", icon: FileText },
+      { href: "/dashboard/team", label: "Team", icon: UsersRound },
       { href: "/dashboard/ai-assistant", label: "AI Assistant", icon: Bot },
     ],
   },
