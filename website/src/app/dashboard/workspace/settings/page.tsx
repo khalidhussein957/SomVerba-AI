@@ -147,6 +147,12 @@ function WorkspaceAdmin({
   const members = useQuery(api.workspaces.listMembers, {
     workspaceId: workspace._id,
   });
+  // Phase 9.2: seat summary drives the "X of Y seats" banner and
+  // disables the invite input when the workspace is full so admins
+  // don't hit the server-side seat cap after a round-trip.
+  const billing = useQuery(api.workspaceBilling.forWorkspace, {
+    workspaceId: workspace._id,
+  });
   const invite = useMutation(api.workspaces.inviteByEmail);
   const invitePending = useMutation(api.workspaceInvitations.invite);
   const revokeInvitation = useMutation(api.workspaceInvitations.revoke);
@@ -314,20 +320,52 @@ function WorkspaceAdmin({
 
       {canManage && (
         <div className="rounded-2xl border border-border bg-card p-5">
-          <p className="text-sm font-semibold text-foreground">
-            Invite by email
-          </p>
-          <p className="mt-1 text-xs text-muted-foreground">
-            Members with a SomVerba account are added instantly.
-            New emails get a pending invitation they can accept after
-            signing up (valid for 30 days).
-          </p>
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <p className="text-sm font-semibold text-foreground">
+                Invite by email
+              </p>
+              <p className="mt-1 text-xs text-muted-foreground">
+                Members with a SomVerba account are added instantly.
+                New emails get a pending invitation they can accept
+                after signing up (valid for 30 days).
+              </p>
+            </div>
+            {billing && (
+              <a
+                href="/dashboard/workspace/billing"
+                className={
+                  billing.seatsInUse >= billing.seatLimit
+                    ? "rounded-full bg-destructive/10 px-3 py-1 text-[11px] font-medium text-destructive hover:bg-destructive/15"
+                    : "rounded-full bg-muted px-3 py-1 text-[11px] font-medium text-muted-foreground hover:bg-muted/70"
+                }
+              >
+                {billing.seatsInUse} / {billing.seatLimit} seats
+              </a>
+            )}
+          </div>
+          {billing && billing.seatsInUse >= billing.seatLimit && (
+            <p className="mt-3 rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive">
+              Seat limit reached.{" "}
+              <a
+                href="/dashboard/workspace/billing"
+                className="font-medium underline underline-offset-4"
+              >
+                Upgrade the plan
+              </a>{" "}
+              or remove a member to invite more.
+            </p>
+          )}
           <div className="mt-4 grid gap-3 sm:grid-cols-[1fr_auto_auto]">
             <Input
               type="email"
               value={inviteEmail}
               onChange={(e) => setInviteEmail(e.target.value)}
               placeholder="teammate@example.com"
+              disabled={
+                billing !== undefined &&
+                billing.seatsInUse >= billing.seatLimit
+              }
               onKeyDown={(e) => {
                 if (e.key === "Enter") void onInvite();
               }}
@@ -341,7 +379,14 @@ function WorkspaceAdmin({
               <option value="editor">Editor</option>
               <option value="admin">Admin</option>
             </select>
-            <Button onClick={() => void onInvite()} disabled={inviting}>
+            <Button
+              onClick={() => void onInvite()}
+              disabled={
+                inviting ||
+                (billing !== undefined &&
+                  billing.seatsInUse >= billing.seatLimit)
+              }
+            >
               {inviting && <Loader2 className="size-4 animate-spin" />}
               Invite
             </Button>

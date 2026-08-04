@@ -65,6 +65,18 @@ export default defineSchema({
     // plan is free / doesn't need checkout.
     snapPriceIdMonthly: v.optional(v.string()),
     snapPriceIdYearly: v.optional(v.string()),
+
+    // Workspace-billing fields (Phase 9.2). `includedSeats` is the
+    // seat count the base price covers; the invite path refuses to
+    // add a member beyond this cap unless the plan also has a
+    // per-seat surcharge configured. Free / personal plans leave
+    // `includedSeats` unset and are treated as 1-seat for the seat
+    // check. `isTeamPlan` opts a plan in to the workspace plan
+    // picker so admins don't see per-user plans (pro/academic).
+    includedSeats: v.optional(v.number()),
+    perSeatMonthlyCents: v.optional(v.number()),
+    perSeatYearlyCents: v.optional(v.number()),
+    isTeamPlan: v.optional(v.boolean()),
   }).index("by_key", ["key"]),
 
   // Which plan a user is on + full SNAP subscription state. Absence of
@@ -103,6 +115,42 @@ export default defineSchema({
     .index("by_snap_subscription", ["snapSubscriptionId"])
     .index("by_snap_customer", ["snapCustomerId"]),
 
+  // Team-plan subscription for a workspace. Parallel to
+  // `userSubscriptions` but keyed on `workspaceId` — an admin
+  // subscribing their team stores the SNAP linkage here, and the
+  // webhook routes events with `metadata.workspaceId` into this
+  // table. Absence of a row = the workspace is on the implicit free
+  // tier (1 seat / whatever the free plan allows). `seatCount` is
+  // the number of paid seats — capped at the plan's `includedSeats`
+  // when no per-seat surcharge is configured.
+  workspaceSubscriptions: defineTable({
+    workspaceId: v.id("workspaces"),
+    planKey: v.string(),
+    since: v.number(),
+    seatCount: v.number(),
+    snapCustomerId: v.optional(v.string()),
+    snapSubscriptionId: v.optional(v.string()),
+    status: v.optional(
+      v.union(
+        v.literal("incomplete"),
+        v.literal("incomplete_expired"),
+        v.literal("trialing"),
+        v.literal("active"),
+        v.literal("past_due"),
+        v.literal("canceled"),
+      ),
+    ),
+    interval: v.optional(v.union(v.literal("month"), v.literal("year"))),
+    currentPeriodEnd: v.optional(v.number()),
+    cancelAtPeriodEnd: v.optional(v.boolean()),
+    trialEndsAt: v.optional(v.number()),
+    latestInvoiceId: v.optional(v.string()),
+    latestInvoiceUrl: v.optional(v.string()),
+  })
+    .index("by_workspace", ["workspaceId"])
+    .index("by_snap_subscription", ["snapSubscriptionId"])
+    .index("by_snap_customer", ["snapCustomerId"]),
+
   // Every processed SNAP webhook lands here for audit + idempotency.
   // The unique constraint on `snapEventId` is enforced in application
   // code by looking the id up on `by_event` before processing.
@@ -111,6 +159,9 @@ export default defineSchema({
     type: v.string(),
     livemode: v.boolean(),
     userId: v.optional(v.id("users")),
+    // Set (in place of userId) when the event was resolved to a
+    // workspace subscription via `metadata.workspaceId`. Phase 9.2.
+    workspaceId: v.optional(v.id("workspaces")),
     payload: v.string(), // JSON string
     receivedAt: v.number(),
     processedAt: v.optional(v.number()),
@@ -118,6 +169,7 @@ export default defineSchema({
   })
     .index("by_event", ["snapEventId"])
     .index("by_user_and_time", ["userId", "receivedAt"])
+    .index("by_workspace_and_time", ["workspaceId", "receivedAt"])
     .index("by_type", ["type"]),
 
   // Invoice snapshots pushed in by the webhook. Retained separately
@@ -125,6 +177,11 @@ export default defineSchema({
   // is a plain query rather than a scan across event payloads.
   invoices: defineTable({
     userId: v.id("users"),
+    // Set alongside `userId` when the invoice belongs to a workspace
+    // subscription — the webhook records both so a single invoice
+    // row can be listed on the personal dashboard OR the workspace
+    // billing page depending on which query is asking. Phase 9.2.
+    workspaceId: v.optional(v.id("workspaces")),
     snapInvoiceId: v.string(),
     snapSubscriptionId: v.optional(v.string()),
     amountCents: v.number(),
@@ -142,6 +199,7 @@ export default defineSchema({
     updatedAt: v.number(),
   })
     .index("by_user_and_updated", ["userId", "updatedAt"])
+    .index("by_workspace_and_updated", ["workspaceId", "updatedAt"])
     .index("by_snap_invoice", ["snapInvoiceId"]),
 
   // Monthly usage counters per user, per tier. O(1) lookup by (user, month).

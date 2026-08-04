@@ -63,6 +63,7 @@ import type * as researchSources from "../researchSources.js";
 import type * as teamAnalytics from "../teamAnalytics.js";
 import type * as users from "../users.js";
 import type * as versions from "../versions.js";
+import type * as workspaceBilling from "../workspaceBilling.js";
 import type * as workspaceInvitations from "../workspaceInvitations.js";
 import type * as workspaces from "../workspaces.js";
 import type * as writingProfile from "../writingProfile.js";
@@ -129,6 +130,7 @@ declare const fullApi: ApiFromModules<{
   teamAnalytics: typeof teamAnalytics;
   users: typeof users;
   versions: typeof versions;
+  workspaceBilling: typeof workspaceBilling;
   workspaceInvitations: typeof workspaceInvitations;
   workspaces: typeof workspaces;
   writingProfile: typeof writingProfile;

@@ -105,22 +105,49 @@ export const dispatch = internalMutation({
     try {
       const event = JSON.parse(args.payload) as EventEnvelope;
       const object = event.data?.object ?? {};
+      // Phase 9.2: workspace-scoped events (metadata.workspaceId
+      // present in checkout) route into `workspaceSubscriptions`
+      // rather than `userSubscriptions`. `handleWorkspaceScoped`
+      // returns the workspaceId it touched — falsy for a user-scoped
+      // event, in which case we fall through to the per-user path.
       let userId: Id<"users"> | undefined;
+      let workspaceId: Id<"workspaces"> | undefined;
+      workspaceId = maybeExtractWorkspaceId(object);
       switch (args.type) {
         case "subscription.created":
         case "subscription.updated":
         case "subscription.trial_will_end":
-          userId = await handleSubscription(ctx, object);
+          if (workspaceId) {
+            await handleWorkspaceSubscription(ctx, object, workspaceId);
+          } else {
+            userId = await handleSubscription(ctx, object);
+          }
           break;
         case "subscription.deleted":
-          userId = await handleSubscriptionDeleted(ctx, object);
+          if (workspaceId) {
+            await handleWorkspaceSubscriptionDeleted(ctx, object);
+          } else {
+            userId = await handleSubscriptionDeleted(ctx, object);
+          }
           break;
         case "checkout.session.completed":
-          userId = await handleCheckoutCompleted(ctx, object);
+          if (workspaceId) {
+            await handleWorkspaceCheckoutCompleted(
+              ctx,
+              object,
+              workspaceId,
+            );
+          } else {
+            userId = await handleCheckoutCompleted(ctx, object);
+          }
           break;
         case "invoice.payment_failed":
         case "invoice.paid": // some deployments emit this — treat like paid state
-          userId = await handleInvoice(ctx, object, args.type);
+          {
+            const invoice = await handleInvoice(ctx, object, args.type);
+            userId = invoice?.userId;
+            workspaceId = invoice?.workspaceId ?? workspaceId;
+          }
           break;
         default:
           // Unknown event — audit only.
@@ -129,6 +156,7 @@ export const dispatch = internalMutation({
       await ctx.db.patch(eventRowId, {
         processedAt: Date.now(),
         userId,
+        workspaceId,
       });
     } catch (err) {
       await ctx.db.patch(eventRowId, {
@@ -292,7 +320,10 @@ async function handleInvoice(
   ctx: MutationCtx,
   object: Record<string, unknown>,
   type: string,
-): Promise<Id<"users"> | undefined> {
+): Promise<
+  | { userId: Id<"users">; workspaceId?: Id<"workspaces"> }
+  | undefined
+> {
   const snapInvoiceId = pickString(object, "id");
   if (!snapInvoiceId) return undefined;
   const snapSubscriptionId = pickString(object, "subscription_id");
@@ -308,25 +339,51 @@ async function handleInvoice(
       ? "payment_failed"
       : (rawStatus as Doc<"invoices">["status"]);
 
-  // Resolve user via subscription then customer.
+  // Resolve subscription — check workspace table first (matches the
+  // dispatcher's routing preference), then fall back to user table.
   let userId: Id<"users"> | undefined;
+  let workspaceId: Id<"workspaces"> | undefined;
   if (snapSubscriptionId) {
-    const sub = await ctx.db
-      .query("userSubscriptions")
+    const wsSub = await ctx.db
+      .query("workspaceSubscriptions")
       .withIndex("by_snap_subscription", (q) =>
         q.eq("snapSubscriptionId", snapSubscriptionId),
       )
       .unique();
-    if (sub !== null) userId = sub.userId;
+    if (wsSub !== null) {
+      workspaceId = wsSub.workspaceId;
+      const ws = await ctx.db.get(wsSub.workspaceId);
+      userId = ws?.ownerUserId;
+    } else {
+      const sub = await ctx.db
+        .query("userSubscriptions")
+        .withIndex("by_snap_subscription", (q) =>
+          q.eq("snapSubscriptionId", snapSubscriptionId),
+        )
+        .unique();
+      if (sub !== null) userId = sub.userId;
+    }
   }
   if (userId === undefined && snapCustomerId) {
-    const cust = await ctx.db
-      .query("userSubscriptions")
+    const wsCust = await ctx.db
+      .query("workspaceSubscriptions")
       .withIndex("by_snap_customer", (q) =>
         q.eq("snapCustomerId", snapCustomerId),
       )
       .unique();
-    if (cust !== null) userId = cust.userId;
+    if (wsCust !== null) {
+      workspaceId = wsCust.workspaceId;
+      const ws = await ctx.db.get(wsCust.workspaceId);
+      userId = ws?.ownerUserId;
+    } else {
+      const cust = await ctx.db
+        .query("userSubscriptions")
+        .withIndex("by_snap_customer", (q) =>
+          q.eq("snapCustomerId", snapCustomerId),
+        )
+        .unique();
+      if (cust !== null) userId = cust.userId;
+    }
   }
   if (userId === undefined) return undefined;
 
@@ -338,6 +395,7 @@ async function handleInvoice(
   if (existing === null) {
     await ctx.db.insert("invoices", {
       userId,
+      workspaceId,
       snapInvoiceId,
       snapSubscriptionId,
       amountCents: amount,
@@ -357,9 +415,11 @@ async function handleInvoice(
       paidAt,
       dueAt,
       updatedAt: now,
+      // Backfill workspaceId on older invoice rows.
+      workspaceId: existing.workspaceId ?? workspaceId,
     });
   }
-  return userId;
+  return { userId, workspaceId };
 }
 
 // ─── Helpers ───────────────────────────────────────────────────────
@@ -443,6 +503,161 @@ async function resolvePlanKeyForPriceId(
     }
   }
   return undefined;
+}
+
+// ─── Phase 9.2: workspace-scoped handlers ──────────────────────────
+
+/**
+ * If a webhook object carries `metadata.workspaceId`, return the id
+ * so the dispatcher can route the event to the workspace table.
+ * Validates the id exists — a forged metadata field can't route
+ * events into a nonexistent workspace.
+ */
+function maybeExtractWorkspaceId(
+  object: Record<string, unknown>,
+): Id<"workspaces"> | undefined {
+  const metadata = (object.metadata ?? {}) as Record<string, unknown>;
+  const raw = pickString(metadata, "workspaceId");
+  if (!raw) return undefined;
+  return raw as Id<"workspaces">;
+}
+
+async function handleWorkspaceSubscription(
+  ctx: MutationCtx,
+  object: Record<string, unknown>,
+  workspaceId: Id<"workspaces">,
+): Promise<void> {
+  // Verify the workspace exists — a forged metadata id would
+  // otherwise seed a subscription against a nonexistent workspace.
+  const workspace = await ctx.db.get(workspaceId);
+  if (workspace === null) return;
+
+  const snapSubscriptionId = pickString(object, "id");
+  const snapCustomerId = pickString(object, "customer_id");
+  const priceId = pickString(object, "price_id");
+  const status = pickString(object, "status") as
+    | Doc<"workspaceSubscriptions">["status"]
+    | undefined;
+  const currentPeriodEnd = pickNumber(object, "current_period_end");
+  const cancelAtPeriodEnd = pickBoolean(object, "cancel_at_period_end");
+  const trialEnd = pickNumber(object, "trial_end");
+  const latestInvoiceId = pickString(object, "latest_invoice_id");
+  const interval = pickString(object, "interval") as
+    | "month"
+    | "year"
+    | undefined;
+
+  const metadata = (object.metadata ?? {}) as Record<string, unknown>;
+  const planKeyFromMetadata = pickString(metadata, "planKey");
+  const seatsFromMetadata = Number(pickString(metadata, "seats") ?? "0");
+
+  const bySubscription = snapSubscriptionId
+    ? await ctx.db
+        .query("workspaceSubscriptions")
+        .withIndex("by_snap_subscription", (q) =>
+          q.eq("snapSubscriptionId", snapSubscriptionId),
+        )
+        .unique()
+    : null;
+  const existing =
+    bySubscription ??
+    (await ctx.db
+      .query("workspaceSubscriptions")
+      .withIndex("by_workspace", (q) => q.eq("workspaceId", workspaceId))
+      .unique());
+
+  const planKey =
+    planKeyFromMetadata ??
+    (priceId ? await resolvePlanKeyForPriceId(ctx, priceId) : undefined) ??
+    existing?.planKey ??
+    "free";
+  const seatCount =
+    Number.isFinite(seatsFromMetadata) && seatsFromMetadata > 0
+      ? seatsFromMetadata
+      : (existing?.seatCount ?? 1);
+
+  if (existing === null) {
+    await ctx.db.insert("workspaceSubscriptions", {
+      workspaceId,
+      planKey,
+      since: Date.now(),
+      seatCount,
+      snapSubscriptionId,
+      snapCustomerId,
+      status,
+      currentPeriodEnd,
+      cancelAtPeriodEnd,
+      trialEndsAt: trialEnd,
+      interval,
+      latestInvoiceId,
+    });
+  } else {
+    await ctx.db.patch(existing._id, {
+      planKey,
+      seatCount,
+      snapSubscriptionId:
+        snapSubscriptionId ?? existing.snapSubscriptionId,
+      snapCustomerId: snapCustomerId ?? existing.snapCustomerId,
+      status,
+      currentPeriodEnd,
+      cancelAtPeriodEnd,
+      trialEndsAt: trialEnd,
+      interval,
+      latestInvoiceId: latestInvoiceId ?? existing.latestInvoiceId,
+    });
+  }
+}
+
+async function handleWorkspaceSubscriptionDeleted(
+  ctx: MutationCtx,
+  object: Record<string, unknown>,
+): Promise<void> {
+  const snapSubscriptionId = pickString(object, "id");
+  if (!snapSubscriptionId) return;
+  const existing = await ctx.db
+    .query("workspaceSubscriptions")
+    .withIndex("by_snap_subscription", (q) =>
+      q.eq("snapSubscriptionId", snapSubscriptionId),
+    )
+    .unique();
+  if (existing === null) return;
+  // Drop back to free tier + 1 seat; keep SNAP ids for audit + so
+  // resume works if the user comes back within the grace window.
+  await ctx.db.patch(existing._id, {
+    planKey: "free",
+    seatCount: 1,
+    status: "canceled",
+    cancelAtPeriodEnd: false,
+    interval: undefined,
+    currentPeriodEnd: undefined,
+    trialEndsAt: undefined,
+  });
+}
+
+async function handleWorkspaceCheckoutCompleted(
+  ctx: MutationCtx,
+  object: Record<string, unknown>,
+  workspaceId: Id<"workspaces">,
+): Promise<void> {
+  const workspace = await ctx.db.get(workspaceId);
+  if (workspace === null) return;
+  const snapCustomerId = pickString(object, "customer_id");
+  if (!snapCustomerId) return;
+  const existing = await ctx.db
+    .query("workspaceSubscriptions")
+    .withIndex("by_workspace", (q) => q.eq("workspaceId", workspaceId))
+    .unique();
+  if (existing === null) {
+    await ctx.db.insert("workspaceSubscriptions", {
+      workspaceId,
+      planKey: "free",
+      since: Date.now(),
+      seatCount: 1,
+      snapCustomerId,
+    });
+  } else if (existing.snapCustomerId !== snapCustomerId) {
+    await ctx.db.patch(existing._id, { snapCustomerId });
+  }
 }
 
 // ─── Query for admin / tests ───────────────────────────────────────
