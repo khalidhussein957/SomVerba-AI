@@ -74,7 +74,11 @@ export async function buildContextPreamble(
     }
   }
 
-  // 2. Workspace-level system prompt (project-wide instructions).
+  // 2. Organization + workspace-level system prompts. Org prompt
+  //    stacks BEFORE the workspace prompt so a university's honor
+  //    code / house style takes priority over per-workspace tweaks
+  //    (workspace admins can add on top but can't fully override
+  //    the institution). Both capped at 2000 chars server-side.
   let workspaceId = opts.workspaceId;
   if (workspaceId === undefined && opts.documentId !== undefined) {
     const doc = await ctx.db.get(opts.documentId);
@@ -82,6 +86,12 @@ export async function buildContextPreamble(
   }
   if (workspaceId !== undefined) {
     const ws = await ctx.db.get(workspaceId);
+    if (ws?.organizationId !== undefined) {
+      const org = await ctx.db.get(ws.organizationId);
+      if (org?.systemPrompt) {
+        parts.push(`Organization instructions:\n${org.systemPrompt}`);
+      }
+    }
     if (ws?.systemPrompt) {
       parts.push(`Workspace instructions:\n${ws.systemPrompt}`);
     }

@@ -65,6 +65,18 @@ export default defineSchema({
     // plan is free / doesn't need checkout.
     snapPriceIdMonthly: v.optional(v.string()),
     snapPriceIdYearly: v.optional(v.string()),
+
+    // Workspace-billing fields (Phase 9.2). `includedSeats` is the
+    // seat count the base price covers; the invite path refuses to
+    // add a member beyond this cap unless the plan also has a
+    // per-seat surcharge configured. Free / personal plans leave
+    // `includedSeats` unset and are treated as 1-seat for the seat
+    // check. `isTeamPlan` opts a plan in to the workspace plan
+    // picker so admins don't see per-user plans (pro/academic).
+    includedSeats: v.optional(v.number()),
+    perSeatMonthlyCents: v.optional(v.number()),
+    perSeatYearlyCents: v.optional(v.number()),
+    isTeamPlan: v.optional(v.boolean()),
   }).index("by_key", ["key"]),
 
   // Which plan a user is on + full SNAP subscription state. Absence of
@@ -103,6 +115,42 @@ export default defineSchema({
     .index("by_snap_subscription", ["snapSubscriptionId"])
     .index("by_snap_customer", ["snapCustomerId"]),
 
+  // Team-plan subscription for a workspace. Parallel to
+  // `userSubscriptions` but keyed on `workspaceId` — an admin
+  // subscribing their team stores the SNAP linkage here, and the
+  // webhook routes events with `metadata.workspaceId` into this
+  // table. Absence of a row = the workspace is on the implicit free
+  // tier (1 seat / whatever the free plan allows). `seatCount` is
+  // the number of paid seats — capped at the plan's `includedSeats`
+  // when no per-seat surcharge is configured.
+  workspaceSubscriptions: defineTable({
+    workspaceId: v.id("workspaces"),
+    planKey: v.string(),
+    since: v.number(),
+    seatCount: v.number(),
+    snapCustomerId: v.optional(v.string()),
+    snapSubscriptionId: v.optional(v.string()),
+    status: v.optional(
+      v.union(
+        v.literal("incomplete"),
+        v.literal("incomplete_expired"),
+        v.literal("trialing"),
+        v.literal("active"),
+        v.literal("past_due"),
+        v.literal("canceled"),
+      ),
+    ),
+    interval: v.optional(v.union(v.literal("month"), v.literal("year"))),
+    currentPeriodEnd: v.optional(v.number()),
+    cancelAtPeriodEnd: v.optional(v.boolean()),
+    trialEndsAt: v.optional(v.number()),
+    latestInvoiceId: v.optional(v.string()),
+    latestInvoiceUrl: v.optional(v.string()),
+  })
+    .index("by_workspace", ["workspaceId"])
+    .index("by_snap_subscription", ["snapSubscriptionId"])
+    .index("by_snap_customer", ["snapCustomerId"]),
+
   // Every processed SNAP webhook lands here for audit + idempotency.
   // The unique constraint on `snapEventId` is enforced in application
   // code by looking the id up on `by_event` before processing.
@@ -111,6 +159,9 @@ export default defineSchema({
     type: v.string(),
     livemode: v.boolean(),
     userId: v.optional(v.id("users")),
+    // Set (in place of userId) when the event was resolved to a
+    // workspace subscription via `metadata.workspaceId`. Phase 9.2.
+    workspaceId: v.optional(v.id("workspaces")),
     payload: v.string(), // JSON string
     receivedAt: v.number(),
     processedAt: v.optional(v.number()),
@@ -124,7 +175,12 @@ export default defineSchema({
   // from billingEvents so the "invoices" tab on /dashboard/subscription
   // is a plain query rather than a scan across event payloads.
   invoices: defineTable({
-    userId: v.id("users"),
+    // Optional as of Phase 9.2 review: workspace-scoped invoices
+    // deliberately leave `userId` unset so they don't leak into the
+    // owner's personal /dashboard/subscription tab. Legacy per-user
+    // invoices continue to carry `userId` and are filtered on that.
+    userId: v.optional(v.id("users")),
+    workspaceId: v.optional(v.id("workspaces")),
     snapInvoiceId: v.string(),
     snapSubscriptionId: v.optional(v.string()),
     amountCents: v.number(),
@@ -142,6 +198,7 @@ export default defineSchema({
     updatedAt: v.number(),
   })
     .index("by_user_and_updated", ["userId", "updatedAt"])
+    .index("by_workspace_and_updated", ["workspaceId", "updatedAt"])
     .index("by_snap_invoice", ["snapInvoiceId"]),
 
   // Monthly usage counters per user, per tier. O(1) lookup by (user, month).
@@ -185,7 +242,77 @@ export default defineSchema({
     // chat request from this workspace. Capped at 2000 chars in code
     // so a runaway prompt can't blow past provider context limits.
     systemPrompt: v.optional(v.string()),
-  }).index("by_owner", ["ownerUserId"]),
+    // Optional link to an institutional organization (Phase 9.3.1).
+    // Personal + team workspaces leave this unset; university /
+    // classroom workspaces set it so faculty and supervisors can
+    // roll up analytics + policy across all child workspaces.
+    organizationId: v.optional(v.id("organizations")),
+  })
+    .index("by_owner", ["ownerUserId"])
+    .index("by_organization", ["organizationId"]),
+
+  // Institutional container for a university / school / classroom
+  // deployment (Phase 9.3.1). Sits ABOVE workspaces — one org owns
+  // many workspaces (e.g. one workspace per student, one per class
+  // assignment). Organizations exist to give faculty + supervisors
+  // a stable identity to roll analytics + policy up to; regular
+  // team workspaces don't need an org row.
+  organizations: defineTable({
+    name: v.string(),
+    // Short identifier used in URLs / invite emails. Optional so
+    // orgs can be created without one; enforced-unique in code
+    // via the `by_slug` index + a `.unique()` guard.
+    slug: v.optional(v.string()),
+    /** Domain (e.g. "harvard.edu") the org auto-claims membership
+     *  for. If set, users signing up with an email matching this
+     *  domain are auto-added as a `student`. */
+    emailDomain: v.optional(v.string()),
+    /** Free-form AI system prompt applied to every workspace under
+     *  this org (stacked BEFORE the workspace's own systemPrompt).
+     *  University-branded prompts (citation style, tone, honor
+     *  code) go here. Capped at 2000 chars in code. Consumed by
+     *  `convex/ai/context.ts`. */
+    systemPrompt: v.optional(v.string()),
+    createdBy: v.id("users"),
+    /** Denormalized counts kept up-to-date by every mutation that
+     *  changes membership or attaches/detaches a workspace. Lets
+     *  `listMine` render totals without a per-org O(N) scan and
+     *  avoids the silent `.take(500)` cap for large universities.
+     *  Optional so pre-9.3.1 legacy rows still validate. */
+    memberCount: v.optional(v.number()),
+    workspaceCount: v.optional(v.number()),
+  })
+    .index("by_slug", ["slug"])
+    .index("by_domain", ["emailDomain"]),
+
+  // Membership + role inside an organization. Distinct from
+  // `workspaceMembers` because an org member (say a supervisor)
+  // gains access to every workspace under the org WITHOUT needing
+  // an explicit workspaceMembers row per workspace.
+  //
+  //   student     → own workspace(s) inside the org; read-only
+  //                 access to shared class resources
+  //   faculty     → create + manage workspaces under the org;
+  //                 read all student workspaces they own the
+  //                 assignment for
+  //   supervisor  → read-only across ALL workspaces in the org
+  //                 (thesis supervisors, program directors)
+  //   orgAdmin    → full control: manage members, org settings,
+  //                 delete
+  organizationMembers: defineTable({
+    organizationId: v.id("organizations"),
+    userId: v.id("users"),
+    role: v.union(
+      v.literal("student"),
+      v.literal("faculty"),
+      v.literal("supervisor"),
+      v.literal("orgAdmin"),
+    ),
+    invitedBy: v.optional(v.id("users")),
+  })
+    .index("by_organization", ["organizationId"])
+    .index("by_user", ["userId"])
+    .index("by_organization_and_user", ["organizationId", "userId"]),
 
   // Role each user has inside a workspace.
   //   viewer  → read documents + versions

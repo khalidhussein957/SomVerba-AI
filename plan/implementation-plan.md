@@ -922,16 +922,74 @@ shipped and the remaining institutional-tier scope.
 - [x] `/dashboard/team` — sortable per-member table with workspace
       totals row, tied to the sidebar's active workspace.
 
+### Phase 9.2 — Centralized (per-workspace) billing (COMPLETE)
+
+- [x] `workspaceSubscriptions` schema — mirrors `userSubscriptions`
+      keyed on workspaceId + a `seatCount` column.
+- [x] `plans` extended with `includedSeats`, `perSeatMonthlyCents`,
+      `perSeatYearlyCents`, and `isTeamPlan` so admins can flag which
+      plans show up in the workspace plan picker.
+- [x] `convex/workspaceBilling.ts` — `forWorkspace` summary,
+      `invoicesFor` (admin-only), `teamPlans`, `switchToFree`,
+      `startCheckout` (with per-seat pricing math), `cancel`,
+      `resume`, `openPortal`. Every mutation/action asserts admin.
+- [x] SNAP webhook routes `metadata.workspaceId` events into the
+      workspace table; `handleInvoice` back-fills `workspaceId` on
+      the shared `invoices` rows.
+- [x] Seat enforcement — new `assertSeatAvailable` helper called from
+      `inviteByEmail` and `workspaceInvitations.accept`. Role patches
+      don't count against the cap; personal workspaces skip the check.
+- [x] `/dashboard/workspace/billing` page — plan cards, seat picker,
+      cancel/resume/portal, invoice history.
+- [x] Seat-limit banner in the settings Members panel, links back to
+      the billing page when the workspace is full.
+
+### Phase 9.3.1 — Institutional organizations: foundation (COMPLETE)
+
+- [x] `organizations` schema — top-level container above workspaces
+      with `slug` / `emailDomain` / `systemPrompt` and creator
+      audit.
+- [x] `organizationMembers` schema with `student | faculty |
+      supervisor | orgAdmin` role hierarchy.
+- [x] `workspaces.organizationId` optional back-link + `by_organization`
+      index so a workspace can join an org.
+- [x] `convex/organizations.ts` — listMine, listMembers,
+      listWorkspaces, createOrganization (creator becomes first
+      orgAdmin), inviteMember (existing-account only for now),
+      setMemberRole (last-admin guard), removeMember (same guard),
+      updateOrganization (name / prompt / email domain),
+      attachWorkspace / detachWorkspace (both require org-admin AND
+      workspace-admin).
+- [x] `/dashboard/organization` UI — org switcher chips, stat
+      cards, org AI prompt editor, invite form, member roster with
+      role-change + remove, workspaces list for faculty+.
+- [x] 11 new convex-test cases: create/last-admin/slug/invite
+      flows + workspace attach/detach permissions.
+
+### Phase 9.3.2 (later) — Assignment workspaces
+
+- [ ] `assignments` table — one row per class assignment with a
+      template document + due date.
+- [ ] Auto-provision a child workspace per student roster row when
+      an assignment is opened.
+- [ ] Faculty read-only access to every student workspace under
+      an assignment they own.
+- [ ] `resolveEffectiveWorkspaceRole` — compose org-membership
+      with workspace-membership so a supervisor gains access to
+      every child workspace without an explicit row per workspace.
+
+### Phase 9.3.3 (later) — Institutional analytics
+
+- [ ] Aggregate rollup of `teamAnalytics` across every child
+      workspace of an org.
+- [ ] Faculty-facing dashboard with per-assignment progress.
+- [ ] Cross-org anonymized benchmarks (opt-in).
+
 ### Still deferred (needs its own batch — order roughly by dependency)
 
 - [ ] Real-time presence — remote caret + selection highlights. Blocked
       on Phase 11 (Yjs sync layer).
 - [ ] Real-time collaboration — see Phase 11.
-- [ ] Centralized billing — per-workspace subscription + seat count
-      instead of per-user. Needs a Stripe workspace-plan model.
-- [ ] University workspaces — institutional-tier scope: faculty /
-      student / supervisor role hierarchies, assignment workspaces,
-      institutional analytics.
 
 ## Phase 10: Advanced Intelligence
 
