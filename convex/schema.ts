@@ -289,6 +289,37 @@ export default defineSchema({
     .index("by_user", ["userId"])
     .index("by_storage", ["storageId"]),
 
+  // Comment threads attached to inline text ranges via a per-thread
+  // `threadId` that also lives on the ProseMirror `comment` mark.
+  // The mark is the anchor; the thread body lives here so multiple
+  // replies don't bloat the doc JSON.
+  commentThreads: defineTable({
+    // Optional so legacy user-owned documents (no workspace) can
+    // still carry comments. When we later add a workspace-scoped
+    // listing query, it MUST filter for `workspaceId !== undefined`
+    // or fall back to the document-scoped index — otherwise these
+    // legacy rows won't appear.
+    workspaceId: v.optional(v.id("workspaces")),
+    documentId: v.id("documents"),
+    threadId: v.string(),
+    createdBy: v.id("users"),
+    createdAt: v.number(),
+    resolvedAt: v.optional(v.number()),
+    resolvedBy: v.optional(v.id("users")),
+    /** Snapshot of the annotated text at comment time — helpful
+     *  when the underlying range drifts. */
+    quote: v.optional(v.string()),
+    messages: v.array(
+      v.object({
+        authorId: v.id("users"),
+        body: v.string(),
+        createdAt: v.number(),
+      }),
+    ),
+  })
+    .index("by_document", ["documentId"])
+    .index("by_document_and_thread", ["documentId", "threadId"]),
+
   // Inline images embedded directly in a document body. Distinct from
   // `files` because these aren't research sources — they're page
   // content — and don't participate in the extraction pipeline. We

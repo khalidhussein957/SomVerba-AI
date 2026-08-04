@@ -58,6 +58,7 @@ import {
   BookmarkCommands,
   CrossReference,
 } from "./extensions/bookmarks";
+import { Comment } from "./extensions/comment";
 import { FindReplace } from "./extensions/find-replace";
 import { ImageWithResize } from "./extensions/image-resize";
 import {
@@ -70,6 +71,7 @@ import { MathBlock, MathInline } from "./extensions/math";
 import { FontSize } from "./extensions/font-size";
 import { LineHeight } from "./extensions/line-height";
 import { ListStyle } from "./extensions/list-style";
+import { PageLayout } from "./extensions/page-layout";
 import { ParagraphSpacing } from "./extensions/paragraph-spacing";
 import { TextDecor } from "./extensions/text-decor";
 
@@ -225,6 +227,11 @@ const EDITOR_EXTENSIONS = [
   Bookmark,
   CrossReference,
   BookmarkCommands,
+  // Doc-level page layout (paper size / orientation / margins /
+  // header + footer) driving both on-screen width and @page CSS.
+  PageLayout,
+  // Inline comment mark; threads live in convex.commentThreads.
+  Comment,
   // Image insertion via existing files.saveUpload pipeline. Inline
   // toggled so images sit within paragraphs, matching Word's default.
   // Wrapped by ImageWithResize so users can pick a width preset.
@@ -304,6 +311,10 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
     (s) => s.wordCountGoals[String(docId)] ?? null,
   );
   const setWordCountGoal = useUIStore((s) => s.setWordCountGoal);
+  const citationStyle = useUIStore(
+    (s) => s.citationStyles[String(docId)] ?? "apa",
+  );
+  const setCitationStyle = useUIStore((s) => s.setCitationStyle);
   const [hasSelection, setHasSelection] = useState(false);
   const [truncated, setTruncated] = useState(false);
   const [savingVersion, setSavingVersion] = useState(false);
@@ -367,8 +378,13 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
     immediatelyRender: false,
     editorProps: {
       attributes: {
+        // `sv-editor-root` lets callers scope DOM queries to the
+        // LIVE editor node (vs. the version-preview clone that also
+        // renders `.ProseMirror` via dangerouslySetInnerHTML).
+        // Comment focus + footnote jumps use it to avoid stealing
+        // scroll targets from a stale preview.
         class:
-          "prose prose-neutral max-w-none min-h-[60vh] focus:outline-none px-8 py-10 text-lg leading-8 " +
+          "prose prose-neutral max-w-none min-h-[60vh] focus:outline-none px-8 py-10 text-lg leading-8 sv-editor-root " +
           "prose-headings:tracking-tight prose-a:text-primary " +
           "prose-table:my-4 " +
           "[&_table]:w-full [&_table]:border-collapse " +
@@ -427,6 +443,25 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
     },
     [editor],
   );
+
+  // Live set of comment thread ids anchored in the current doc.
+  // The Comments sidebar uses this to render an "orphaned" indicator
+  // for threads whose underlying text has since been deleted.
+  const liveCommentThreadIds = useMemo(() => {
+    const ids = new Set<string>();
+    if (!currentDoc) return ids;
+    currentDoc.descendants((node) => {
+      if (!node.isText) return true;
+      for (const mark of node.marks) {
+        if (mark.type.name === "comment") {
+          const id = String(mark.attrs.threadId ?? "");
+          if (id) ids.add(id);
+        }
+      }
+      return true;
+    });
+    return ids;
+  }, [currentDoc]);
 
   const persist = useCallback(
     async (patch: { title?: string; contentJson?: string }) => {
@@ -706,10 +741,21 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
         // Lazy-load so the ~600 kB pdf/canvas bundle doesn't ship on
         // every editor mount.
         const { exportEditorToPdf } = await import("@/lib/export-pdf");
+        const docAttrs = editor.state.doc.attrs;
         await exportEditorToPdf({
           title: title || filename,
           editorRoot: proseMirror,
           fileName: `${filename}.pdf`,
+          header: String(docAttrs.headerText ?? ""),
+          footer: String(docAttrs.footerText ?? ""),
+          paperSize: String(docAttrs.paperSize ?? "Letter") as
+            | "Letter"
+            | "A4"
+            | "Legal"
+            | "A5",
+          orientation: String(docAttrs.orientation ?? "portrait") as
+            | "portrait"
+            | "landscape",
         });
         toast.success("Exported as PDF.", { id: t });
       } catch (err) {
@@ -1377,7 +1423,10 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
             }
             documentId={docId}
             workspaceId={doc?.workspaceId ?? null}
-            citationStyle="apa"
+            citationStyle={citationStyle}
+            onSetCitationStyle={(style) =>
+              setCitationStyle(String(docId), style)
+            }
           />
           <div className="relative overflow-hidden rounded-2xl border border-border bg-card">
             <EditorContent editor={editor} />
@@ -1421,6 +1470,8 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
               onSetWordCountGoal={(goal) =>
                 setWordCountGoal(String(docId), goal)
               }
+              documentId={docId}
+              liveCommentThreadIds={liveCommentThreadIds}
             />
           </div>
         )}

@@ -1,6 +1,8 @@
 "use client";
 
+import { api } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
+import { useMutation, useQuery } from "convex/react";
 import type { EditorRightTab } from "@/stores/ui";
 import {
   BarChart3,
@@ -19,6 +21,7 @@ import {
   ListTree,
   Loader2,
   Lock,
+  MessageSquare,
   RefreshCw,
   RotateCcw,
   Save,
@@ -138,6 +141,16 @@ type Props = {
   // Insights tab
   wordCountGoal: number | null;
   onSetWordCountGoal: (goal: number | null) => void;
+
+  // Comments tab
+  documentId: Id<"documents">;
+  /**
+   * Set of comment thread ids currently anchored in the live doc.
+   * Threads whose id isn't in this set are rendered with a
+   * "detached" indicator so users can see when the underlying text
+   * has been deleted.
+   */
+  liveCommentThreadIds: ReadonlySet<string>;
 };
 
 export type OutlineEntry = {
@@ -305,6 +318,8 @@ export function EditorRightPanel(props: Props) {
     onJumpToHeading,
     wordCountGoal,
     onSetWordCountGoal,
+    documentId,
+    liveCommentThreadIds,
   } = props;
 
   const grammarCount = grammarIssues?.length ?? 0;
@@ -357,6 +372,12 @@ export function EditorRightPanel(props: Props) {
             onClick={() => onTabChange("insights")}
             icon={Gauge}
             label="Insights"
+          />
+          <TabButton
+            active={activeTab === "comments"}
+            onClick={() => onTabChange("comments")}
+            icon={MessageSquare}
+            label="Comments"
           />
         </div>
         <Button
@@ -416,6 +437,12 @@ export function EditorRightPanel(props: Props) {
             text={documentText}
             wordCountGoal={wordCountGoal}
             onSetWordCountGoal={onSetWordCountGoal}
+          />
+        )}
+        {activeTab === "comments" && (
+          <CommentsTab
+            documentId={documentId}
+            liveThreadIds={liveCommentThreadIds}
           />
         )}
       </div>
@@ -777,6 +804,182 @@ function fleschInterpretation(score: number): string {
   if (score >= 50) return "Fairly difficult (10th–12th)";
   if (score >= 30) return "Difficult (college)";
   return "Very difficult (graduate)";
+}
+
+/**
+ * Comments right-sidebar tab. Fetches all threads for the document
+ * (reactive via useQuery), groups by resolved / open, and lets the
+ * caller add a reply, resolve, reopen, or delete each thread.
+ * Clicking a thread scrolls its first anchor into view via the
+ * `data-thread-id` attribute rendered by the Comment mark.
+ */
+function CommentsTab({
+  documentId,
+  liveThreadIds,
+}: {
+  documentId: Id<"documents">;
+  liveThreadIds: ReadonlySet<string>;
+}) {
+  const threads = useQuery(api.comments.listForDocument, { documentId });
+  const addReply = useMutation(api.comments.addReply);
+  const resolve = useMutation(api.comments.resolveThread);
+  const reopen = useMutation(api.comments.reopenThread);
+  const remove = useMutation(api.comments.deleteThread);
+  const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
+
+  if (threads === undefined) {
+    return (
+      <div className="grid gap-2 p-4 text-xs text-muted-foreground">
+        <p>Loading comments…</p>
+      </div>
+    );
+  }
+  if (threads.length === 0) {
+    return (
+      <div className="grid gap-2 p-4 text-xs text-muted-foreground">
+        <p className="font-semibold uppercase tracking-[0.14em]">Comments</p>
+        <p className="italic">
+          Select some text and hit Review → Add comment to start a thread.
+        </p>
+      </div>
+    );
+  }
+
+  const open = threads.filter((t) => t.resolvedAt === undefined);
+  const resolved = threads.filter((t) => t.resolvedAt !== undefined);
+
+  const focusAnchor = (threadId: string) => {
+    // Scope to `.sv-editor-root` so the version-preview clone (which
+    // also gets `.ProseMirror` via generateHTML + dangerouslySetInnerHTML)
+    // can't steal the scroll target.
+    const el = document.querySelector<HTMLElement>(
+      `.sv-editor-root [data-thread-id="${CSS.escape(threadId)}"]`,
+    );
+    el?.scrollIntoView({ behavior: "smooth", block: "center" });
+  };
+
+  const renderThread = (t: typeof threads[number]) => {
+    const detached = !liveThreadIds.has(t.threadId);
+    return (
+    <li
+      key={t._id}
+      className={cn(
+        "rounded-lg border border-border bg-background p-3",
+        detached && "border-dashed opacity-70",
+      )}
+    >
+      <div className="flex items-center gap-2">
+        <span className="text-[10px] uppercase tracking-[0.14em] text-muted-foreground">
+          {new Date(t.createdAt).toLocaleString()}
+        </span>
+        {detached && (
+          <span className="rounded-full bg-muted px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
+            Detached
+          </span>
+        )}
+        <div className="ml-auto flex items-center gap-1">
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => focusAnchor(t.threadId)}
+            disabled={detached}
+            title={detached ? "Original text was deleted" : undefined}
+          >
+            Show
+          </Button>
+          {t.resolvedAt === undefined ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => void resolve({ threadRowId: t._id })}
+            >
+              Resolve
+            </Button>
+          ) : (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => void reopen({ threadRowId: t._id })}
+            >
+              Reopen
+            </Button>
+          )}
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => {
+              if (window.confirm("Delete this comment thread?"))
+                void remove({ threadRowId: t._id });
+            }}
+          >
+            Delete
+          </Button>
+        </div>
+      </div>
+      {t.quote && (
+        <p className="mt-1 truncate rounded-md bg-muted px-2 py-1 text-xs italic text-muted-foreground">
+          “{t.quote}”
+        </p>
+      )}
+      <ol className="mt-2 grid gap-1.5">
+        {t.messages.map((m, i) => (
+          <li
+            key={i}
+            className="rounded-md bg-muted/50 px-2 py-1.5 text-xs text-foreground"
+          >
+            {m.body}
+          </li>
+        ))}
+      </ol>
+      {t.resolvedAt === undefined && (
+        <div className="mt-2 flex items-center gap-2">
+          <input
+            type="text"
+            value={replyDrafts[t._id] ?? ""}
+            onChange={(e) =>
+              setReplyDrafts((s) => ({ ...s, [t._id]: e.target.value }))
+            }
+            placeholder="Reply…"
+            className="h-8 flex-1 rounded-md border border-border bg-background px-2 text-xs outline-none focus:border-primary"
+          />
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              const body = (replyDrafts[t._id] ?? "").trim();
+              if (!body) return;
+              void addReply({ threadRowId: t._id, body });
+              setReplyDrafts((s) => ({ ...s, [t._id]: "" }));
+            }}
+          >
+            Send
+          </Button>
+        </div>
+      )}
+    </li>
+    );
+  };
+
+  return (
+    <div className="grid gap-4 p-3">
+      {open.length > 0 && (
+        <div>
+          <p className="px-1 pb-2 text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
+            Open ({open.length})
+          </p>
+          <ul className="grid gap-2">{open.map(renderThread)}</ul>
+        </div>
+      )}
+      {resolved.length > 0 && (
+        <div>
+          <p className="px-1 pb-2 text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
+            Resolved ({resolved.length})
+          </p>
+          <ul className="grid gap-2 opacity-70">{resolved.map(renderThread)}</ul>
+        </div>
+      )}
+    </div>
+  );
 }
 
 function formatDuration(minutes: number): string {

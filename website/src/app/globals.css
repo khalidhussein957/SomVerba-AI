@@ -314,3 +314,82 @@ section[id] {
 .ProseMirror a.sv-xref:hover {
   text-decoration: underline solid;
 }
+
+/* ─── Page layout ──────────────────────────────────────────────
+ * The PageLayout extension writes doc-level attrs onto the
+ * ProseMirror root as data-* attributes. On-screen we translate
+ * (size, orientation) into a max-width so the editor visibly
+ * behaves like a page; margin presets modulate padding.
+ *
+ * Print output honours the doc's chosen size + orientation via
+ * PDF export (jsPDF is passed the same values). The bare @page
+ * rule below only enforces browser-print margins — CSS @page
+ * has no attribute-selector syntax, so paper size in browser
+ * print falls back to whatever the OS dialog chooses. Use
+ * Export → PDF for a faithful render.
+ */
+.ProseMirror[data-page-papersize="Letter"][data-page-orientation="portrait"] {
+  max-width: 8.5in;
+}
+.ProseMirror[data-page-papersize="Letter"][data-page-orientation="landscape"] {
+  max-width: 11in;
+}
+.ProseMirror[data-page-papersize="A4"][data-page-orientation="portrait"] {
+  max-width: 210mm;
+}
+.ProseMirror[data-page-papersize="A4"][data-page-orientation="landscape"] {
+  max-width: 297mm;
+}
+.ProseMirror[data-page-papersize="Legal"][data-page-orientation="portrait"] {
+  max-width: 8.5in;
+}
+.ProseMirror[data-page-papersize="Legal"][data-page-orientation="landscape"] {
+  max-width: 14in;
+}
+.ProseMirror[data-page-papersize="A5"][data-page-orientation="portrait"] {
+  max-width: 148mm;
+}
+.ProseMirror[data-page-papersize="A5"][data-page-orientation="landscape"] {
+  max-width: 210mm;
+}
+.ProseMirror[data-page-papersize] {
+  margin-left: auto;
+  margin-right: auto;
+}
+.ProseMirror[data-page-margin="narrow"] {
+  padding-left: 1.5rem !important;
+  padding-right: 1.5rem !important;
+}
+.ProseMirror[data-page-margin="normal"] {
+  padding-left: 3rem !important;
+  padding-right: 3rem !important;
+}
+.ProseMirror[data-page-margin="wide"] {
+  padding-left: 5rem !important;
+  padding-right: 5rem !important;
+}
+
+/* Browser Print applies a flat 0.75in @page margin — the doc's
+   chosen paper size / orientation is NOT plumbed through here
+   (CSS @page has no attribute selector). Use the PDF export
+   for a faithful per-document render. */
+@media print {
+  @page {
+    margin: 0.75in;
+  }
+  .ProseMirror {
+    max-width: 100% !important;
+  }
+}
+
+/* Comment mark — subtle yellow highlight that also gives users an
+   affordance to click. The full thread lives in the sidebar. */
+.ProseMirror span.sv-comment-anchor {
+  background: color-mix(in oklab, #facc15 30%, transparent);
+  border-bottom: 1px dashed #ca8a04;
+  cursor: help;
+  transition: background 120ms;
+}
+.ProseMirror span.sv-comment-anchor:hover {
+  background: color-mix(in oklab, #facc15 55%, transparent);
+}

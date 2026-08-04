@@ -25,9 +25,28 @@ type Html2PdfOptions = {
   pagebreak?: { mode?: string[] };
 };
 
+type JsPdfInstance = {
+  internal: {
+    getNumberOfPages: () => number;
+    pageSize: {
+      getWidth: () => number;
+      getHeight: () => number;
+    };
+  };
+  setPage: (n: number) => void;
+  setFontSize: (size: number) => void;
+  setTextColor: (r: number, g?: number, b?: number) => void;
+  text: (text: string, x: number, y: number, opts?: { align?: string }) => void;
+};
+
 type Html2PdfChain = {
   set: (opts: Html2PdfOptions) => Html2PdfChain;
   from: (el: HTMLElement) => Html2PdfChain;
+  toPdf: () => Html2PdfChain;
+  get: (
+    kind: "pdf",
+    callback: (pdf: JsPdfInstance) => void,
+  ) => Html2PdfChain;
   save: () => Promise<void>;
 };
 
@@ -44,6 +63,13 @@ type ExportPdfArgs = {
    * runaway 200-page export locks the tab.
    */
   maxChars?: number;
+  /** Text rendered inside a running header on every page. */
+  header?: string;
+  /** Text rendered inside a running footer on every page. */
+  footer?: string;
+  /** jsPDF paper format token. */
+  paperSize?: "Letter" | "A4" | "Legal" | "A5";
+  orientation?: "portrait" | "landscape";
 };
 
 const DEFAULT_MAX_CHARS = 120_000;
@@ -53,6 +79,10 @@ export async function exportEditorToPdf({
   editorRoot,
   fileName,
   maxChars = DEFAULT_MAX_CHARS,
+  header,
+  footer,
+  paperSize = "Letter",
+  orientation = "portrait",
 }: ExportPdfArgs): Promise<void> {
   if (typeof window === "undefined") {
     throw new Error("PDF export can only run in the browser.");
@@ -74,8 +104,15 @@ export async function exportEditorToPdf({
   }
 
   const container = document.createElement("div");
-  container.style.width = "794px"; // A4 @ 96dpi
-  container.style.padding = "48px";
+  const widthPx = pageWidthPx(paperSize, orientation);
+  container.style.width = widthPx;
+  // Scale padding to page width (~6%) so landscape / small paper
+  // doesn't produce very narrow lines from a fixed 48px gutter.
+  const pxNum = Number.parseInt(widthPx, 10);
+  const pad = Number.isFinite(pxNum)
+    ? `${Math.max(24, Math.round(pxNum * 0.06))}px`
+    : "48px";
+  container.style.padding = pad;
   container.style.color = "#111";
   container.style.background = "#fff";
   container.style.fontFamily =
@@ -105,19 +142,86 @@ export async function exportEditorToPdf({
   document.body.appendChild(container);
 
   try {
+    // Header + footer are drawn PER PAGE via jsPDF.text after
+    // html2pdf finishes rasterising. Adding them to the offscreen
+    // container only puts them on the first / last page since
+    // html2pdf paginates around fixed DOM. Page numbers use
+    // jsPDF's internal counter so they follow the actual page count.
+    const trimmedHeader = header?.trim() ?? "";
+    const trimmedFooter = footer?.trim() ?? "";
     await html2pdf()
       .set({
-        margin: [10, 10, 10, 10],
+        margin: [15, 10, 15, 10],
         filename: fileName,
         html2canvas: { scale: 1.5, useCORS: true, backgroundColor: "#ffffff" },
-        jsPDF: { unit: "mm", format: "a4", orientation: "portrait" },
+        jsPDF: {
+          unit: "mm",
+          format: paperSize.toLowerCase(),
+          orientation,
+        },
         pagebreak: { mode: ["css", "legacy"] },
       })
       .from(container)
+      .toPdf()
+      .get("pdf", (pdf) => {
+        const pageCount = pdf.internal.getNumberOfPages();
+        const pageWidth = pdf.internal.pageSize.getWidth();
+        const pageHeight = pdf.internal.pageSize.getHeight();
+        pdf.setFontSize(9);
+        pdf.setTextColor(120, 120, 120);
+        for (let i = 1; i <= pageCount; i++) {
+          pdf.setPage(i);
+          if (trimmedHeader) {
+            pdf.text(trimmedHeader, pageWidth / 2, 8, { align: "center" });
+          }
+          if (trimmedFooter) {
+            pdf.text(trimmedFooter, pageWidth / 2, pageHeight - 6, {
+              align: "center",
+            });
+          }
+          // Always emit a small "N of M" page counter — the reviewer
+          // called out that the ribbon labels imply per-page output;
+          // this gives users a visible page indicator even when they
+          // haven't set a custom footer.
+          pdf.text(`${i} / ${pageCount}`, pageWidth - 10, pageHeight - 6, {
+            align: "right",
+          });
+        }
+      })
       .save();
   } finally {
     container.remove();
   }
+}
+
+/**
+ * Approximate the target page width in pixels (96 dpi) so the
+ * offscreen container matches jsPDF's chosen paper. The container
+ * width doesn't need to be exact — html2pdf downscales — but a
+ * close match keeps the on-screen editor's proportions.
+ */
+function pageWidthPx(
+  size: "Letter" | "A4" | "Legal" | "A5",
+  orientation: "portrait" | "landscape",
+): string {
+  const widthInches =
+    size === "A4"
+      ? 8.27
+      : size === "A5"
+        ? 5.83
+        : size === "Legal"
+          ? 8.5
+          : 8.5; // Letter
+  const heightInches =
+    size === "A4"
+      ? 11.69
+      : size === "A5"
+        ? 8.27
+        : size === "Legal"
+          ? 14
+          : 11; // Letter
+  const inches = orientation === "landscape" ? heightInches : widthInches;
+  return `${Math.round(inches * 96)}px`;
 }
 
 /**

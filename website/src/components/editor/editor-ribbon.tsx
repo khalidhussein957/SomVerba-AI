@@ -4,7 +4,7 @@ import { Popover } from "@base-ui/react/popover";
 import { api } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
 import type { Editor } from "@tiptap/react";
-import { useQuery } from "convex/react";
+import { useMutation, useQuery } from "convex/react";
 import {
   AlignCenter,
   AlignJustify,
@@ -166,10 +166,11 @@ type RibbonProps = {
   workspaceId: Id<"workspaces"> | null;
   /**
    * Citation style preference, forwarded to the server-side
-   * formatter. Defaults to APA if unset; a proper style picker can
-   * come later.
+   * formatter. Persisted per-document in the UI store; the picker
+   * lives in the References ribbon.
    */
   citationStyle: "apa" | "mla" | "ieee" | "chicago";
+  onSetCitationStyle: (style: "apa" | "mla" | "ieee" | "chicago") => void;
 };
 
 export function EditorRibbon(props: RibbonProps) {
@@ -928,29 +929,44 @@ function InsertRibbon({
 // ─── LAYOUT ───────────────────────────────────────────────────────
 
 function LayoutRibbon({ editor }: RibbonProps & { editor: Editor }) {
+  const docAttrs = editor.state.doc.attrs;
+  const paperSize = String(docAttrs.paperSize ?? "Letter");
+  const orientation = String(docAttrs.orientation ?? "portrait");
+  const margin = String(docAttrs.margin ?? "normal");
+  const headerText = String(docAttrs.headerText ?? "");
+  const footerText = String(docAttrs.footerText ?? "");
   return (
     <div className="scrollbar-hide flex items-stretch gap-2 overflow-x-auto">
       <RibbonGroup label="Page setup">
+        <PageSizeMenu editor={editor} current={paperSize} />
+        <PageOrientationMenu editor={editor} current={orientation} />
+        <PageMarginMenu editor={editor} current={margin} />
+      </RibbonGroup>
+
+      <RibbonSep />
+
+      <RibbonGroup label="Header & footer">
         <RTile
-          onClick={() =>
-            toast.info("Margins arrive with the page-layout batch.")
-          }
-          label="Margins"
+          onClick={() => {
+            const next = window.prompt(
+              "Page header (shown in print + PDF):",
+              headerText,
+            );
+            if (next !== null) editor.chain().setPageHeader(next).run();
+          }}
+          label={headerText ? "Header ✓" : "Header"}
           icon={Rows3}
         />
         <RTile
-          onClick={() =>
-            toast.info("Orientation arrives with the page-layout batch.")
-          }
-          label="Orientation"
-          icon={Rows4}
-        />
-        <RTile
-          onClick={() =>
-            toast.info("Paper size arrives with the page-layout batch.")
-          }
-          label="Size"
-          icon={Columns3}
+          onClick={() => {
+            const next = window.prompt(
+              "Page footer (shown in print + PDF):",
+              footerText,
+            );
+            if (next !== null) editor.chain().setPageFooter(next).run();
+          }}
+          label={footerText ? "Footer ✓" : "Footer"}
+          icon={Rows3}
         />
       </RibbonGroup>
 
@@ -1006,6 +1022,7 @@ function ReferencesRibbon({
   workspaceId,
   documentId,
   citationStyle,
+  onSetCitationStyle,
 }: RibbonProps & { editor: Editor }) {
   return (
     <div className="scrollbar-hide flex items-stretch gap-2 overflow-x-auto">
@@ -1051,6 +1068,10 @@ function ReferencesRibbon({
           label="Manage"
           icon={ClipboardList}
         />
+        <CitationStylePicker
+          style={citationStyle}
+          onChange={onSetCitationStyle}
+        />
         <CitationInsertMenu
           editor={editor}
           workspaceId={workspaceId}
@@ -1066,6 +1087,7 @@ function ReferencesRibbon({
           documentId={documentId}
           style={citationStyle}
         />
+        <CitationImportTile workspaceId={workspaceId} />
       </RibbonGroup>
 
       <RibbonSep />
@@ -1088,6 +1110,7 @@ function ReviewRibbon({
   onRunAi,
   onOpenPanel,
   hasSelection,
+  documentId,
 }: RibbonProps & { editor: Editor }) {
   const canRunSelection = hasSelection;
   return (
@@ -1165,11 +1188,7 @@ function ReviewRibbon({
       <RibbonSep />
 
       <RibbonGroup label="Comments">
-        <RTile
-          onClick={() => toast.info("Comments arrive with the collab batch.")}
-          label="Comment"
-          icon={MessageSquare}
-        />
+        <AddCommentTile editor={editor} documentId={documentId} />
       </RibbonGroup>
 
       <RibbonSep />
@@ -2166,6 +2185,164 @@ function ImageSizeMenu({ editor }: { editor: Editor }) {
 }
 
 /**
+ * Small picker so users can flip between citation styles per doc
+ * without leaving the ribbon. The choice drives both the insert
+ * menu preview and the appended bibliography.
+ */
+const CITATION_STYLES = [
+  { key: "apa" as const, label: "APA" },
+  { key: "mla" as const, label: "MLA" },
+  { key: "ieee" as const, label: "IEEE" },
+  { key: "chicago" as const, label: "Chicago" },
+];
+
+const PAPER_SIZES = ["Letter", "A4", "Legal", "A5"] as const;
+const ORIENTATIONS = ["portrait", "landscape"] as const;
+const MARGIN_PRESETS = ["narrow", "normal", "wide"] as const;
+
+function PageSizeMenu({
+  editor,
+  current,
+}: {
+  editor: Editor;
+  current: string;
+}) {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        className="inline-flex h-14 min-w-14 flex-col items-center justify-center gap-0.5 rounded-md px-2 text-[10px] font-medium text-muted-foreground transition hover:bg-muted hover:text-foreground"
+        title="Paper size"
+        aria-label="Paper size"
+      >
+        <Columns3 className="size-5" />
+        <span className="max-w-16 truncate text-center leading-tight">
+          {current}
+        </span>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="min-w-32">
+        {PAPER_SIZES.map((s) => (
+          <DropdownMenuItem
+            key={s}
+            onClick={() => editor.chain().setPaperSize(s).run()}
+            className={cn(current === s && "bg-primary/10 text-primary")}
+          >
+            {s}
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+function PageOrientationMenu({
+  editor,
+  current,
+}: {
+  editor: Editor;
+  current: string;
+}) {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        className="inline-flex h-14 min-w-14 flex-col items-center justify-center gap-0.5 rounded-md px-2 text-[10px] font-medium text-muted-foreground transition hover:bg-muted hover:text-foreground"
+        title="Orientation"
+        aria-label="Orientation"
+      >
+        <Rows4 className="size-5" />
+        <span className="max-w-16 truncate text-center leading-tight capitalize">
+          {current}
+        </span>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="min-w-32">
+        {ORIENTATIONS.map((o) => (
+          <DropdownMenuItem
+            key={o}
+            onClick={() => editor.chain().setOrientation(o).run()}
+            className={cn(
+              "capitalize",
+              current === o && "bg-primary/10 text-primary",
+            )}
+          >
+            {o}
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+function PageMarginMenu({
+  editor,
+  current,
+}: {
+  editor: Editor;
+  current: string;
+}) {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        className="inline-flex h-14 min-w-14 flex-col items-center justify-center gap-0.5 rounded-md px-2 text-[10px] font-medium text-muted-foreground transition hover:bg-muted hover:text-foreground"
+        title="Margins"
+        aria-label="Margins"
+      >
+        <Rows3 className="size-5" />
+        <span className="max-w-16 truncate text-center leading-tight capitalize">
+          {current}
+        </span>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="min-w-32">
+        {MARGIN_PRESETS.map((m) => (
+          <DropdownMenuItem
+            key={m}
+            onClick={() => editor.chain().setMargin(m).run()}
+            className={cn(
+              "capitalize",
+              current === m && "bg-primary/10 text-primary",
+            )}
+          >
+            {m}
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+function CitationStylePicker({
+  style,
+  onChange,
+}: {
+  style: "apa" | "mla" | "ieee" | "chicago";
+  onChange: (next: "apa" | "mla" | "ieee" | "chicago") => void;
+}) {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        className="inline-flex h-14 min-w-14 flex-col items-center justify-center gap-0.5 rounded-md px-2 text-[10px] font-medium text-muted-foreground transition hover:bg-muted hover:text-foreground"
+        title="Citation style"
+        aria-label="Citation style"
+      >
+        <ClipboardList className="size-5" />
+        <span className="max-w-16 truncate text-center leading-tight">
+          {style.toUpperCase()}
+        </span>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="min-w-32">
+        {CITATION_STYLES.map((s) => (
+          <DropdownMenuItem
+            key={s.key}
+            onClick={() => onChange(s.key)}
+            className={cn(style === s.key && "bg-primary/10 text-primary")}
+          >
+            {s.label}
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+/**
  * References-ribbon dropdown that lists every citable source in the
  * caller's workspace. Selecting one inserts an inline formatted
  * citation (APA-style "(Author, YYYY)" by default) at the cursor.
@@ -2228,6 +2405,127 @@ function CitationInsertMenu({
         ))}
       </DropdownMenuContent>
     </DropdownMenu>
+  );
+}
+
+/**
+ * Review-ribbon tile that creates a comment thread on the current
+ * text selection. Server assigns the thread body; we generate the
+ * threadId client-side so we can apply the `comment` mark in the
+ * same transaction the server row is created (avoiding the "mark
+ * exists but the thread hasn't loaded yet" flash).
+ */
+function AddCommentTile({
+  editor,
+  documentId,
+}: {
+  editor: Editor;
+  documentId: Id<"documents">;
+}) {
+  const create = useMutation(api.comments.createThread);
+  const hasSelection =
+    editor.state.selection.from !== editor.state.selection.to;
+  return (
+    <RTile
+      onClick={() => {
+        if (!hasSelection) {
+          toast.error("Select some text first.");
+          return;
+        }
+        const body = window.prompt("Comment:");
+        if (!body || !body.trim()) return;
+        const threadId = `t_${Math.random().toString(36).slice(2, 10)}`;
+        const { from, to } = editor.state.selection;
+        const quote = editor.state.doc.textBetween(from, to, " ").slice(0, 200);
+        editor.chain().focus().setComment(threadId).run();
+        void create({
+          documentId,
+          threadId,
+          body: body.trim(),
+          quote,
+        }).catch((err) => {
+          // Roll back the mark if the server rejects the thread.
+          editor.chain().focus().unsetComment(threadId).run();
+          toast.error(err instanceof Error ? err.message : "Comment failed.");
+        });
+        toast.success("Comment added.");
+      }}
+      label="Comment"
+      icon={MessageSquare}
+      disabled={!hasSelection}
+    />
+  );
+}
+
+/**
+ * Import citations from a raw RIS / BibTeX blob. Opens a file
+ * picker (any text file) and pipes the contents through the
+ * `citationImport.importRefs` mutation. Auto-detects the format.
+ */
+function CitationImportTile({
+  workspaceId,
+}: {
+  workspaceId: Id<"workspaces"> | null;
+}) {
+  const importRefs = useMutation(api.citationImport.importRefs);
+  const inputRef = useRef<HTMLInputElement>(null);
+  return (
+    <>
+      <input
+        ref={inputRef}
+        type="file"
+        accept=".ris,.bib,.bibtex,text/plain"
+        className="hidden"
+        onChange={async (e) => {
+          const file = e.target.files?.[0];
+          e.target.value = "";
+          if (!file || !workspaceId) return;
+          const text = await file.text();
+          const t = toast.loading(`Importing ${file.name}…`);
+          try {
+            const { inserted, skipped, duplicates, trimmed, format } =
+              await importRefs({ workspaceId, text });
+            if (format === "unknown") {
+              toast.error(
+                "Couldn't detect RIS or BibTeX in that file.",
+                { id: t },
+              );
+              return;
+            }
+            const notes: string[] = [];
+            if (skipped > 0) notes.push(`${skipped} skipped (no title)`);
+            if (duplicates > 0)
+              notes.push(`${duplicates} duplicate DOI${duplicates === 1 ? "" : "s"}`);
+            if (trimmed > 0)
+              notes.push(
+                `${trimmed} trimmed — split the file to import more`,
+              );
+            toast.success(
+              `Imported ${inserted} ${format.toUpperCase()} source${inserted === 1 ? "" : "s"}${notes.length > 0 ? ` (${notes.join("; ")})` : ""}.`,
+              { id: t },
+            );
+          } catch (err) {
+            toast.error(
+              err instanceof Error ? err.message : "Import failed.",
+              { id: t },
+            );
+          }
+        }}
+      />
+      <RTile
+        onClick={() => {
+          if (!workspaceId) {
+            toast.info(
+              "Move this document into a workspace to import citations.",
+            );
+            return;
+          }
+          inputRef.current?.click();
+        }}
+        label="Import RIS/BibTeX"
+        icon={ClipboardPaste}
+      />
+    </>
   );
 }
 
