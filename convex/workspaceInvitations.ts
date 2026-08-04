@@ -7,6 +7,7 @@ import {
   query,
   type QueryCtx,
 } from "./_generated/server";
+import { assertSeatAvailable } from "./workspaceBilling";
 import { getMembership, requireWorkspaceRole } from "./workspaces";
 
 /**
@@ -198,6 +199,10 @@ export const accept = mutation({
     // invitation without inserting a duplicate.
     const existing = await getMembership(ctx, inv.workspaceId, userId);
     if (existing === null) {
+      // Phase 9.2: refuse to insert past the workspace's plan seat
+      // cap. The invitation row stays so an admin can free a seat
+      // and the invitee can retry.
+      await assertSeatAvailable(ctx, inv.workspaceId);
       await ctx.db.insert("workspaceMembers", {
         workspaceId: inv.workspaceId,
         userId,

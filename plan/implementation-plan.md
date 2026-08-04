@@ -922,13 +922,33 @@ shipped and the remaining institutional-tier scope.
 - [x] `/dashboard/team` — sortable per-member table with workspace
       totals row, tied to the sidebar's active workspace.
 
+### Phase 9.2 — Centralized (per-workspace) billing (COMPLETE)
+
+- [x] `workspaceSubscriptions` schema — mirrors `userSubscriptions`
+      keyed on workspaceId + a `seatCount` column.
+- [x] `plans` extended with `includedSeats`, `perSeatMonthlyCents`,
+      `perSeatYearlyCents`, and `isTeamPlan` so admins can flag which
+      plans show up in the workspace plan picker.
+- [x] `convex/workspaceBilling.ts` — `forWorkspace` summary,
+      `invoicesFor` (admin-only), `teamPlans`, `switchToFree`,
+      `startCheckout` (with per-seat pricing math), `cancel`,
+      `resume`, `openPortal`. Every mutation/action asserts admin.
+- [x] SNAP webhook routes `metadata.workspaceId` events into the
+      workspace table; `handleInvoice` back-fills `workspaceId` on
+      the shared `invoices` rows.
+- [x] Seat enforcement — new `assertSeatAvailable` helper called from
+      `inviteByEmail` and `workspaceInvitations.accept`. Role patches
+      don't count against the cap; personal workspaces skip the check.
+- [x] `/dashboard/workspace/billing` page — plan cards, seat picker,
+      cancel/resume/portal, invoice history.
+- [x] Seat-limit banner in the settings Members panel, links back to
+      the billing page when the workspace is full.
+
 ### Still deferred (needs its own batch — order roughly by dependency)
 
 - [ ] Real-time presence — remote caret + selection highlights. Blocked
       on Phase 11 (Yjs sync layer).
 - [ ] Real-time collaboration — see Phase 11.
-- [ ] Centralized billing — per-workspace subscription + seat count
-      instead of per-user. Needs a Stripe workspace-plan model.
 - [ ] University workspaces — institutional-tier scope: faculty /
       student / supervisor role hierarchies, assignment workspaces,
       institutional analytics.

@@ -7,6 +7,7 @@ import {
   type MutationCtx,
   type QueryCtx,
 } from "./_generated/server";
+import { assertSeatAvailable } from "./workspaceBilling";
 
 /**
  * Workspaces + membership + role-based access control.
@@ -407,6 +408,10 @@ export const inviteByEmail = mutation({
       await ctx.db.patch(existing._id, { role });
       return { membershipId: existing._id, updated: true };
     }
+    // Phase 9.2: refuse when the workspace is at its plan seat cap.
+    // Role patches above don't count against the cap — this is only
+    // for genuinely new memberships.
+    await assertSeatAvailable(ctx, workspaceId);
     const membershipId = await ctx.db.insert("workspaceMembers", {
       workspaceId,
       userId: target._id,
