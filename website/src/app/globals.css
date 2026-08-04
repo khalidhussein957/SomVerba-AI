@@ -1,5 +1,11 @@
 @import "tailwindcss";
 @import "tw-animate-css";
+/* KaTeX styles ship in every page's CSS bundle (~24 kB). Nested
+   layouts (e.g. `dashboard/documents/[docId]/layout.tsx`) CAN
+   import their own global CSS in the App Router — we just haven't
+   scoped a dedicated editor-route layout yet. Follow-up: move the
+   import there or to a dynamic <link> if the site surface grows
+   substantially beyond math-heavy documents. */
 @import "katex/dist/katex.min.css";
 @plugin "@tailwindcss/typography";
 
@@ -380,6 +386,46 @@ section[id] {
   .ProseMirror {
     max-width: 100% !important;
   }
+}
+
+/* Page + section break markers — visible dashed dividers in the
+   editor; both emit page-break-before via inline style (see the
+   extension's renderHTML) so print + PDF paginate at the marker. */
+.ProseMirror .sv-page-break,
+.ProseMirror .sv-section-break {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 1.5rem 0;
+  padding: 0.5rem 0;
+  border-top: 2px dashed var(--border);
+  border-bottom: 2px dashed var(--border);
+  color: var(--muted-foreground);
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.14em;
+  user-select: none;
+}
+.ProseMirror .sv-section-break {
+  border-color: var(--primary);
+  color: var(--primary);
+}
+
+/* Watermark — tiled SVG background so it scrolls with the doc AND
+   repeats down the page instead of stamping once at 30%. The
+   PageLayout plugin sets the `--sv-watermark` custom property to a
+   data-URL SVG on the ProseMirror root whenever the doc's watermark
+   attr is non-empty; this rule paints it as a repeating background
+   layer sized to a 600x400 tile. */
+.ProseMirror[data-page-watermark]:not([data-page-watermark=""]) {
+  position: relative;
+  background-image: var(--sv-watermark);
+  background-repeat: repeat;
+  background-size: 600px 400px;
+}
+.ProseMirror[data-page-watermark]:not([data-page-watermark=""]) > * {
+  position: relative;
+  z-index: 1;
 }
 
 /* Comment mark — subtle yellow highlight that also gives users an

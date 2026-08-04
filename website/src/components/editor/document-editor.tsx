@@ -58,6 +58,7 @@ import {
   BookmarkCommands,
   CrossReference,
 } from "./extensions/bookmarks";
+import { PageBreak, SectionBreak } from "./extensions/breaks";
 import { Comment } from "./extensions/comment";
 import { FindReplace } from "./extensions/find-replace";
 import { ImageWithResize } from "./extensions/image-resize";
@@ -232,6 +233,9 @@ const EDITOR_EXTENSIONS = [
   PageLayout,
   // Inline comment mark; threads live in convex.commentThreads.
   Comment,
+  // Manual page + section break markers.
+  PageBreak,
+  SectionBreak,
   // Image insertion via existing files.saveUpload pipeline. Inline
   // toggled so images sit within paragraphs, matching Word's default.
   // Wrapped by ImageWithResize so users can pick a width preset.
@@ -742,12 +746,13 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
         // every editor mount.
         const { exportEditorToPdf } = await import("@/lib/export-pdf");
         const docAttrs = editor.state.doc.attrs;
-        await exportEditorToPdf({
+        const { watermarkDropped } = await exportEditorToPdf({
           title: title || filename,
           editorRoot: proseMirror,
           fileName: `${filename}.pdf`,
           header: String(docAttrs.headerText ?? ""),
           footer: String(docAttrs.footerText ?? ""),
+          watermark: String(docAttrs.watermark ?? ""),
           paperSize: String(docAttrs.paperSize ?? "Letter") as
             | "Letter"
             | "A4"
@@ -758,6 +763,11 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
             | "landscape",
         });
         toast.success("Exported as PDF.", { id: t });
+        if (watermarkDropped) {
+          toast.info(
+            "Watermark couldn't be drawn in this PDF (jsPDF graphics-state API unavailable).",
+          );
+        }
       } catch (err) {
         toast.error(err instanceof Error ? err.message : "PDF export failed.", {
           id: t,
@@ -1472,6 +1482,11 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
               }
               documentId={docId}
               liveCommentThreadIds={liveCommentThreadIds}
+              workspaceId={doc?.workspaceId ?? null}
+              citationStyle={citationStyle}
+              onInsertCitation={(inText) => {
+                editor?.chain().focus().insertContent(inText).run();
+              }}
             />
           </div>
         )}

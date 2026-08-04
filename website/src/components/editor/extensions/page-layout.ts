@@ -34,6 +34,7 @@ declare module "@tiptap/core" {
       setMargin: (m: MarginPreset) => ReturnType;
       setPageHeader: (text: string) => ReturnType;
       setPageFooter: (text: string) => ReturnType;
+      setWatermark: (text: string) => ReturnType;
     };
   }
 }
@@ -48,9 +49,38 @@ const PAGE_LAYOUT_ATTRS = [
   "margin",
   "headerText",
   "footerText",
+  "watermark",
 ] as const;
 
 const pageLayoutPluginKey = new PluginKey("pageLayoutClass");
+
+/**
+ * Build an inline SVG rendering the user's watermark text, rotated
+ * and semi-transparent. Sized to a single tile — CSS repeats it
+ * across the whole editor height so the watermark scrolls with
+ * content instead of stamping once. Escapes any characters that
+ * would break the XML.
+ */
+function buildWatermarkSvg(text: string): string {
+  const escaped = text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="400" viewBox="0 0 600 400">
+    <text
+      x="300"
+      y="200"
+      fill="rgba(0,0,0,0.06)"
+      font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif"
+      font-size="72"
+      font-weight="700"
+      text-anchor="middle"
+      dominant-baseline="middle"
+      transform="rotate(-30 300 200)"
+    >${escaped}</text>
+  </svg>`;
+}
 
 export const PageLayout = Extension.create({
   name: "pageLayout",
@@ -65,6 +95,7 @@ export const PageLayout = Extension.create({
           margin: { default: "normal" },
           headerText: { default: "" },
           footerText: { default: "" },
+          watermark: { default: "" },
         },
       },
     ];
@@ -85,6 +116,7 @@ export const PageLayout = Extension.create({
       setMargin: (m: MarginPreset) => patch("margin", m),
       setPageHeader: (text: string) => patch("headerText", text),
       setPageFooter: (text: string) => patch("footerText", text),
+      setWatermark: (text: string) => patch("watermark", text),
     };
   },
 
@@ -116,8 +148,29 @@ export const PageLayout = Extension.create({
                   ? "data-page-header"
                   : key === "footerText"
                     ? "data-page-footer"
-                    : `data-page-${key.toLowerCase()}`;
+                    : key === "watermark"
+                      ? "data-page-watermark"
+                      : `data-page-${key.toLowerCase()}`;
               view.dom.setAttribute(dataKey, value);
+            }
+            // Watermark tiling: build a data-URL SVG containing the
+            // user's text and set it as a repeating background image
+            // on the editor root. This gives us a per-viewport-worth
+            // of scroll watermark that follows the content, without
+            // needing real pagination. Setting the CSS variable
+            // rather than the background-image inline lets globals
+            // define the pattern once and just pull the URL here.
+            const watermark = String(
+              (attrs as Record<string, unknown>).watermark ?? "",
+            ).trim();
+            if (watermark) {
+              const svg = buildWatermarkSvg(watermark);
+              view.dom.style.setProperty(
+                "--sv-watermark",
+                `url("data:image/svg+xml;utf8,${encodeURIComponent(svg)}")`,
+              );
+            } else {
+              view.dom.style.removeProperty("--sv-watermark");
             }
           };
           apply();

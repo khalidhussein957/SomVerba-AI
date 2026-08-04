@@ -25,7 +25,8 @@ export type EditorRightTab =
   | "stats"
   | "outline"
   | "insights"
-  | "comments";
+  | "comments"
+  | "references";
 
 /**
  * User-customised style overrides for the ribbon's Styles gallery.

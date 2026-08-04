@@ -3,7 +3,7 @@
 import { Popover } from "@base-ui/react/popover";
 import { api } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
-import type { Editor } from "@tiptap/react";
+import { useEditorState, type Editor } from "@tiptap/react";
 import { useMutation, useQuery } from "convex/react";
 import {
   AlignCenter,
@@ -54,6 +54,7 @@ import {
   Scissors,
   Search,
   SpellCheck,
+  SeparatorHorizontal,
   Sparkles,
   StickyNote,
   Strikethrough,
@@ -481,7 +482,10 @@ function RTile({
       className={cn(
         "inline-flex h-14 min-w-14 flex-col items-center justify-center gap-0.5 rounded-md px-2 text-[10px] font-medium transition disabled:opacity-40",
         active
-          ? "bg-primary/15 text-primary"
+          ? // Slightly stronger tint + border so the active state is
+            // visible at a glance in light mode; /15 alpha wasn't
+            // distinguishable enough from the default hover state.
+            "bg-primary/20 text-primary ring-1 ring-primary/25"
           : "text-muted-foreground hover:bg-muted hover:text-foreground",
       )}
     >
@@ -929,12 +933,23 @@ function InsertRibbon({
 // ─── LAYOUT ───────────────────────────────────────────────────────
 
 function LayoutRibbon({ editor }: RibbonProps & { editor: Editor }) {
-  const docAttrs = editor.state.doc.attrs;
-  const paperSize = String(docAttrs.paperSize ?? "Letter");
-  const orientation = String(docAttrs.orientation ?? "portrait");
-  const margin = String(docAttrs.margin ?? "normal");
-  const headerText = String(docAttrs.headerText ?? "");
-  const footerText = String(docAttrs.footerText ?? "");
+  // Subscribe to the doc's attrs so tile labels update the moment
+  // the user changes paper size / header / watermark from the same
+  // ribbon. Return `doc.attrs` bare (no `?? {}` fallback) so the
+  // referential-equality check stays valid — a fresh `{}` fallback
+  // would defeat the memo and force a re-render on every state
+  // tick during the transient editor-null window.
+  const docAttrs = useEditorState({
+    editor,
+    selector: (ctx) => ctx.editor?.state.doc.attrs,
+    equalityFn: (a, b) => a === b,
+  });
+  const paperSize = String(docAttrs?.paperSize ?? "Letter");
+  const orientation = String(docAttrs?.orientation ?? "portrait");
+  const margin = String(docAttrs?.margin ?? "normal");
+  const headerText = String(docAttrs?.headerText ?? "");
+  const footerText = String(docAttrs?.footerText ?? "");
+  const watermark = String(docAttrs?.watermark ?? "");
   return (
     <div className="scrollbar-hide flex items-stretch gap-2 overflow-x-auto">
       <RibbonGroup label="Page setup">
@@ -946,6 +961,10 @@ function LayoutRibbon({ editor }: RibbonProps & { editor: Editor }) {
       <RibbonSep />
 
       <RibbonGroup label="Header & footer">
+        {/* Active state (bg-primary/15 + text-primary) replaces the
+            "✓" suffix from earlier so the tile width stays constant
+            — the label would otherwise widen 10px when a header is
+            set and shift the whole group. */}
         <RTile
           onClick={() => {
             const next = window.prompt(
@@ -954,8 +973,9 @@ function LayoutRibbon({ editor }: RibbonProps & { editor: Editor }) {
             );
             if (next !== null) editor.chain().setPageHeader(next).run();
           }}
-          label={headerText ? "Header ✓" : "Header"}
+          label="Header"
           icon={Rows3}
+          active={headerText.length > 0}
         />
         <RTile
           onClick={() => {
@@ -965,8 +985,21 @@ function LayoutRibbon({ editor }: RibbonProps & { editor: Editor }) {
             );
             if (next !== null) editor.chain().setPageFooter(next).run();
           }}
-          label={footerText ? "Footer ✓" : "Footer"}
+          label="Footer"
           icon={Rows3}
+          active={footerText.length > 0}
+        />
+        <RTile
+          onClick={() => {
+            const next = window.prompt(
+              "Watermark (e.g. DRAFT, CONFIDENTIAL — leave blank to clear):",
+              watermark,
+            );
+            if (next !== null) editor.chain().setWatermark(next).run();
+          }}
+          label="Watermark"
+          icon={Rows3}
+          active={watermark.length > 0}
         />
       </RibbonGroup>
 
@@ -1004,11 +1037,14 @@ function LayoutRibbon({ editor }: RibbonProps & { editor: Editor }) {
 
       <RibbonGroup label="Arrange">
         <RTile
-          onClick={() =>
-            toast.info("Section / page breaks arrive with the layout batch.")
-          }
-          label="Break"
-          icon={Minus}
+          onClick={() => editor.chain().focus().insertPageBreak().run()}
+          label="Page break"
+          icon={FileText}
+        />
+        <RTile
+          onClick={() => editor.chain().focus().insertSectionBreak().run()}
+          label="Section break"
+          icon={SeparatorHorizontal}
         />
       </RibbonGroup>
     </div>

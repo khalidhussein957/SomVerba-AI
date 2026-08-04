@@ -699,23 +699,39 @@ scope; items are being shipped in batches on top of Phase 7.
       resolve / reopen / delete / reply per thread; click "Show" to
       scroll the doc to the first anchor.
 
+**Shipped in the breaks-watermark-refs batch (`feat/phase-7.10-breaks-watermark-refs`):**
+
+- [x] Page break + section break block nodes — manual insert nodes
+      with visible dashed dividers in the editor and inline
+      `page-break-before: always` so print + PDF export paginate at
+      the marker. Layout ribbon "Page break" + "Section break"
+      tiles.
+- [x] Watermark — doc-level text attribute on `doc`; rendered as a
+      rotated CSS pseudo-element behind body content in the editor
+      and as a per-page jsPDF text overlay (with graphics-state
+      opacity) in the PDF export.
+- [x] References right-sidebar tab — full workspace citation
+      library with a search filter and one-click insert, mirroring
+      the ribbon dropdown but staying open while writing.
+- [x] Footnote list reflow — `appendTransaction` plugin reorders
+      the trailing `FootnoteList` items whenever the body-order of
+      footnote refs changes, keeping orphan items intact at the end
+      and marking the reorder as `addToHistory: false` so undo
+      doesn't rewind past user edits.
+
 **Still deferred (needs its own batch — order roughly by
 dependency):**
 
-- [ ] Real per-page pagination (columns, page break / section break
-      nodes, running headers with automatic page numbers via
-      `counter(page)`). Tiptap has no native pagination — needs a
-      custom `PaginationExtension` or hand-rolled layout.
-- [ ] Watermark support (depends on the pagination extension).
+- [ ] Real per-page pagination with dynamic page-height estimation
+      + running headers with automatic `counter(page)` numbers.
+      Tiptap has no native pagination; needs a custom
+      `PaginationExtension` or hand-rolled layout.
+- [ ] Column layout (multi-column body regions).
 - [ ] Track changes + @mentions (needs Yjs for real-time collab).
 - [ ] Additional right-sidebar tabs beyond Outline / Insights /
-      Comments: Research (paper search / filters / summarise /
-      evidence extraction), References (citation library UI
-      mirroring what the ribbon offers), Review (readability /
+      Comments / References: Research (paper search / filters /
+      summarise / evidence extraction), Review (readability /
       consistency / duplicate-phrase detection).
-- [ ] Reflow of footnote list numbering on edit (labels are
-      derived at render time, but the FootnoteItem list ordering
-      still follows insertion order).
 
 ## Phase 8: Browser Extension and Cross-App Integrations (COMPLETE)
 
