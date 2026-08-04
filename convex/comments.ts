@@ -4,6 +4,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { mutation, query } from "./_generated/server";
 import { loadDocumentWithRole } from "./documents";
 import { notifyForComment } from "./notifications";
+import { getMembership } from "./workspaces";
 
 /**
  * Comment threads. Each thread lives here (bodies + author metadata
@@ -89,6 +90,16 @@ export const createThread = mutation({
       targetIds: targets,
       preview: buildPreview(body, `commented in "${doc.title || "Untitled"}"`),
     });
+    // Fan `@mention` notifications for users tagged inside the
+    // comment body itself. Bodies use `@[Name](userId)` markers
+    // (see extractBodyMentions) — those users get an extra
+    // `mention`-kind notification on top of any comment fan-out.
+    await notifyBodyMentions(ctx, {
+      body,
+      doc,
+      actorId: userId,
+      threadRowId: id,
+    });
     return id;
   },
 });
@@ -124,6 +135,12 @@ export const addReply = mutation({
       threadRowId,
       targetIds: Array.from(participants) as Id<"users">[],
       preview: buildPreview(body, `replied in "${doc.title || "Untitled"}"`),
+    });
+    await notifyBodyMentions(ctx, {
+      body,
+      doc,
+      actorId: userId,
+      threadRowId,
     });
     return null;
   },
@@ -234,6 +251,82 @@ async function newThreadTargets(
   targetSet.add(String(doc.userId));
   for (const a of admins) targetSet.add(String(a.userId));
   return Array.from(targetSet).slice(0, 20) as Id<"users">[];
+}
+
+/**
+ * Extract userIds referenced by `@[Name](userId)` tokens in a
+ * comment body. The comment input encodes mentions this way so
+ * they round-trip cleanly through plain-string storage.
+ */
+function extractBodyMentions(body: string): string[] {
+  const rx = /@\[([^\]]+)\]\(([^)]+)\)/g;
+  const out: string[] = [];
+  let m: RegExpExecArray | null;
+  while ((m = rx.exec(body)) !== null) {
+    const id = m[2]?.trim();
+    if (id) out.push(id);
+  }
+  return out;
+}
+
+/**
+ * Fan `mention`-kind notifications for every `@[Name](userId)`
+ * token in a comment body. Runs alongside the primary comment /
+ * reply notification so a mentioned user sees an explicit
+ * `mention` row even if they're not otherwise a thread
+ * participant. Membership + self-mention filtering happen inside
+ * `notifyForComment` (via targetIds filtering).
+ */
+async function notifyBodyMentions(
+  ctx: import("./_generated/server").MutationCtx,
+  {
+    body,
+    doc,
+    actorId,
+    threadRowId,
+  }: {
+    body: string;
+    doc: Doc<"documents">;
+    actorId: Id<"users">;
+    threadRowId: Id<"commentThreads">;
+  },
+): Promise<void> {
+  const rawIds = extractBodyMentions(body);
+  if (rawIds.length === 0) return;
+  // Intersect against workspace membership so an @-mention pointing
+  // at a non-member (imported doc, deleted user, hand-typed id)
+  // can't fire a stray notification. Legacy user-owned docs only
+  // notify the owner.
+  const uniqueIds = Array.from(new Set(rawIds));
+  let targets: Id<"users">[] = [];
+  if (doc.workspaceId === undefined) {
+    targets = uniqueIds
+      .filter((u) => u === String(doc.userId))
+      .map((u) => u as unknown as Id<"users">);
+  } else {
+    const workspaceId = doc.workspaceId;
+    const memberships = await Promise.all(
+      uniqueIds.map((u) =>
+        getMembership(ctx, workspaceId, u as unknown as Id<"users">),
+      ),
+    );
+    targets = uniqueIds
+      .filter((_, i) => memberships[i] !== null)
+      .map((u) => u as unknown as Id<"users">);
+  }
+  if (targets.length === 0) return;
+  const actor = await ctx.db.get(actorId);
+  const actorLabel = actor?.name ?? actor?.email ?? "Someone";
+  await notifyForComment(ctx, {
+    kind: "comment", // uses "comment" kind for icon consistency; the
+                      // preview clarifies it's a mention.
+    actorId,
+    documentId: doc._id,
+    workspaceId: doc.workspaceId,
+    threadRowId,
+    targetIds: targets,
+    preview: `${actorLabel} mentioned you in a comment on "${doc.title || "Untitled"}"`,
+  });
 }
 
 function buildPreview(body: string, action: string): string {

@@ -765,6 +765,21 @@ scope; items are being shipped in batches on top of Phase 7.
       fires an assignment notification, sidebar Comments tab has
       a per-thread `<select>` picker of workspace members.
 
+**Shipped in the inbox-comment-mentions batch
+(`feat/phase-7.13-inbox-comment-mentions`):**
+
+- [x] Dedicated `/dashboard/inbox` route with a paginated
+      cursor-based query, kind + read-state filters, per-row
+      Mark-read + a "Mark all read (N)" bulk action. Header
+      dropdown gets an "Open inbox →" link.
+- [x] Comment body mentions — reply input in each ThreadCard
+      swapped for a new `MentionInput` component that autocompletes
+      workspace members via `@`; stored as `@[Name](userId)`
+      tokens; `renderCommentBody` turns them into pill spans.
+      Server-side parser + `notifyBodyMentions` fans an extra
+      `mention` notification (intersected against workspace
+      membership) to tagged users when a comment lands.
+
 **Still deferred (needs its own batch — order roughly by
 dependency):**
 
@@ -775,11 +790,10 @@ dependency):**
 - [ ] Track changes (needs Yjs for real-time collab; the
       `comment` mark + `mention` node are the two collab primitives
       already in place).
-- [ ] Dedicated `/dashboard/inbox` route for browsing older
-      notifications beyond the 40-row header cap.
-- [ ] Mention picker + assignee dropdown inside comment thread
-      bodies (needs the mention picker to work outside the main
-      editor DOM).
+- [ ] Inline "Add comment" flow uses the MentionInput too (still a
+      `window.prompt` at the ribbon layer).
+- [ ] Rich comment bodies (bold / italic / code / links) — the
+      current body is plain text plus `@[…]` tokens.
 
 ## Phase 8: Browser Extension and Cross-App Integrations (COMPLETE)
 

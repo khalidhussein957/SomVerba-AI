@@ -37,6 +37,10 @@ import {
 import Link from "next/link";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
+import {
+  MentionInput,
+  renderCommentBody,
+} from "@/components/dashboard/mention-input";
 import { checkPlanGate } from "@/lib/plan-gate";
 import { cn } from "@/lib/utils";
 
@@ -907,6 +911,7 @@ function CommentsTab({
                 thread={t}
                 members={members ?? null}
                 detached={!liveThreadIds.has(t.threadId)}
+                workspaceId={workspaceId}
               />
             ))}
           </ul>
@@ -924,6 +929,7 @@ function CommentsTab({
                 thread={t}
                 members={members ?? null}
                 detached={!liveThreadIds.has(t.threadId)}
+                workspaceId={workspaceId}
               />
             ))}
           </ul>
@@ -962,10 +968,12 @@ const ThreadCard = memo(function ThreadCard({
   thread: t,
   members,
   detached,
+  workspaceId,
 }: {
   thread: Thread;
   members: Member[] | null;
   detached: boolean;
+  workspaceId: Id<"workspaces"> | null;
 }) {
   const addReply = useMutation(api.comments.addReply);
   const resolve = useMutation(api.comments.resolveThread);
@@ -1115,18 +1123,24 @@ const ThreadCard = memo(function ThreadCard({
             key={i}
             className="rounded-md bg-muted/50 px-2 py-1.5 text-xs text-foreground"
           >
-            {m.body}
+            {renderCommentBody(m.body)}
           </li>
         ))}
       </ol>
       {t.resolvedAt === undefined && (
         <div className="mt-2 flex items-center gap-2">
-          <input
-            type="text"
+          <MentionInput
             value={replyDraft}
-            onChange={(e) => setReplyDraft(e.target.value)}
-            placeholder="Reply…"
-            className="h-8 flex-1 rounded-md border border-border bg-background px-2 text-xs outline-none focus:border-primary"
+            onChange={setReplyDraft}
+            workspaceId={workspaceId}
+            placeholder="Reply… (type @ to mention)"
+            className="flex-1"
+            onSubmit={() => {
+              const body = replyDraft.trim();
+              if (!body) return;
+              void addReply({ threadRowId: t._id, body });
+              setReplyDraft("");
+            }}
           />
           <Button
             variant="outline"

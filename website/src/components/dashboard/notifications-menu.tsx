@@ -68,6 +68,14 @@ export function NotificationsMenu() {
             </button>
           )}
         </div>
+        <div className="border-b border-border px-3 py-1 text-right">
+          <Link
+            href="/dashboard/inbox"
+            className="text-[11px] text-primary underline-offset-4 hover:underline"
+          >
+            Open inbox →
+          </Link>
+        </div>
         <div className="max-h-[60vh] overflow-y-auto">
           {notifications === undefined ? (
             <p className="p-4 text-xs text-muted-foreground">Loading…</p>

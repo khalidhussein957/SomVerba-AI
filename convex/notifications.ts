@@ -172,6 +172,89 @@ export const markRead = mutation({
   },
 });
 
+/**
+ * Cursor-based inbox query for `/dashboard/inbox`. Returns rows
+ * chronologically (newest first) with optional filters by kind +
+ * read state, plus a `nextCursor` for "Load more" pagination.
+ *
+ * We paginate by `_creationTime` (via the `by_user_and_created`
+ * index) rather than a Convex `paginate()` helper because the
+ * filters may exclude arbitrary rows — a fixed page size after
+ * filtering could return anywhere from 0 to N items per page.
+ */
+export const listPaged = query({
+  args: {
+    kind: v.union(
+      v.literal("all"),
+      v.literal("mention"),
+      v.literal("comment"),
+      v.literal("comment_reply"),
+      v.literal("assignment"),
+    ),
+    readState: v.union(
+      v.literal("all"),
+      v.literal("unread"),
+      v.literal("read"),
+    ),
+    cursor: v.optional(v.number()),
+  },
+  returns: v.object({
+    items: v.array(notificationShape),
+    nextCursor: v.union(v.number(), v.null()),
+  }),
+  handler: async (ctx, { kind, readState, cursor }) => {
+    const userId = await getAuthUserId(ctx);
+    if (userId === null) return { items: [], nextCursor: null };
+    // Fetch a slightly larger window than we return so filtered-out
+    // rows don't collapse the effective page size. Capped at 200
+    // per call to bound the read cost.
+    const WINDOW = 100;
+    const PAGE = 25;
+    const fetched = await ctx.db
+      .query("notifications")
+      .withIndex("by_user_and_created", (q) => q.eq("userId", userId))
+      .order("desc")
+      .filter((q) =>
+        cursor === undefined
+          ? q.eq(q.field("userId"), userId)
+          : q.lt(q.field("_creationTime"), cursor),
+      )
+      .take(WINDOW);
+    const filtered = fetched.filter((n) => {
+      if (kind !== "all" && n.kind !== kind) return false;
+      if (readState === "unread" && n.readAt !== undefined) return false;
+      if (readState === "read" && n.readAt === undefined) return false;
+      return true;
+    });
+    const page = filtered.slice(0, PAGE);
+    // Compute the next cursor from the LAST fetched row (not the
+    // last emitted one) so filters don't strand rows: subsequent
+    // pages continue from just past the fetched window.
+    const nextCursor =
+      fetched.length < WINDOW
+        ? null
+        : (fetched[fetched.length - 1]?._creationTime ?? null);
+    const items = await Promise.all(
+      page.map(async (n) => {
+        const actor = await ctx.db.get(n.actorId);
+        return {
+          _id: n._id,
+          _creationTime: n._creationTime,
+          kind: n.kind,
+          actorId: n.actorId,
+          actorName: actor?.name ?? actor?.email ?? null,
+          documentId: n.documentId,
+          workspaceId: n.workspaceId ?? null,
+          threadRowId: n.threadRowId ?? null,
+          preview: n.preview,
+          readAt: n.readAt ?? null,
+        };
+      }),
+    );
+    return { items, nextCursor };
+  },
+});
+
 export const markAllRead = mutation({
   args: {},
   returns: v.number(),
