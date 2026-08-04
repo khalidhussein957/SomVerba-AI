@@ -318,32 +318,43 @@ section[id] {
 /* ─── Page layout ──────────────────────────────────────────────
  * The PageLayout extension writes doc-level attrs onto the
  * ProseMirror root as data-* attributes. On-screen we translate
- * the paper-size choice into a max-width so the editor visibly
+ * (size, orientation) into a max-width so the editor visibly
  * behaves like a page; margin presets modulate padding.
- * Print + PDF export honour the same attributes via @page rules.
+ *
+ * Print output honours the doc's chosen size + orientation via
+ * PDF export (jsPDF is passed the same values). The bare @page
+ * rule below only enforces browser-print margins — CSS @page
+ * has no attribute-selector syntax, so paper size in browser
+ * print falls back to whatever the OS dialog chooses. Use
+ * Export → PDF for a faithful render.
  */
-.ProseMirror[data-page-papersize="Letter"] {
+.ProseMirror[data-page-papersize="Letter"][data-page-orientation="portrait"] {
   max-width: 8.5in;
-  margin-left: auto;
-  margin-right: auto;
 }
-.ProseMirror[data-page-papersize="A4"] {
-  max-width: 210mm;
-  margin-left: auto;
-  margin-right: auto;
-}
-.ProseMirror[data-page-papersize="Legal"] {
-  max-width: 8.5in;
-  margin-left: auto;
-  margin-right: auto;
-}
-.ProseMirror[data-page-papersize="A5"] {
-  max-width: 148mm;
-  margin-left: auto;
-  margin-right: auto;
-}
-.ProseMirror[data-page-orientation="landscape"] {
+.ProseMirror[data-page-papersize="Letter"][data-page-orientation="landscape"] {
   max-width: 11in;
+}
+.ProseMirror[data-page-papersize="A4"][data-page-orientation="portrait"] {
+  max-width: 210mm;
+}
+.ProseMirror[data-page-papersize="A4"][data-page-orientation="landscape"] {
+  max-width: 297mm;
+}
+.ProseMirror[data-page-papersize="Legal"][data-page-orientation="portrait"] {
+  max-width: 8.5in;
+}
+.ProseMirror[data-page-papersize="Legal"][data-page-orientation="landscape"] {
+  max-width: 14in;
+}
+.ProseMirror[data-page-papersize="A5"][data-page-orientation="portrait"] {
+  max-width: 148mm;
+}
+.ProseMirror[data-page-papersize="A5"][data-page-orientation="landscape"] {
+  max-width: 210mm;
+}
+.ProseMirror[data-page-papersize] {
+  margin-left: auto;
+  margin-right: auto;
 }
 .ProseMirror[data-page-margin="narrow"] {
   padding-left: 1.5rem !important;
@@ -358,8 +369,10 @@ section[id] {
   padding-right: 5rem !important;
 }
 
-/* Print + PDF: emit real @page rules with header/footer wired via
-   named strings so the doc's data attributes drive the output. */
+/* Browser Print applies a flat 0.75in @page margin — the doc's
+   chosen paper size / orientation is NOT plumbed through here
+   (CSS @page has no attribute selector). Use the PDF export
+   for a faithful per-document render. */
 @media print {
   @page {
     margin: 0.75in;

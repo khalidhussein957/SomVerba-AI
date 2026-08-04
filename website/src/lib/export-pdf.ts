@@ -25,9 +25,28 @@ type Html2PdfOptions = {
   pagebreak?: { mode?: string[] };
 };
 
+type JsPdfInstance = {
+  internal: {
+    getNumberOfPages: () => number;
+    pageSize: {
+      getWidth: () => number;
+      getHeight: () => number;
+    };
+  };
+  setPage: (n: number) => void;
+  setFontSize: (size: number) => void;
+  setTextColor: (r: number, g?: number, b?: number) => void;
+  text: (text: string, x: number, y: number, opts?: { align?: string }) => void;
+};
+
 type Html2PdfChain = {
   set: (opts: Html2PdfOptions) => Html2PdfChain;
   from: (el: HTMLElement) => Html2PdfChain;
+  toPdf: () => Html2PdfChain;
+  get: (
+    kind: "pdf",
+    callback: (pdf: JsPdfInstance) => void,
+  ) => Html2PdfChain;
   save: () => Promise<void>;
 };
 
@@ -85,26 +104,21 @@ export async function exportEditorToPdf({
   }
 
   const container = document.createElement("div");
-  container.style.width = pageWidthPx(paperSize, orientation);
-  container.style.padding = "48px";
+  const widthPx = pageWidthPx(paperSize, orientation);
+  container.style.width = widthPx;
+  // Scale padding to page width (~6%) so landscape / small paper
+  // doesn't produce very narrow lines from a fixed 48px gutter.
+  const pxNum = Number.parseInt(widthPx, 10);
+  const pad = Number.isFinite(pxNum)
+    ? `${Math.max(24, Math.round(pxNum * 0.06))}px`
+    : "48px";
+  container.style.padding = pad;
   container.style.color = "#111";
   container.style.background = "#fff";
   container.style.fontFamily =
     "system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif";
   container.style.fontSize = "14px";
   container.style.lineHeight = "1.6";
-
-  if (header?.trim()) {
-    const headerEl = document.createElement("div");
-    headerEl.textContent = header;
-    headerEl.style.fontSize = "11px";
-    headerEl.style.color = "#666";
-    headerEl.style.textAlign = "center";
-    headerEl.style.marginBottom = "12px";
-    headerEl.style.borderBottom = "1px solid #eee";
-    headerEl.style.paddingBottom = "4px";
-    container.appendChild(headerEl);
-  }
 
   const heading = document.createElement("h1");
   heading.textContent = title;
@@ -122,27 +136,22 @@ export async function exportEditorToPdf({
   inlineComputedStyles(editorRoot, clone);
   container.appendChild(clone);
 
-  if (footer?.trim()) {
-    const footerEl = document.createElement("div");
-    footerEl.textContent = footer;
-    footerEl.style.fontSize = "11px";
-    footerEl.style.color = "#666";
-    footerEl.style.textAlign = "center";
-    footerEl.style.marginTop = "16px";
-    footerEl.style.borderTop = "1px solid #eee";
-    footerEl.style.paddingTop = "4px";
-    container.appendChild(footerEl);
-  }
-
   container.style.position = "fixed";
   container.style.left = "-10000px";
   container.style.top = "0";
   document.body.appendChild(container);
 
   try {
+    // Header + footer are drawn PER PAGE via jsPDF.text after
+    // html2pdf finishes rasterising. Adding them to the offscreen
+    // container only puts them on the first / last page since
+    // html2pdf paginates around fixed DOM. Page numbers use
+    // jsPDF's internal counter so they follow the actual page count.
+    const trimmedHeader = header?.trim() ?? "";
+    const trimmedFooter = footer?.trim() ?? "";
     await html2pdf()
       .set({
-        margin: [10, 10, 10, 10],
+        margin: [15, 10, 15, 10],
         filename: fileName,
         html2canvas: { scale: 1.5, useCORS: true, backgroundColor: "#ffffff" },
         jsPDF: {
@@ -153,6 +162,32 @@ export async function exportEditorToPdf({
         pagebreak: { mode: ["css", "legacy"] },
       })
       .from(container)
+      .toPdf()
+      .get("pdf", (pdf) => {
+        const pageCount = pdf.internal.getNumberOfPages();
+        const pageWidth = pdf.internal.pageSize.getWidth();
+        const pageHeight = pdf.internal.pageSize.getHeight();
+        pdf.setFontSize(9);
+        pdf.setTextColor(120, 120, 120);
+        for (let i = 1; i <= pageCount; i++) {
+          pdf.setPage(i);
+          if (trimmedHeader) {
+            pdf.text(trimmedHeader, pageWidth / 2, 8, { align: "center" });
+          }
+          if (trimmedFooter) {
+            pdf.text(trimmedFooter, pageWidth / 2, pageHeight - 6, {
+              align: "center",
+            });
+          }
+          // Always emit a small "N of M" page counter — the reviewer
+          // called out that the ribbon labels imply per-page output;
+          // this gives users a visible page indicator even when they
+          // haven't set a custom footer.
+          pdf.text(`${i} / ${pageCount}`, pageWidth - 10, pageHeight - 6, {
+            align: "right",
+          });
+        }
+      })
       .save();
   } finally {
     container.remove();

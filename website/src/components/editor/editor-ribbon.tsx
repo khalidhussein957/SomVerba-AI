@@ -2483,10 +2483,8 @@ function CitationImportTile({
           const text = await file.text();
           const t = toast.loading(`Importing ${file.name}…`);
           try {
-            const { inserted, skipped, format } = await importRefs({
-              workspaceId,
-              text,
-            });
+            const { inserted, skipped, duplicates, trimmed, format } =
+              await importRefs({ workspaceId, text });
             if (format === "unknown") {
               toast.error(
                 "Couldn't detect RIS or BibTeX in that file.",
@@ -2494,8 +2492,16 @@ function CitationImportTile({
               );
               return;
             }
+            const notes: string[] = [];
+            if (skipped > 0) notes.push(`${skipped} skipped (no title)`);
+            if (duplicates > 0)
+              notes.push(`${duplicates} duplicate DOI${duplicates === 1 ? "" : "s"}`);
+            if (trimmed > 0)
+              notes.push(
+                `${trimmed} trimmed — split the file to import more`,
+              );
             toast.success(
-              `Imported ${inserted} ${format.toUpperCase()} source${inserted === 1 ? "" : "s"}${skipped > 0 ? ` (${skipped} skipped)` : ""}.`,
+              `Imported ${inserted} ${format.toUpperCase()} source${inserted === 1 ? "" : "s"}${notes.length > 0 ? ` (${notes.join("; ")})` : ""}.`,
               { id: t },
             );
           } catch (err) {

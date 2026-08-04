@@ -144,6 +144,13 @@ type Props = {
 
   // Comments tab
   documentId: Id<"documents">;
+  /**
+   * Set of comment thread ids currently anchored in the live doc.
+   * Threads whose id isn't in this set are rendered with a
+   * "detached" indicator so users can see when the underlying text
+   * has been deleted.
+   */
+  liveCommentThreadIds: ReadonlySet<string>;
 };
 
 export type OutlineEntry = {
@@ -312,6 +319,7 @@ export function EditorRightPanel(props: Props) {
     wordCountGoal,
     onSetWordCountGoal,
     documentId,
+    liveCommentThreadIds,
   } = props;
 
   const grammarCount = grammarIssues?.length ?? 0;
@@ -431,7 +439,12 @@ export function EditorRightPanel(props: Props) {
             onSetWordCountGoal={onSetWordCountGoal}
           />
         )}
-        {activeTab === "comments" && <CommentsTab documentId={documentId} />}
+        {activeTab === "comments" && (
+          <CommentsTab
+            documentId={documentId}
+            liveThreadIds={liveCommentThreadIds}
+          />
+        )}
       </div>
     </aside>
   );
@@ -800,7 +813,13 @@ function fleschInterpretation(score: number): string {
  * Clicking a thread scrolls its first anchor into view via the
  * `data-thread-id` attribute rendered by the Comment mark.
  */
-function CommentsTab({ documentId }: { documentId: Id<"documents"> }) {
+function CommentsTab({
+  documentId,
+  liveThreadIds,
+}: {
+  documentId: Id<"documents">;
+  liveThreadIds: ReadonlySet<string>;
+}) {
   const threads = useQuery(api.comments.listForDocument, { documentId });
   const addReply = useMutation(api.comments.addReply);
   const resolve = useMutation(api.comments.resolveThread);
@@ -830,26 +849,41 @@ function CommentsTab({ documentId }: { documentId: Id<"documents"> }) {
   const resolved = threads.filter((t) => t.resolvedAt !== undefined);
 
   const focusAnchor = (threadId: string) => {
+    // Scope to `.sv-editor-root` so the version-preview clone (which
+    // also gets `.ProseMirror` via generateHTML + dangerouslySetInnerHTML)
+    // can't steal the scroll target.
     const el = document.querySelector<HTMLElement>(
-      `.ProseMirror [data-thread-id="${CSS.escape(threadId)}"]`,
+      `.sv-editor-root [data-thread-id="${CSS.escape(threadId)}"]`,
     );
     el?.scrollIntoView({ behavior: "smooth", block: "center" });
   };
 
-  const renderThread = (t: typeof threads[number]) => (
+  const renderThread = (t: typeof threads[number]) => {
+    const detached = !liveThreadIds.has(t.threadId);
+    return (
     <li
       key={t._id}
-      className="rounded-lg border border-border bg-background p-3"
+      className={cn(
+        "rounded-lg border border-border bg-background p-3",
+        detached && "border-dashed opacity-70",
+      )}
     >
       <div className="flex items-center gap-2">
         <span className="text-[10px] uppercase tracking-[0.14em] text-muted-foreground">
           {new Date(t.createdAt).toLocaleString()}
         </span>
+        {detached && (
+          <span className="rounded-full bg-muted px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
+            Detached
+          </span>
+        )}
         <div className="ml-auto flex items-center gap-1">
           <Button
             variant="ghost"
             size="sm"
             onClick={() => focusAnchor(t.threadId)}
+            disabled={detached}
+            title={detached ? "Original text was deleted" : undefined}
           >
             Show
           </Button>
@@ -923,7 +957,8 @@ function CommentsTab({ documentId }: { documentId: Id<"documents"> }) {
         </div>
       )}
     </li>
-  );
+    );
+  };
 
   return (
     <div className="grid gap-4 p-3">

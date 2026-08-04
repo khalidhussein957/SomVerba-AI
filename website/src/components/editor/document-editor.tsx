@@ -378,8 +378,13 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
     immediatelyRender: false,
     editorProps: {
       attributes: {
+        // `sv-editor-root` lets callers scope DOM queries to the
+        // LIVE editor node (vs. the version-preview clone that also
+        // renders `.ProseMirror` via dangerouslySetInnerHTML).
+        // Comment focus + footnote jumps use it to avoid stealing
+        // scroll targets from a stale preview.
         class:
-          "prose prose-neutral max-w-none min-h-[60vh] focus:outline-none px-8 py-10 text-lg leading-8 " +
+          "prose prose-neutral max-w-none min-h-[60vh] focus:outline-none px-8 py-10 text-lg leading-8 sv-editor-root " +
           "prose-headings:tracking-tight prose-a:text-primary " +
           "prose-table:my-4 " +
           "[&_table]:w-full [&_table]:border-collapse " +
@@ -438,6 +443,25 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
     },
     [editor],
   );
+
+  // Live set of comment thread ids anchored in the current doc.
+  // The Comments sidebar uses this to render an "orphaned" indicator
+  // for threads whose underlying text has since been deleted.
+  const liveCommentThreadIds = useMemo(() => {
+    const ids = new Set<string>();
+    if (!currentDoc) return ids;
+    currentDoc.descendants((node) => {
+      if (!node.isText) return true;
+      for (const mark of node.marks) {
+        if (mark.type.name === "comment") {
+          const id = String(mark.attrs.threadId ?? "");
+          if (id) ids.add(id);
+        }
+      }
+      return true;
+    });
+    return ids;
+  }, [currentDoc]);
 
   const persist = useCallback(
     async (patch: { title?: string; contentJson?: string }) => {
@@ -1447,6 +1471,7 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
                 setWordCountGoal(String(docId), goal)
               }
               documentId={docId}
+              liveCommentThreadIds={liveCommentThreadIds}
             />
           </div>
         )}

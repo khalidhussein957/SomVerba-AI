@@ -99,8 +99,16 @@ export const PageLayout = Extension.create({
       new Plugin({
         key: pageLayoutPluginKey,
         view: (view) => {
+          // Cache the last-applied attrs object so we can short-
+          // circuit `setAttribute` calls on every keystroke — most
+          // transactions leave doc.attrs alone, and setAttribute
+          // still touches the attribute node even when the value is
+          // unchanged.
+          let lastAttrs: unknown = null;
           const apply = () => {
             const attrs = view.state.doc.attrs;
+            if (attrs === lastAttrs) return;
+            lastAttrs = attrs;
             for (const key of PAGE_LAYOUT_ATTRS) {
               const value = String((attrs as Record<string, unknown>)[key] ?? "");
               const dataKey =

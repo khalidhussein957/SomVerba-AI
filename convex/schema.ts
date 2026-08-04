@@ -294,6 +294,11 @@ export default defineSchema({
   // The mark is the anchor; the thread body lives here so multiple
   // replies don't bloat the doc JSON.
   commentThreads: defineTable({
+    // Optional so legacy user-owned documents (no workspace) can
+    // still carry comments. When we later add a workspace-scoped
+    // listing query, it MUST filter for `workspaceId !== undefined`
+    // or fall back to the document-scoped index — otherwise these
+    // legacy rows won't appear.
     workspaceId: v.optional(v.id("workspaces")),
     documentId: v.id("documents"),
     threadId: v.string(),

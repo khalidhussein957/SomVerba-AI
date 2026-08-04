@@ -67,28 +67,41 @@ export const Comment = Mark.create({
         (threadId?: string) =>
         ({ tr, state, dispatch }) => {
           if (!dispatch) return true;
-          // If a specific threadId is provided, only strip marks that
-          // match — otherwise remove every comment mark in the
-          // selection.
-          state.doc.nodesBetween(
-            state.selection.from,
-            state.selection.to,
-            (node, pos) => {
-              const marks = node.marks.filter(
-                (m) => m.type.name === "comment",
-              );
-              for (const mark of marks) {
-                if (!threadId || mark.attrs.threadId === threadId) {
-                  tr.removeMark(
-                    pos,
-                    pos + node.nodeSize,
-                    mark,
-                  );
+          // When a specific threadId is passed we walk the WHOLE doc
+          // so a rollback still finds the mark after the user has
+          // moved the caret (the previous implementation only scanned
+          // the current selection, which meant an errored server
+          // create left a phantom mark behind). Without a threadId
+          // we behave the old way and clear every comment mark
+          // inside the current selection.
+          if (threadId) {
+            state.doc.descendants((node, pos) => {
+              if (!node.isText) return true;
+              for (const mark of node.marks) {
+                if (
+                  mark.type.name === "comment" &&
+                  mark.attrs.threadId === threadId
+                ) {
+                  tr.removeMark(pos, pos + node.nodeSize, mark);
                 }
               }
               return true;
-            },
-          );
+            });
+          } else {
+            state.doc.nodesBetween(
+              state.selection.from,
+              state.selection.to,
+              (node, pos) => {
+                if (!node.isText) return true;
+                for (const mark of node.marks) {
+                  if (mark.type.name === "comment") {
+                    tr.removeMark(pos, pos + node.nodeSize, mark);
+                  }
+                }
+                return true;
+              },
+            );
+          }
           dispatch(tr);
           return true;
         },
