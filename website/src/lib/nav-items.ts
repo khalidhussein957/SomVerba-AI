@@ -64,6 +64,11 @@ export const userNavGroups: NavGroup[] = [
   {
     label: "Setup",
     items: [
+      {
+        href: "/dashboard/organization",
+        label: "Organization",
+        icon: Building2,
+      },
       { href: "/dashboard/extension", label: "Extension", icon: Puzzle },
     ],
   },
