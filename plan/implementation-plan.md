@@ -784,19 +784,24 @@ top-level phases and are tracked below as Phase 10 and Phase 11.
 
 **Escalated to their own top-level phases:**
 
-- Real per-page pagination → **Phase 10** (custom
+- Real per-page pagination → **Phase 12** (custom
   `PaginationExtension` with dynamic page-height estimation +
   running headers with automatic `counter(page)` numbers).
 - Track changes → **Phase 11** (needs Yjs collab foundation; the
   `comment` mark + `mention` node from Phase 7.5 are the two collab
   primitives already in place).
 
-**Small polish left for a future 7.5 addendum:**
+**Explicitly deferred (non-blocking, tracked for a future 7.5.x
+addendum — Phase 7.5 is still COMPLETE):**
 
-- [ ] Inline "Add comment" ribbon flow using the `MentionInput`
-      component (still a `window.prompt` at the ribbon layer).
-- [ ] Rich comment bodies (bold / italic / code / links) — current
-      body is plain text plus `@[…](userId)` tokens.
+- [-] Inline "Add comment" ribbon flow using the `MentionInput`
+      component. Currently `window.prompt`; swapping requires an
+      inline card in the ribbon (not blocking any downstream
+      feature — replies already support @mentions via ThreadCard).
+- [-] Rich comment bodies (bold / italic / code / links). Current
+      body is plain text plus `@[…](userId)` tokens; rich formatting
+      would need a mini Tiptap instance per input surface. Deferred
+      until the collab primitives from Phase 11 land.
 
 ## Phase 8: Browser Extension and Cross-App Integrations (COMPLETE)
 
@@ -942,13 +947,14 @@ insertion inline (still routed through the citations page).
 - [] Argument strength score
 - [] Document consistency score
 
-## Phase 10: Per-page pagination (NOT STARTED)
+## Phase 12: Per-page pagination (NOT STARTED)
 
 Escalated out of Phase 7.5 because it needs a dedicated
 `PaginationExtension` — Tiptap has no native pagination and every
 downstream feature (running headers with `counter(page)`, page-count
 Stats, print-accurate PDF export, drag-a-page reordering) depends
-on knowing where page breaks fall.
+on knowing where page breaks fall. Renumbered to 12 to avoid
+colliding with the pre-existing Phase 10 (Advanced Intelligence).
 
 - [ ] `PaginationExtension` — measures rendered block heights and
       inserts virtual page-break decorations in the editor.

@@ -3,7 +3,8 @@ import { v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import { mutation, query } from "./_generated/server";
 import { loadDocumentWithRole } from "./documents";
-import { notifyForComment } from "./notifications";
+import { parseMentionRefs } from "./mentionRefs";
+import { notifyForComment, notifyForCommentMention } from "./notifications";
 import { getMembership } from "./workspaces";
 
 /**
@@ -254,28 +255,21 @@ async function newThreadTargets(
 }
 
 /**
- * Extract userIds referenced by `@[Name](userId)` tokens in a
- * comment body. The comment input encodes mentions this way so
- * they round-trip cleanly through plain-string storage.
- */
-function extractBodyMentions(body: string): string[] {
-  const rx = /@\[([^\]]+)\]\(([^)]+)\)/g;
-  const out: string[] = [];
-  let m: RegExpExecArray | null;
-  while ((m = rx.exec(body)) !== null) {
-    const id = m[2]?.trim();
-    if (id) out.push(id);
-  }
-  return out;
-}
-
-/**
  * Fan `mention`-kind notifications for every `@[Name](userId)`
  * token in a comment body. Runs alongside the primary comment /
  * reply notification so a mentioned user sees an explicit
  * `mention` row even if they're not otherwise a thread
- * participant. Membership + self-mention filtering happen inside
- * `notifyForComment` (via targetIds filtering).
+ * participant.
+ *
+ * Validates userIds via `ctx.db.normalizeId("users", ...)` BEFORE
+ * hitting `getMembership` — a hand-crafted body like `@[X](bad)`
+ * would otherwise throw at the index-lookup validator, rolling
+ * back the entire `createThread`/`addReply` mutation (DoS vector
+ * flagged by the review).
+ *
+ * Dedupes against unread notifications for the same
+ * (target, threadRowId, actor) so replying repeatedly with the
+ * same mention doesn't stack duplicates in the target's inbox.
  */
 async function notifyBodyMentions(
   ctx: import("./_generated/server").MutationCtx,
@@ -291,35 +285,37 @@ async function notifyBodyMentions(
     threadRowId: Id<"commentThreads">;
   },
 ): Promise<void> {
-  const rawIds = extractBodyMentions(body);
-  if (rawIds.length === 0) return;
+  const refs = parseMentionRefs(body);
+  if (refs.length === 0) return;
+  // Normalize + validate ids FIRST so malformed strings can't
+  // reach getMembership (which throws at the index-lookup
+  // validator, rolling back the caller's mutation).
+  const uniqueIds = Array.from(new Set(refs.map((r) => r.userId)));
+  const validIds: Id<"users">[] = [];
+  for (const raw of uniqueIds) {
+    const normalized = ctx.db.normalizeId("users", raw);
+    if (normalized !== null) validIds.push(normalized);
+  }
+  if (validIds.length === 0) return;
+
   // Intersect against workspace membership so an @-mention pointing
-  // at a non-member (imported doc, deleted user, hand-typed id)
+  // at a non-member (imported doc, deleted user, spoofed id)
   // can't fire a stray notification. Legacy user-owned docs only
   // notify the owner.
-  const uniqueIds = Array.from(new Set(rawIds));
   let targets: Id<"users">[] = [];
   if (doc.workspaceId === undefined) {
-    targets = uniqueIds
-      .filter((u) => u === String(doc.userId))
-      .map((u) => u as unknown as Id<"users">);
+    targets = validIds.filter((u) => u === doc.userId);
   } else {
     const workspaceId = doc.workspaceId;
     const memberships = await Promise.all(
-      uniqueIds.map((u) =>
-        getMembership(ctx, workspaceId, u as unknown as Id<"users">),
-      ),
+      validIds.map((u) => getMembership(ctx, workspaceId, u)),
     );
-    targets = uniqueIds
-      .filter((_, i) => memberships[i] !== null)
-      .map((u) => u as unknown as Id<"users">);
+    targets = validIds.filter((_, i) => memberships[i] !== null);
   }
   if (targets.length === 0) return;
   const actor = await ctx.db.get(actorId);
   const actorLabel = actor?.name ?? actor?.email ?? "Someone";
-  await notifyForComment(ctx, {
-    kind: "comment", // uses "comment" kind for icon consistency; the
-                      // preview clarifies it's a mention.
+  await notifyForCommentMention(ctx, {
     actorId,
     documentId: doc._id,
     workspaceId: doc.workspaceId,

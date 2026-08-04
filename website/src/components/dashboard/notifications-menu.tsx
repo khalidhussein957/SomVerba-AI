@@ -88,7 +88,14 @@ export function NotificationsMenu() {
               {notifications.map((n) => (
                 <li key={n._id}>
                   <Link
-                    href={`/dashboard/documents/${n.documentId}`}
+                    // Include `#thread=…` when the notification
+                    // came from a comment thread so the editor can
+                    // scroll to it on mount.
+                    href={
+                      n.threadRowId
+                        ? `/dashboard/documents/${n.documentId}#thread=${n.threadRowId}`
+                        : `/dashboard/documents/${n.documentId}`
+                    }
                     onClick={() => void markRead({ ids: [n._id] })}
                     className={cn(
                       "flex items-start gap-3 px-3 py-2 text-left transition hover:bg-muted",

@@ -2,6 +2,11 @@
 
 import { api } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
+import {
+  MENTION_TOKEN_RX,
+  buildMentionToken,
+  decodeMentionName,
+} from "@convex/mentionRefs";
 import { useQuery } from "convex/react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
@@ -13,8 +18,10 @@ import { cn } from "@/lib/utils";
  * comment fields) so it can't reuse the editor picker.
  *
  * Stored value uses the `@[Name](userId)` token format so the raw
- * string round-trips through plain-string storage. `renderCommentBody`
- * (in this file) turns those tokens into pill spans for display.
+ * string round-trips through plain-string storage. The shared
+ * `convex/mentionRefs.ts` module owns the encoding (escapes `]` in
+ * names) so `renderCommentBody` and the server-side parser stay in
+ * sync with the picker.
  */
 export function MentionInput({
   value,
@@ -35,8 +42,15 @@ export function MentionInput({
   const [pickerState, setPickerState] = useState<{
     query: string;
     from: number;
+    /** Cursor position captured from the input event that produced
+     *  the query — read from `event.target.selectionStart` so we
+     *  don't race a stale ref lookup after React commits. */
+    caret: number;
   } | null>(null);
   const [activeIndex, setActiveIndex] = useState(0);
+  // `blurTimerRef` gives click-on-suggestion a chance to commit
+  // before we hide the picker via the input's onBlur.
+  const blurTimerRef = useRef<number | null>(null);
 
   const members = useQuery(
     api.workspaces.listMembers,
@@ -62,15 +76,16 @@ export function MentionInput({
   const commitPick = (m: NonNullable<typeof members>[number]) => {
     if (!pickerState) return;
     const name = m.name ?? m.email ?? "Member";
-    // Replace from the `@` all the way to the current cursor with
-    // the `@[Name](userId)` token plus a trailing space.
-    const cursor = inputRef.current?.selectionStart ?? value.length;
+    // Use the caret captured with the trigger event so a stale ref
+    // read can't slice the wrong range. `buildMentionToken` escapes
+    // `]` in the name so the regex stays intact for names like
+    // `Foo] Bar` (a workspace admin can set anything).
+    const token = `${buildMentionToken(name, String(m.userId))} `;
     const from = pickerState.from;
-    const token = `@[${name}](${String(m.userId)}) `;
-    const next = value.slice(0, from) + token + value.slice(cursor);
+    const to = pickerState.caret;
+    const next = value.slice(0, from) + token + value.slice(to);
     onChange(next);
     closePicker();
-    // Re-focus + place cursor after the token.
     requestAnimationFrame(() => {
       const el = inputRef.current;
       if (!el) return;
@@ -80,14 +95,14 @@ export function MentionInput({
     });
   };
 
-  // Detect the trigger position + query text based on the current
-  // value + caret. Runs from `onSelectionChange` / `onInput` so both
-  // typing and cursor jumps update the picker.
-  const refreshTrigger = () => {
-    const el = inputRef.current;
-    if (!el) return;
-    const cursor = el.selectionStart ?? 0;
-    const before = value.slice(0, cursor);
+  /**
+   * Decide from the CURRENT text + caret whether the picker should
+   * be visible + what query to show. Split into a pure function so
+   * `onChange` (which sees the fresh caret via `event.target`) and
+   * `onClick` (which re-uses the input ref) can both feed it.
+   */
+  const evaluateTrigger = (nextValue: string, caret: number) => {
+    const before = nextValue.slice(0, caret);
     const atIdx = before.lastIndexOf("@");
     if (atIdx < 0) {
       closePicker();
@@ -104,14 +119,18 @@ export function MentionInput({
       closePicker();
       return;
     }
-    setPickerState({ query, from: atIdx });
+    setPickerState({ query, from: atIdx, caret });
     setActiveIndex(0);
   };
 
-  // Refresh on every value change (typing) — cheap since it only
-  // reads the local state.
+  // Recheck the trigger whenever `value` changes via routes other
+  // than `onChange` (e.g. programmatic setState by the parent). The
+  // primary keystroke path calls `evaluateTrigger` directly with the
+  // fresh caret so we don't rely on this effect for correctness.
   useEffect(() => {
-    refreshTrigger();
+    const el = inputRef.current;
+    if (!el) return;
+    evaluateTrigger(value, el.selectionStart ?? value.length);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [value]);
 
@@ -121,7 +140,13 @@ export function MentionInput({
         ref={inputRef}
         type="text"
         value={value}
-        onChange={(e) => onChange(e.target.value)}
+        onChange={(e) => {
+          const next = e.target.value;
+          onChange(next);
+          // Read caret directly from the event target — it's the
+          // authoritative post-edit position, no ref race.
+          evaluateTrigger(next, e.target.selectionStart ?? next.length);
+        }}
         onKeyDown={(e) => {
           if (pickerState && filtered.length > 0) {
             if (e.key === "ArrowDown") {
@@ -152,7 +177,27 @@ export function MentionInput({
             onSubmit();
           }
         }}
-        onClick={refreshTrigger}
+        onClick={(e) => {
+          const target = e.currentTarget;
+          evaluateTrigger(value, target.selectionStart ?? value.length);
+        }}
+        onBlur={() => {
+          // Give a click-on-suggestion time to commit; if nothing
+          // else steals focus in the next tick, close the picker.
+          if (blurTimerRef.current !== null) {
+            window.clearTimeout(blurTimerRef.current);
+          }
+          blurTimerRef.current = window.setTimeout(() => {
+            closePicker();
+            blurTimerRef.current = null;
+          }, 100);
+        }}
+        onFocus={() => {
+          if (blurTimerRef.current !== null) {
+            window.clearTimeout(blurTimerRef.current);
+            blurTimerRef.current = null;
+          }
+        }}
         placeholder={placeholder}
         className="h-8 w-full rounded-md border border-border bg-background px-2 text-xs outline-none focus:border-primary"
       />
@@ -199,26 +244,28 @@ export function MentionInput({
 
 /**
  * Render a stored comment body with `@[Name](userId)` tokens as
- * pill spans. Returns a React fragment array; callers wrap it in
- * their own container (paragraph, list item, etc.).
+ * pill spans. Uses the shared regex + name-decoder from
+ * `convex/mentionRefs.ts` so it stays consistent with the server-
+ * side parser + the picker's encoder.
  */
 export function renderCommentBody(body: string): React.ReactNode {
-  const rx = /@\[([^\]]+)\]\(([^)]+)\)/g;
   const parts: React.ReactNode[] = [];
   let last = 0;
   let m: RegExpExecArray | null;
   let key = 0;
+  const rx = new RegExp(MENTION_TOKEN_RX.source, "g");
   while ((m = rx.exec(body)) !== null) {
     if (m.index > last) {
       parts.push(body.slice(last, m.index));
     }
+    const name = decodeMentionName(m[1] ?? "");
     parts.push(
       <span
         key={`m-${key++}`}
         className="mx-0.5 inline-block rounded-full bg-primary/10 px-1.5 py-0 text-primary"
         title={m[2]}
       >
-        @{m[1]}
+        @{name}
       </span>,
     );
     last = m.index + m[0].length;

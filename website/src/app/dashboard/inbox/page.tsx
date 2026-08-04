@@ -109,7 +109,7 @@ export default function InboxPage() {
 
       <ul className="grid gap-2">
         {cursors.map((cursor, i) => (
-          <InboxPage_Page
+          <InboxPageChunk
             key={i}
             cursor={cursor}
             kind={kind}
@@ -131,9 +131,12 @@ export default function InboxPage() {
 }
 
 function MarkAllReadButton() {
-  const data = useQuery(api.notifications.listWithUnread, {});
+  // Subscribe to the lightweight unread-count query only — pulling
+  // the full listWithUnread payload just to render one integer
+  // would waste bandwidth on every notification write.
+  const unread = useQuery(api.notifications.unreadCount, {});
   const markAllRead = useMutation(api.notifications.markAllRead);
-  if (!data || data.unreadCount === 0) return null;
+  if (!unread) return null;
   return (
     <Button
       variant="outline"
@@ -142,7 +145,7 @@ function MarkAllReadButton() {
       className="ml-auto"
     >
       <CheckCheck className="size-4" />
-      Mark all read ({data.unreadCount >= 99 ? "99+" : data.unreadCount})
+      Mark all read ({unread >= 99 ? "99+" : unread})
     </Button>
   );
 }
@@ -151,7 +154,7 @@ function MarkAllReadButton() {
  * One "page" of the paginated inbox. Split into its own component so
  * appending a new cursor doesn't re-fetch or re-render prior pages.
  */
-function InboxPage_Page({
+function InboxPageChunk({
   cursor,
   kind,
   readState,
@@ -222,15 +225,22 @@ function NotificationRow({
     kind: KindFilter;
     actorName: string | null;
     documentId: Id<"documents">;
+    threadRowId: Id<"commentThreads"> | null;
     preview: string;
     readAt: number | null;
   };
   onClickMarkRead: () => void;
 }) {
   const Icon = KIND_ICONS[n.kind];
+  // Append `#thread=<id>` when the notification carries a comment
+  // thread pointer so the editor can scroll / open the Comments
+  // tab on mount instead of dropping the user at the top of the doc.
+  const href = n.threadRowId
+    ? `/dashboard/documents/${n.documentId}#thread=${n.threadRowId}`
+    : `/dashboard/documents/${n.documentId}`;
   return (
     <Link
-      href={`/dashboard/documents/${n.documentId}`}
+      href={href}
       onClick={onClickMarkRead}
       className={cn(
         "flex items-start gap-3 rounded-lg border border-border bg-background p-3 transition hover:bg-muted",
