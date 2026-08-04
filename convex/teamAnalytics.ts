@@ -1,6 +1,5 @@
 import { v } from "convex/values";
-import type { Doc, Id } from "./_generated/dataModel";
-import { query, type QueryCtx } from "./_generated/server";
+import { query } from "./_generated/server";
 import { requireWorkspaceRole } from "./workspaces";
 
 /**
@@ -15,6 +14,21 @@ import { requireWorkspaceRole } from "./workspaces";
  *
  * Any workspace member (viewer+) can read — the numbers are
  * team-facing, not per-user private telemetry.
+ *
+ * Notes on scope:
+ *   - `aiRequests` has no `workspaceId` today, so the AI counters
+ *     are global-per-user (the caller sees every rewrite / chat
+ *     that member made across every workspace they belong to).
+ *     Documented in the returned row's docstring; when the schema
+ *     gains a `workspaceId` column we can tighten this.
+ *   - Mentions are filtered to `workspaceId === args.workspaceId`
+ *     so cross-workspace mention noise doesn't inflate the count.
+ *
+ * `now` is passed in from the client rather than read via
+ * `Date.now()` — Convex query results are cached against their
+ * arg set, and reading the wall clock inside a query would kill
+ * cache reuse (and leave stale month keys after midnight rolls
+ * over until a client re-subscribes).
  */
 
 const memberRowShape = v.object({
@@ -31,7 +45,7 @@ const memberRowShape = v.object({
 });
 
 export const forWorkspace = query({
-  args: { workspaceId: v.id("workspaces") },
+  args: { workspaceId: v.id("workspaces"), now: v.number() },
   returns: v.object({
     monthKey: v.string(),
     rows: v.array(memberRowShape),
@@ -42,12 +56,16 @@ export const forWorkspace = query({
       mentionsReceived: v.number(),
     }),
   }),
-  handler: async (ctx, { workspaceId }) => {
+  handler: async (ctx, { workspaceId, now }) => {
     await requireWorkspaceRole(ctx, workspaceId, "viewer");
 
-    const now = new Date();
-    const monthKey = `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, "0")}`;
-    const monthStart = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1);
+    const nowDate = new Date(now);
+    const monthKey = `${nowDate.getUTCFullYear()}-${String(nowDate.getUTCMonth() + 1).padStart(2, "0")}`;
+    const monthStart = Date.UTC(
+      nowDate.getUTCFullYear(),
+      nowDate.getUTCMonth(),
+      1,
+    );
 
     // Members roster.
     const members = await ctx.db
@@ -55,32 +73,35 @@ export const forWorkspace = query({
       .withIndex("by_workspace", (q) => q.eq("workspaceId", workspaceId))
       .take(200);
 
-    // Documents authored this month, keyed by userId.
+    // Documents authored this month, keyed by userId. Order desc so
+    // a workspace with >2000 lifetime docs still returns the most
+    // recent slice (which is where the current-month rows live).
     const docs = await ctx.db
       .query("documents")
       .withIndex("by_workspace_and_updated", (q) =>
         q.eq("workspaceId", workspaceId),
       )
+      .order("desc")
       .take(2000);
     const docsThisMonth = docs.filter((d) => d._creationTime >= monthStart);
     const docsByUser = countBy(docsThisMonth, (d) => String(d.userId));
 
     // Comments posted (thread creation only — counting every reply
-    // separately would double-count long threads).
+    // separately would double-count long threads). Uses the
+    // dedicated by_workspace_and_created index added in Phase 9.1
+    // so we don't scan the deployment's entire comment corpus.
     const threads = await ctx.db
       .query("commentThreads")
-      .withIndex("by_document") // no by_workspace index today; scan by doc
-      .filter((q) => q.eq(q.field("workspaceId"), workspaceId))
+      .withIndex("by_workspace_and_created", (q) =>
+        q.eq("workspaceId", workspaceId).gte("createdAt", monthStart),
+      )
       .take(2000);
-    const threadsThisMonth = threads.filter(
-      (t) => t.createdAt >= monthStart,
-    );
-    const commentsByUser = countBy(threadsThisMonth, (t) =>
-      String(t.createdBy),
-    );
+    const commentsByUser = countBy(threads, (t) => String(t.createdBy));
 
     // Mentions received (both editor mentions and comment body
     // mentions land in `notifications` with kind === "mention").
+    // Scoped to workspaceId so a mention in workspace B doesn't
+    // count toward workspace A's rollup.
     const mentionCounts = new Map<string, number>();
     for (const member of members) {
       const rows = await ctx.db
@@ -90,12 +111,19 @@ export const forWorkspace = query({
         )
         .take(500);
       const inMonth = rows.filter(
-        (r) => r._creationTime >= monthStart && r.kind === "mention",
+        (r) =>
+          r._creationTime >= monthStart &&
+          r.kind === "mention" &&
+          r.workspaceId === workspaceId,
       ).length;
       mentionCounts.set(String(member.userId), inMonth);
     }
 
     // AI usage per member — one indexed scan per user (bounded).
+    // NOTE: aiRequests carries no `workspaceId`, so this is global
+    // per-user, not scoped. Callers should treat the AI columns as
+    // "user's total AI usage this month" rather than a workspace
+    // attribution.
     const rows = await Promise.all(
       members.map(async (m) => {
         const user = await ctx.db.get(m.userId);
@@ -141,6 +169,3 @@ function countBy<T>(items: T[], key: (t: T) => string): Map<string, number> {
   }
   return out;
 }
-
-// Keeps unused-import lint quiet if a consumer imports these types.
-void ({} as Doc<"users"> | Id<"workspaces"> | QueryCtx);

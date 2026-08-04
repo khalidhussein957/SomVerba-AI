@@ -1,9 +1,10 @@
 "use client";
 
 import { api } from "@convex/_generated/api";
-import { useQuery } from "convex/react";
+import { useConvexAuth, useQuery } from "convex/react";
 import { MailPlus } from "lucide-react";
 import Link from "next/link";
+import { useNow } from "@/hooks/use-now";
 import { cn } from "@/lib/utils";
 
 /**
@@ -15,9 +16,17 @@ import { cn } from "@/lib/utils";
  * Hidden completely when there are no pending invites — no empty
  * badge / grayed icon, since it'd otherwise be permanent visual clutter
  * for the 99% case where nothing is pending.
+ *
+ * Only subscribes when the user is authenticated so unauth'd landing
+ * paints don't open a Convex subscription that will just return `[]`.
  */
 export function InvitationsBadge() {
-  const invites = useQuery(api.workspaceInvitations.listMine, {});
+  const { isAuthenticated } = useConvexAuth();
+  const now = useNow();
+  const invites = useQuery(
+    api.workspaceInvitations.listMine,
+    isAuthenticated ? { now } : "skip",
+  );
   const count = invites?.length ?? 0;
   if (count === 0) return null;
   const badgeLabel = count >= 99 ? "99+" : String(count);
@@ -31,7 +40,7 @@ export function InvitationsBadge() {
       title="Pending invitations"
     >
       <MailPlus className="size-4" />
-      <span className="absolute -right-1 -top-1 grid min-w-4 place-items-center rounded-full bg-primary px-1 text-[9px] font-semibold leading-4 text-primary-foreground">
+      <span className="absolute -right-1 -top-1 grid min-w-5 place-items-center rounded-full bg-primary px-1 text-[9px] font-semibold leading-4 text-primary-foreground">
         {badgeLabel}
       </span>
     </Link>

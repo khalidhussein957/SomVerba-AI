@@ -40,6 +40,7 @@ import type * as citationFormatters from "../citationFormatters.js";
 import type * as citationImport from "../citationImport.js";
 import type * as citations from "../citations.js";
 import type * as comments from "../comments.js";
+import type * as crons from "../crons.js";
 import type * as documents from "../documents.js";
 import type * as editorImages from "../editorImages.js";
 import type * as evidence from "../evidence.js";
@@ -105,6 +106,7 @@ declare const fullApi: ApiFromModules<{
   citationImport: typeof citationImport;
   citations: typeof citations;
   comments: typeof comments;
+  crons: typeof crons;
   documents: typeof documents;
   editorImages: typeof editorImages;
   evidence: typeof evidence;

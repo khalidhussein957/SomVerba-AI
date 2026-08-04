@@ -18,6 +18,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { useNow } from "@/hooks/use-now";
 import { useUIStore } from "@/stores/ui";
 
 type Role = "viewer" | "editor" | "admin";
@@ -149,9 +150,15 @@ function WorkspaceAdmin({
   const invite = useMutation(api.workspaces.inviteByEmail);
   const invitePending = useMutation(api.workspaceInvitations.invite);
   const revokeInvitation = useMutation(api.workspaceInvitations.revoke);
+  // useNow ticks the wall clock on a schedule instead of during
+  // render, so the "expires in N days" copy stays honest without
+  // tripping the react-hooks/purity rule.
+  const now = useNow();
   const pendingInvites = useQuery(
     api.workspaceInvitations.listForWorkspace,
-    workspace.role === "admin" ? { workspaceId: workspace._id } : "skip",
+    workspace.role === "admin"
+      ? { workspaceId: workspace._id, now }
+      : "skip",
   );
   const setRole = useMutation(api.workspaces.setMemberRole);
   const removeMember = useMutation(api.workspaces.removeMember);
@@ -205,8 +212,11 @@ function WorkspaceAdmin({
         });
         toast.success(res.updated ? "Role updated." : `Added ${trimmed}.`);
       } catch (err) {
+        // Matches on the stable `ERR_NO_ACCOUNT:` prefix the server
+        // emits — human copy after the colon can be edited without
+        // breaking this fallback.
         const msg = err instanceof Error ? err.message : String(err);
-        if (msg.includes("No account with that email")) {
+        if (msg.includes("ERR_NO_ACCOUNT")) {
           await invitePending({
             workspaceId: workspace._id,
             email: trimmed,
@@ -350,7 +360,10 @@ function WorkspaceAdmin({
           </p>
           <ul className="mt-3 grid gap-2">
             {pendingInvites.map((inv) => {
-              const expiresIn = daysUntilExpiry(inv.expiresAt);
+              const expiresIn = Math.max(
+                0,
+                Math.round((inv.expiresAt - now) / (24 * 60 * 60 * 1000)),
+              );
               return (
                 <li
                   key={inv._id}
@@ -530,14 +543,3 @@ function MemberRow({
 // referenced — the import stays because Input uses Label associations
 // internally for accessibility.
 void Label;
-
-// react-hooks/purity: `Date.now()` inside the render body is flagged
-// as impure. Keeping this helper outside the component quarantines
-// the read; the real freshness signal comes from the reactive query
-// invalidating anyway.
-function daysUntilExpiry(ts: number): number {
-  return Math.max(
-    0,
-    Math.round((ts - Date.now()) / (24 * 60 * 60 * 1000)),
-  );
-}

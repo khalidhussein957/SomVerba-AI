@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useMemo, useState } from "react";
+import { useNow } from "@/hooks/use-now";
 import { cn } from "@/lib/utils";
 import { useUIStore } from "@/stores/ui";
 
@@ -51,9 +52,13 @@ type SortDir = "asc" | "desc";
 export default function TeamPage() {
   const activeId = useUIStore((s) => s.activeWorkspaceId);
   const workspaces = useQuery(api.workspaces.listMine);
+  // Client-supplied `now` — Convex queries can't read the wall clock
+  // themselves (kills their cache reuse). Tied to a slow tick so the
+  // month key doesn't turn stale after midnight.
+  const now = useNow(60_000);
   const analytics = useQuery(
     api.teamAnalytics.forWorkspace,
-    activeId ? { workspaceId: activeId } : "skip",
+    activeId ? { workspaceId: activeId, now } : "skip",
   );
   const [sortKey, setSortKey] = useState<SortKey>("aiRequests");
   const [sortDir, setSortDir] = useState<SortDir>("desc");
@@ -74,7 +79,7 @@ export default function TeamPage() {
   }, [analytics, sortKey, sortDir]);
 
   const activeName =
-    workspaces?.find((w) => w._id === activeId)?.name ?? "workspace";
+    workspaces?.find((w) => w._id === activeId)?.name ?? "…";
 
   const onSort = (key: SortKey) => {
     if (key === sortKey) {
@@ -98,8 +103,10 @@ export default function TeamPage() {
           </h1>
           <p className="mt-2 text-sm text-muted-foreground">
             Current calendar month
-            {analytics ? ` (${analytics.monthKey})` : ""}. Includes documents
-            created, AI requests, comment threads, and mentions received.
+            {analytics ? ` (${analytics.monthKey})` : ""}. Documents,
+            comment threads, and mentions are scoped to this workspace;
+            AI request counts reflect each member&apos;s total usage
+            across all workspaces they belong to.
           </p>
         </div>
         <Link
@@ -148,7 +155,7 @@ export default function TeamPage() {
                     align="right"
                   />
                   <Th
-                    label="AI (S / L / total)"
+                    label="AI (S / L / total)*"
                     active={sortKey === "aiRequests"}
                     dir={sortDir}
                     onClick={() => onSort("aiRequests")}
@@ -194,9 +201,7 @@ export default function TeamPage() {
                         </div>
                       </td>
                       <td className="px-4 py-3">
-                        <span className="rounded-full bg-muted px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
-                          {r.role}
-                        </span>
+                        <RoleBadge role={r.role} />
                       </td>
                       <td className="px-4 py-3 text-right tabular-nums">
                         {r.docsAuthored}
@@ -298,8 +303,8 @@ function Th({
         type="button"
         onClick={onClick}
         className={cn(
-          "inline-flex items-center gap-1 rounded transition hover:text-foreground",
-          align === "right" && "flex-row-reverse",
+          "flex w-full items-center gap-1 rounded transition hover:text-foreground",
+          align === "right" ? "justify-end" : "justify-start",
           active && "text-foreground",
         )}
       >
@@ -307,6 +312,27 @@ function Th({
         <Icon className="size-3" />
       </button>
     </th>
+  );
+}
+
+function RoleBadge({ role }: { role: Row["role"] }) {
+  // Color coding so admin (primary/violet) reads distinct from editor
+  // (subtle) and viewer (muted) at a glance without needing to read
+  // the text label.
+  const styles: Record<Row["role"], string> = {
+    admin: "bg-primary/15 text-primary",
+    editor: "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400",
+    viewer: "bg-muted text-muted-foreground",
+  };
+  return (
+    <span
+      className={cn(
+        "rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.14em]",
+        styles[role],
+      )}
+    >
+      {role}
+    </span>
   );
 }
 

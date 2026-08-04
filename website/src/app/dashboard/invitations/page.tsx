@@ -8,6 +8,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { useNow } from "@/hooks/use-now";
 import { useUIStore } from "@/stores/ui";
 
 /**
@@ -24,19 +25,15 @@ const ROLE_COPY: Record<"viewer" | "editor" | "admin", string> = {
   admin: "full control including inviting others",
 };
 
-// Wall-clock reads have to happen outside the render body — the
-// react-hooks purity rule flags `Date.now()` inside components. This
-// helper keeps the impurity contained; refreshing after the invite
-// expires is fine since the mutation is server-authoritative anyway.
-function daysUntil(ts: number): number {
-  return Math.max(
-    0,
-    Math.round((ts - Date.now()) / (24 * 60 * 60 * 1000)),
-  );
-}
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 export default function InvitationsPage() {
-  const invites = useQuery(api.workspaceInvitations.listMine, {});
+  // useNow ticks once a minute via useSyncExternalStore — a stable
+  // read the render body is allowed to consume. Also passed to the
+  // Convex query so the server-side "hide expired" filter uses the
+  // caller's clock (Convex queries can't read Date.now() themselves).
+  const now = useNow();
+  const invites = useQuery(api.workspaceInvitations.listMine, { now });
   const accept = useMutation(api.workspaceInvitations.accept);
   const decline = useMutation(api.workspaceInvitations.decline);
   const setActiveWorkspaceId = useUIStore((s) => s.setActiveWorkspaceId);
@@ -47,6 +44,10 @@ export default function InvitationsPage() {
     setBusyId(invitationId);
     try {
       const workspaceId = await accept({ invitationId });
+      // Flip the active workspace BEFORE navigating so the writing
+      // page reads the new id on first render. Zustand's `set` is
+      // synchronous and the AppShell stays mounted across route
+      // changes, so a subsequent render will see the new value.
       setActiveWorkspaceId(workspaceId);
       toast.success("Joined workspace.");
       router.push("/dashboard/workspace");
@@ -87,7 +88,10 @@ export default function InvitationsPage() {
 
       <div className="mt-8">
         {invites === undefined ? (
-          <div className="flex items-center gap-2 rounded-2xl border border-border bg-card p-6 text-sm text-muted-foreground">
+          <div
+            aria-busy
+            className="flex items-center gap-2 rounded-2xl border border-border bg-card p-6 text-sm text-muted-foreground"
+          >
             <Loader2 className="size-4 animate-spin" /> Loading invitations…
           </div>
         ) : invites.length === 0 ? (
@@ -100,9 +104,12 @@ export default function InvitationsPage() {
             </p>
           </div>
         ) : (
-          <ul className="grid gap-3">
+          <ul aria-label="Pending workspace invitations" className="grid gap-3">
             {invites.map((inv) => {
-              const expiresIn = daysUntil(inv.expiresAt);
+              const expiresIn = Math.max(
+                0,
+                Math.round((inv.expiresAt - now) / DAY_MS),
+              );
               const busy = busyId === inv._id;
               return (
                 <li
