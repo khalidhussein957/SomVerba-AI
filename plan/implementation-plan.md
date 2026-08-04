@@ -739,6 +739,32 @@ scope; items are being shipped in batches on top of Phase 7.
       component filters workspace members via
       `api.workspaces.listMembers` and inserts on click.
 
+**Shipped in the notifications-sections-assignment batch
+(`feat/phase-7.12-notifications-sections-assignment`):**
+
+- [x] Notifications table + auto-triggers — new `notifications`
+      Convex table with `by_user_and_created` + `by_user_unread`
+      indexes. `comments.createThread` / `addReply` /
+      `assignThread` fan out via a shared `notifyForComment`
+      helper; the editor calls `notifications.notifyMentions` on
+      new mention userIds (debounced 1.5s client-side + server-side
+      dedup per `(target, document, actor)`).
+- [x] Notifications header dropdown — bell icon + unread badge
+      (caps at 99+) with a "Mark all read" action, chronological
+      list of the last 40 rows, click-to-open the referenced
+      document. Reactive via `useQuery` so cross-workspace activity
+      lands live.
+- [x] Real DOCX section + column output — `renderDoc` now emits
+      multiple `docx` `Section`s. `sectionBreak` splits into a
+      fresh default section (with an invisible `sv-section-N`
+      bookmark) and `columns` emits a section with a real
+      `column: { count, space }` config so Word renders the
+      requested multi-column region natively.
+- [x] Comment thread assignee — optional `assignedTo` on
+      `commentThreads`, `comments.assignThread` mutation that
+      fires an assignment notification, sidebar Comments tab has
+      a per-thread `<select>` picker of workspace members.
+
 **Still deferred (needs its own batch — order roughly by
 dependency):**
 
@@ -746,14 +772,14 @@ dependency):**
       + running headers with automatic `counter(page)` numbers.
       Tiptap has no native pagination; needs a custom
       `PaginationExtension` or hand-rolled layout.
-- [ ] Real DOCX section / column output (`w:sectPr` + `w:cols`) —
-      requires splitting the exporter into per-section blocks
-      instead of a single flat section.
 - [ ] Track changes (needs Yjs for real-time collab; the
       `comment` mark + `mention` node are the two collab primitives
       already in place).
-- [ ] Mention notifications (server-side hook that surfaces "@you"
-      in a to-do list) — needs a workspace notification table.
+- [ ] Dedicated `/dashboard/inbox` route for browsing older
+      notifications beyond the 40-row header cap.
+- [ ] Mention picker + assignee dropdown inside comment thread
+      bodies (needs the mention picker to work outside the main
+      editor DOM).
 
 ## Phase 8: Browser Extension and Cross-App Integrations (COMPLETE)
 

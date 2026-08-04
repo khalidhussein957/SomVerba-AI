@@ -309,6 +309,9 @@ export default defineSchema({
     /** Snapshot of the annotated text at comment time — helpful
      *  when the underlying range drifts. */
     quote: v.optional(v.string()),
+    /** Optional workspace-member assignee. Nullable so a thread
+     *  can be unassigned; setting it fires a notification. */
+    assignedTo: v.optional(v.id("users")),
     messages: v.array(
       v.object({
         authorId: v.id("users"),
@@ -319,6 +322,34 @@ export default defineSchema({
   })
     .index("by_document", ["documentId"])
     .index("by_document_and_thread", ["documentId", "threadId"]),
+
+  // Per-user notification feed. Rows are created by the comments /
+  // mentions / assignment mutations; the notifications header
+  // reads them via `by_user_and_created` for a chronological feed
+  // and `by_user_unread` for the badge count.
+  notifications: defineTable({
+    userId: v.id("users"),
+    kind: v.union(
+      v.literal("mention"),
+      v.literal("comment"),
+      v.literal("comment_reply"),
+      v.literal("assignment"),
+    ),
+    /** ID of the actor who caused the notification (`@` author,
+     *  comment replier, assigner). */
+    actorId: v.id("users"),
+    documentId: v.id("documents"),
+    workspaceId: v.optional(v.id("workspaces")),
+    /** Optional pointer at the comment thread the notification
+     *  came from. Absent for mention notifications since mentions
+     *  live in the doc, not in a thread. */
+    threadRowId: v.optional(v.id("commentThreads")),
+    /** Short human snippet the header dropdown renders directly. */
+    preview: v.string(),
+    readAt: v.optional(v.number()),
+  })
+    .index("by_user_and_created", ["userId"])
+    .index("by_user_unread", ["userId", "readAt"]),
 
   // Inline images embedded directly in a document body. Distinct from
   // `files` because these aren't research sources — they're page

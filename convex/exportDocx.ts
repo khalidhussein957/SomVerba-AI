@@ -101,6 +101,10 @@ export const run = action({
     // definition per numbering reference — we ship a single reference
     // ("sv-ol") with 6 nested levels alternating between decimal,
     // lower-alpha, and lower-roman, matching Word's default cadence.
+    // `body` is now a list of Sections, not a flat block list —
+    // `renderDoc` splits on `sectionBreak` and `columns` nodes so
+    // Word gets real `w:sectPr` / `w:cols` output instead of a
+    // single flat section with fake dividers.
     const dx = new Document({
       creator: "SomVerba AI",
       title: doc.title,
@@ -119,7 +123,7 @@ export const run = action({
           },
         ],
       },
-      sections: [{ properties: {}, children: body }],
+      sections: body,
     });
 
     const buffer = await Packer.toBuffer(dx);
@@ -158,15 +162,80 @@ function numberingLevel(
 let sectionBookmarkCounter = 0;
 let columnBookmarkCounter = 0;
 
-function renderDoc(root: PMNode): (Paragraph | Table)[] {
+type DocxSection = {
+  properties?: {
+    column?: { count: number; space?: number };
+  };
+  children: (Paragraph | Table)[];
+};
+
+/**
+ * Walk the top-level content and split into Word sections:
+ *   - `columns` becomes its own section with `column: { count }`
+ *   - `sectionBreak` closes the current section; the next block
+ *     opens a fresh default one
+ *   - `pageBreak` stays inside the current section (regular
+ *     `pageBreakBefore` paragraph)
+ *
+ * Any run of "plain" blocks accumulates into a single default
+ * section — small docs land as one section like before.
+ */
+function renderDoc(root: PMNode): DocxSection[] {
   sectionBookmarkCounter = 0;
   columnBookmarkCounter = 0;
-  const out: (Paragraph | Table)[] = [];
+  const sections: DocxSection[] = [];
+  let current: (Paragraph | Table)[] = [];
+  const flush = () => {
+    if (current.length === 0) return;
+    sections.push({ children: current });
+    current = [];
+  };
   for (const child of root.content ?? []) {
-    for (const emitted of renderBlock(child, { listLevel: 0 })) out.push(emitted);
+    if (child.type === "sectionBreak") {
+      // Close the current section; the next block starts fresh.
+      // Also emit the anchor bookmark inside the *next* section so
+      // downstream tooling can find the boundary.
+      flush();
+      const bookmarkId = `sv-section-${sectionBookmarkCounter++}`;
+      current.push(
+        new Paragraph({
+          children: [new Bookmark({ id: bookmarkId, children: [] })],
+        }),
+      );
+      continue;
+    }
+    if (child.type === "columns") {
+      // Emit any accumulated single-column content, then a
+      // dedicated multi-column section, then continue single-column.
+      flush();
+      const count = child.attrs?.count === 3 ? 3 : 2;
+      const bookmarkId = `sv-columns-${columnBookmarkCounter++}-${count}`;
+      const columnChildren: (Paragraph | Table)[] = [
+        new Paragraph({
+          children: [new Bookmark({ id: bookmarkId, children: [] })],
+        }),
+        ...(child.content ?? []).flatMap((c) =>
+          renderBlock(c, { listLevel: 0 }),
+        ),
+      ];
+      sections.push({
+        properties: {
+          column: { count, space: 720 }, // 720 twips ≈ 0.5in gutter
+        },
+        children: columnChildren,
+      });
+      continue;
+    }
+    for (const emitted of renderBlock(child, { listLevel: 0 })) {
+      current.push(emitted);
+    }
   }
-  if (out.length === 0) out.push(new Paragraph({ children: [] }));
-  return out;
+  flush();
+  // Word requires at least one section with at least one child.
+  if (sections.length === 0) {
+    sections.push({ children: [new Paragraph({ children: [] })] });
+  }
+  return sections;
 }
 
 type Ctx = {
@@ -226,21 +295,16 @@ function renderBlock(node: PMNode, ctx: Ctx): (Paragraph | Table)[] {
       // canonical docx way to render a pure page break.
       return [new Paragraph({ pageBreakBefore: true })];
     case "sectionBreak": {
-      // Section breaks share "start on a new page" semantics with
-      // pageBreak today; the difference lives in an INVISIBLE
-      // docx bookmark named `sv-section-N` so a future exporter
-      // that emits real `w:sectPr` can pick them out without
-      // re-walking the ProseMirror JSON. No visible marker — Word's
-      // native section indicators are invisible unless the user
-      // turns on formatting marks, and we shouldn't be louder than
-      // Word here.
+      // At the top level, `renderDoc` intercepts sectionBreak and
+      // splits into a real Word section — this branch only fires
+      // for the rare case of a sectionBreak nested inside another
+      // block (blockquote, table cell). Fall back to a plain page
+      // break so we don't drop content.
       const bookmarkId = `sv-section-${sectionBookmarkCounter++}`;
       return [
         new Paragraph({
           pageBreakBefore: true,
-          children: [
-            new Bookmark({ id: bookmarkId, children: [] }),
-          ],
+          children: [new Bookmark({ id: bookmarkId, children: [] })],
         }),
       ];
     }
@@ -265,13 +329,12 @@ function renderBlock(node: PMNode, ctx: Ctx): (Paragraph | Table)[] {
     case "table":
       return [renderTable(node, ctx)];
     case "columns": {
-      // Real `w:cols` output requires splitting the whole doc into
-      // multiple sections. Until we do that, flatten the columns
-      // node into its children AND drop an INVISIBLE bookmark
-      // named `sv-columns-N-{count}` at the start so a future
-      // section-aware exporter can find these regions without re-
-      // walking the ProseMirror JSON. No visible marker — Word
-      // shouldn't show grey "[Columns: N]" text mid-body.
+      // Top-level `columns` nodes are handled by `renderDoc` and
+      // emit real `w:cols` sections. This branch only fires when a
+      // columns node has been nested inside another block (which
+      // the schema tries to prevent but exports of imported docs
+      // could still contain). Flatten the children so no content
+      // is lost.
       const count = node.attrs?.count ?? 2;
       const bookmarkId = `sv-columns-${columnBookmarkCounter++}-${count}`;
       return [

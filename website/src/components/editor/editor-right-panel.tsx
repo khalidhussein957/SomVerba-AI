@@ -475,6 +475,7 @@ export function EditorRightPanel(props: Props) {
           <CommentsTab
             documentId={documentId}
             liveThreadIds={liveCommentThreadIds}
+            workspaceId={workspaceId}
           />
         )}
         {activeTab === "references" && (
@@ -859,15 +860,22 @@ function fleschInterpretation(score: number): string {
 function CommentsTab({
   documentId,
   liveThreadIds,
+  workspaceId,
 }: {
   documentId: Id<"documents">;
   liveThreadIds: ReadonlySet<string>;
+  workspaceId: Id<"workspaces"> | null;
 }) {
   const threads = useQuery(api.comments.listForDocument, { documentId });
+  const members = useQuery(
+    api.workspaces.listMembers,
+    workspaceId ? { workspaceId } : "skip",
+  );
   const addReply = useMutation(api.comments.addReply);
   const resolve = useMutation(api.comments.resolveThread);
   const reopen = useMutation(api.comments.reopenThread);
   const remove = useMutation(api.comments.deleteThread);
+  const assign = useMutation(api.comments.assignThread);
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
 
   if (threads === undefined) {
@@ -901,8 +909,15 @@ function CommentsTab({
     el?.scrollIntoView({ behavior: "smooth", block: "center" });
   };
 
+  const memberName = (id: Id<"users"> | undefined) => {
+    if (!id || !members) return "";
+    const m = members.find((mm) => mm.userId === id);
+    return m?.name ?? m?.email ?? "";
+  };
+
   const renderThread = (t: typeof threads[number]) => {
     const detached = !liveThreadIds.has(t.threadId);
+    const assigneeName = memberName(t.assignedTo);
     return (
     <li
       key={t._id}
@@ -963,6 +978,46 @@ function CommentsTab({
         <p className="mt-1 truncate rounded-md bg-muted px-2 py-1 text-xs italic text-muted-foreground">
           “{t.quote}”
         </p>
+      )}
+      {members && members.length > 0 && (
+        <div className="mt-2 flex items-center gap-2">
+          <label
+            htmlFor={`assignee-${t._id}`}
+            className="text-[10px] uppercase tracking-[0.14em] text-muted-foreground"
+          >
+            Assignee
+          </label>
+          <select
+            id={`assignee-${t._id}`}
+            value={t.assignedTo ? String(t.assignedTo) : ""}
+            onChange={(e) => {
+              const raw = e.target.value;
+              void assign({
+                threadRowId: t._id,
+                assigneeId:
+                  raw === ""
+                    ? null
+                    : (raw as unknown as Id<"users">),
+              });
+            }}
+            className="h-7 flex-1 rounded-md border border-border bg-background px-2 text-xs outline-none focus:border-primary"
+          >
+            <option value="">Unassigned</option>
+            {members.map((m) => (
+              <option key={String(m._id)} value={String(m.userId)}>
+                {m.name ?? m.email}
+              </option>
+            ))}
+          </select>
+          {assigneeName && (
+            <span
+              className="rounded-full bg-primary/10 px-2 py-0.5 text-[10px] text-primary"
+              title={assigneeName}
+            >
+              @{assigneeName.split(" ")[0]}
+            </span>
+          )}
+        </div>
       )}
       <ol className="mt-2 grid gap-1.5">
         {t.messages.map((m, i) => (

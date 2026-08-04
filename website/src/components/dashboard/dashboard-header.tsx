@@ -9,6 +9,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
+import { NotificationsMenu } from "./notifications-menu";
 
 export function DashboardHeader() {
   const router = useRouter();
@@ -63,6 +64,7 @@ export function DashboardHeader() {
               {user.email}
             </span>
           )}
+          <NotificationsMenu />
           {isAdmin && (
             <Link
               href={onAdminPage ? "/dashboard?stay=1" : "/admin"}

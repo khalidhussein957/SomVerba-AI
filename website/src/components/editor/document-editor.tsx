@@ -286,6 +286,7 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
   );
   const saveEditorImage = useAction(api.editorImages.saveEditorImage);
   const exportDocxAction = useAction(api.exportDocx.run);
+  const notifyMentions = useMutation(api.notifications.notifyMentions);
   const generateImportUploadUrl = useMutation(
     api.importDocxUpload.generateImportUploadUrl,
   );
@@ -473,6 +474,44 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
     });
     return ids;
   }, [currentDoc]);
+
+  // Collect every unique mention userId currently anchored in the
+  // doc. The debounced effect below diffs this against the last-
+  // sent set and fires `notifyMentions` when new users appear —
+  // that mutation dedupes per (target, document, actor) so users
+  // don't get pinged twice for the same doc.
+  const currentMentionIds = useMemo(() => {
+    const ids = new Set<string>();
+    if (!currentDoc) return ids;
+    currentDoc.descendants((node) => {
+      if (node.type.name === "mention") {
+        const id = String(node.attrs.userId ?? "");
+        if (id) ids.add(id);
+      }
+      return true;
+    });
+    return ids;
+  }, [currentDoc]);
+
+  // Fire `notifyMentions` when new mention userIds appear in the
+  // doc. Debounced so a rapid burst of edits (paste, autocomplete)
+  // only produces one round-trip. The server dedupes further so
+  // stray double-fires don't spam users.
+  const lastNotifiedMentionsRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    if (currentMentionIds.size === 0) return;
+    const known = lastNotifiedMentionsRef.current;
+    const fresh = Array.from(currentMentionIds).filter((id) => !known.has(id));
+    if (fresh.length === 0) return;
+    const t = setTimeout(() => {
+      for (const id of fresh) known.add(id);
+      void notifyMentions({
+        documentId: docId,
+        userIds: fresh as unknown as Id<"users">[],
+      });
+    }, 1500);
+    return () => clearTimeout(t);
+  }, [currentMentionIds, docId, notifyMentions]);
 
   const persist = useCallback(
     async (patch: { title?: string; contentJson?: string }) => {
