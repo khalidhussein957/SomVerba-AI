@@ -183,10 +183,20 @@ export async function exportEditorToPdf({
         for (let i = 1; i <= pageCount; i++) {
           pdf.setPage(i);
 
-          // Watermark first so text sits underneath (jsPDF draws in
-          // painter's order; we can't push it behind the html2canvas
-          // raster, but a light-grey diagonal string still reads as
-          // a watermark against the raster).
+          // Watermark. jsPDF draws in painter's order and the
+          // html2canvas raster was committed during `.toPdf()` above,
+          // so this actually lands ON TOP of the content — the
+          // low-opacity GState is what makes it read as a
+          // background stamp instead of a black diagonal blocker.
+          //
+          // If GState APIs are unavailable (older jsPDF or a
+          // stripped shim), we SKIP the draw entirely rather than
+          // fall through to opaque black text on top of content —
+          // an unreadable watermark is worse than none.
+          //
+          // Follow-up: a true "behind text" watermark needs the
+          // string to be injected into the offscreen container
+          // before html2canvas rasterises it.
           if (trimmedWatermark) {
             const save = pdf.saveGraphicsState;
             const restore = pdf.restoreGraphicsState;
@@ -195,14 +205,12 @@ export async function exportEditorToPdf({
             if (save && restore && gsSet && GState) {
               save.call(pdf);
               gsSet.call(pdf, new GState({ opacity: 0.12 }));
-            }
-            pdf.setFontSize(80);
-            pdf.setTextColor(160, 160, 160);
-            pdf.text(trimmedWatermark, pageWidth / 2, pageHeight / 2, {
-              align: "center",
-              angle: 30,
-            });
-            if (save && restore && gsSet && GState) {
+              pdf.setFontSize(80);
+              pdf.setTextColor(160, 160, 160);
+              pdf.text(trimmedWatermark, pageWidth / 2, pageHeight / 2, {
+                align: "center",
+                angle: 30,
+              });
               restore.call(pdf);
             }
           }

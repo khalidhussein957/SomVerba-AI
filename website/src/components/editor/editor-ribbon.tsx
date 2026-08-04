@@ -3,7 +3,7 @@
 import { Popover } from "@base-ui/react/popover";
 import { api } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
-import type { Editor } from "@tiptap/react";
+import { useEditorState, type Editor } from "@tiptap/react";
 import { useMutation, useQuery } from "convex/react";
 import {
   AlignCenter,
@@ -929,13 +929,22 @@ function InsertRibbon({
 // ─── LAYOUT ───────────────────────────────────────────────────────
 
 function LayoutRibbon({ editor }: RibbonProps & { editor: Editor }) {
-  const docAttrs = editor.state.doc.attrs;
-  const paperSize = String(docAttrs.paperSize ?? "Letter");
-  const orientation = String(docAttrs.orientation ?? "portrait");
-  const margin = String(docAttrs.margin ?? "normal");
-  const headerText = String(docAttrs.headerText ?? "");
-  const footerText = String(docAttrs.footerText ?? "");
-  const watermark = String(docAttrs.watermark ?? "");
+  // Subscribe to the doc's attrs so tile labels update the moment
+  // the user changes paper size / header / watermark from the same
+  // ribbon. Without this, `editor.state.doc.attrs` is read once at
+  // render time and the "Watermark ✓" indicator lags a keystroke
+  // behind because setDocAttribute doesn't fire selectionUpdate.
+  const docAttrs = useEditorState({
+    editor,
+    selector: (ctx) => ctx.editor?.state.doc.attrs ?? {},
+    equalityFn: (a, b) => a === b,
+  });
+  const paperSize = String(docAttrs?.paperSize ?? "Letter");
+  const orientation = String(docAttrs?.orientation ?? "portrait");
+  const margin = String(docAttrs?.margin ?? "normal");
+  const headerText = String(docAttrs?.headerText ?? "");
+  const footerText = String(docAttrs?.footerText ?? "");
+  const watermark = String(docAttrs?.watermark ?? "");
   return (
     <div className="scrollbar-hide flex items-stretch gap-2 overflow-x-auto">
       <RibbonGroup label="Page setup">
@@ -947,6 +956,10 @@ function LayoutRibbon({ editor }: RibbonProps & { editor: Editor }) {
       <RibbonSep />
 
       <RibbonGroup label="Header & footer">
+        {/* Active state (bg-primary/15 + text-primary) replaces the
+            "✓" suffix from earlier so the tile width stays constant
+            — the label would otherwise widen 10px when a header is
+            set and shift the whole group. */}
         <RTile
           onClick={() => {
             const next = window.prompt(
@@ -955,8 +968,9 @@ function LayoutRibbon({ editor }: RibbonProps & { editor: Editor }) {
             );
             if (next !== null) editor.chain().setPageHeader(next).run();
           }}
-          label={headerText ? "Header ✓" : "Header"}
+          label="Header"
           icon={Rows3}
+          active={headerText.length > 0}
         />
         <RTile
           onClick={() => {
@@ -966,8 +980,9 @@ function LayoutRibbon({ editor }: RibbonProps & { editor: Editor }) {
             );
             if (next !== null) editor.chain().setPageFooter(next).run();
           }}
-          label={footerText ? "Footer ✓" : "Footer"}
+          label="Footer"
           icon={Rows3}
+          active={footerText.length > 0}
         />
         <RTile
           onClick={() => {
@@ -977,8 +992,9 @@ function LayoutRibbon({ editor }: RibbonProps & { editor: Editor }) {
             );
             if (next !== null) editor.chain().setWatermark(next).run();
           }}
-          label={watermark ? "Watermark ✓" : "Watermark"}
+          label="Watermark"
           icon={Rows3}
+          active={watermark.length > 0}
         />
       </RibbonGroup>
 
@@ -1018,12 +1034,12 @@ function LayoutRibbon({ editor }: RibbonProps & { editor: Editor }) {
         <RTile
           onClick={() => editor.chain().focus().insertPageBreak().run()}
           label="Page break"
-          icon={Minus}
+          icon={FileText}
         />
         <RTile
           onClick={() => editor.chain().focus().insertSectionBreak().run()}
           label="Section break"
-          icon={Minus}
+          icon={Rows3}
         />
       </RibbonGroup>
     </div>

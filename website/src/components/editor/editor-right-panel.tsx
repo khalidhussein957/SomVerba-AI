@@ -1024,6 +1024,20 @@ function ReferencesTab({
     workspaceId ? { workspaceId, style } : "skip",
   );
   const [filter, setFilter] = useState("");
+  const trimmed = filter.trim().toLowerCase();
+  // Memoised so a re-render caused by unrelated state (e.g. panel
+  // tab switch) doesn't re-run the .filter walk over up to 500
+  // sources. Declared BEFORE the early returns so the hook order
+  // stays stable across renders (rules-of-hooks).
+  const items = useMemo(() => {
+    if (rendered === undefined) return [];
+    if (!trimmed) return rendered;
+    return rendered.filter(
+      (r) =>
+        r.inText.toLowerCase().includes(trimmed) ||
+        r.bibliography.toLowerCase().includes(trimmed),
+    );
+  }, [rendered, trimmed]);
   if (!workspaceId) {
     return (
       <div className="grid gap-2 p-4 text-xs text-muted-foreground">
@@ -1042,14 +1056,6 @@ function ReferencesTab({
       </div>
     );
   }
-  const trimmed = filter.trim().toLowerCase();
-  const items = trimmed
-    ? rendered.filter(
-        (r) =>
-          r.inText.toLowerCase().includes(trimmed) ||
-          r.bibliography.toLowerCase().includes(trimmed),
-      )
-    : rendered;
   return (
     <div className="grid gap-3 p-3">
       <div className="flex items-center gap-2">
@@ -1066,6 +1072,9 @@ function ReferencesTab({
       />
       {items.length === 0 ? (
         <p className="p-2 text-xs italic text-muted-foreground">
+          {/* rendered.length === 0 wins over "no matches" so an
+              empty workspace never shows a confusing "0 results for
+              your filter" message when the library is simply empty. */}
           {rendered.length === 0
             ? "No sources yet — import RIS/BibTeX or add via the citation manager."
             : "No matches."}

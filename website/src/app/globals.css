@@ -1,5 +1,10 @@
 @import "tailwindcss";
 @import "tw-animate-css";
+/* KaTeX styles ship in every page's CSS bundle (~24 kB) because
+   Next.js App Router restricts global CSS imports to the root
+   layout — a per-editor-component import isn't legal. Follow-up:
+   move to a CSS module / dynamic <link> if the surface expands
+   beyond math-heavy documents. */
 @import "katex/dist/katex.min.css";
 @plugin "@tailwindcss/typography";
 
@@ -407,14 +412,17 @@ section[id] {
 
 /* Watermark — CSS pseudo-element sitting behind the doc content.
    The extension writes the text into `data-page-watermark` and this
-   rule pulls it out via attr(). Only shown when the attr is set. */
+   rule pulls it out via attr(). Only shown when the attr is set.
+   Anchored to the ProseMirror root (not the viewport) so the
+   watermark scrolls with the doc — a fixed position would pin it
+   to the visible pane, which reads as broken on a long document. */
 .ProseMirror[data-page-watermark]:not([data-page-watermark=""]) {
   position: relative;
 }
 .ProseMirror[data-page-watermark]:not([data-page-watermark=""])::before {
   content: attr(data-page-watermark);
-  position: fixed;
-  top: 40%;
+  position: absolute;
+  top: 30%;
   left: 50%;
   transform: translate(-50%, -50%) rotate(-30deg);
   font-size: 6rem;

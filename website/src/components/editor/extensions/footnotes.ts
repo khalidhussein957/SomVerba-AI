@@ -237,7 +237,20 @@ export const FootnoteCommands = Extension.create({
 
           const doc = newState.doc;
           const last = doc.lastChild;
+          // Early exit when there's no trailing FootnoteList at all
+          // — most keystrokes hit this branch, so we avoid the
+          // full-doc `descendants` walk that follows.
           if (!last || last.type.name !== "footnoteList") return null;
+
+          // Re-entry note: this appendTransaction dispatches a new
+          // doc-changing transaction when it reorders items, which
+          // re-fires the plugin on the resulting state. The
+          // idempotency check below (`targetOrder.every(...)`)
+          // returns null on that second pass because targetOrder
+          // now equals currentOrder — that's the loop guard. If a
+          // future change breaks the invariant (e.g. non-stable
+          // ordering), the plugin will loop forever, so keep the
+          // check + the "no work needed" early return together.
 
           // Body order = refIds in appearance order (dedup keeps the
           // first occurrence). List order = current item order.

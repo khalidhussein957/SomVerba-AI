@@ -210,6 +210,31 @@ function renderBlock(node: PMNode, ctx: Ctx): (Paragraph | Table)[] {
       ];
     case "hardBreak":
       return [new Paragraph({ children: [] })];
+    case "pageBreak":
+      // Emit a real Word page break — a paragraph with a
+      // `pageBreakBefore` marker. Sequential page breaks stack so
+      // multi-page separators work.
+      return [
+        new Paragraph({
+          children: [new TextRun({ break: 1 })],
+          pageBreakBefore: true,
+        }),
+      ];
+    case "sectionBreak":
+      // Section breaks share the "start on a new page" semantics
+      // with pageBreak today, but we tag the paragraph text so a
+      // future docx exporter that emits `w:sectPr` can pick these
+      // out without re-walking the ProseMirror JSON. The visible
+      // "[Section]" marker doubles as a bookmarking aid when
+      // viewing the .docx.
+      return [
+        new Paragraph({
+          children: [
+            new TextRun({ text: "[Section]", italics: true, color: "808080" }),
+          ],
+          pageBreakBefore: true,
+        }),
+      ];
     case "image": {
       // No fetch inside the translator; drop a placeholder run that
       // references the src so the exported document at least points
