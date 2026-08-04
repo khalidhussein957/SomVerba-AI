@@ -242,7 +242,69 @@ export default defineSchema({
     // chat request from this workspace. Capped at 2000 chars in code
     // so a runaway prompt can't blow past provider context limits.
     systemPrompt: v.optional(v.string()),
-  }).index("by_owner", ["ownerUserId"]),
+    // Optional link to an institutional organization (Phase 9.3.1).
+    // Personal + team workspaces leave this unset; university /
+    // classroom workspaces set it so faculty and supervisors can
+    // roll up analytics + policy across all child workspaces.
+    organizationId: v.optional(v.id("organizations")),
+  })
+    .index("by_owner", ["ownerUserId"])
+    .index("by_organization", ["organizationId"]),
+
+  // Institutional container for a university / school / classroom
+  // deployment (Phase 9.3.1). Sits ABOVE workspaces — one org owns
+  // many workspaces (e.g. one workspace per student, one per class
+  // assignment). Organizations exist to give faculty + supervisors
+  // a stable identity to roll analytics + policy up to; regular
+  // team workspaces don't need an org row.
+  organizations: defineTable({
+    name: v.string(),
+    // Short identifier used in URLs / invite emails. Optional so
+    // orgs can be created without one; enforced-unique in code
+    // via the `by_slug` index + a `.unique()` guard.
+    slug: v.optional(v.string()),
+    /** Domain (e.g. "harvard.edu") the org auto-claims membership
+     *  for. If set, users signing up with an email matching this
+     *  domain are auto-added as a `student`. */
+    emailDomain: v.optional(v.string()),
+    /** Free-form AI system prompt applied to every workspace under
+     *  this org (stacked below the workspace's own systemPrompt).
+     *  University-branded prompts (citation style, tone, honor
+     *  code) go here. Capped at 2000 chars in code. */
+    systemPrompt: v.optional(v.string()),
+    createdBy: v.id("users"),
+  })
+    .index("by_slug", ["slug"])
+    .index("by_domain", ["emailDomain"]),
+
+  // Membership + role inside an organization. Distinct from
+  // `workspaceMembers` because an org member (say a supervisor)
+  // gains access to every workspace under the org WITHOUT needing
+  // an explicit workspaceMembers row per workspace.
+  //
+  //   student     → own workspace(s) inside the org; read-only
+  //                 access to shared class resources
+  //   faculty     → create + manage workspaces under the org;
+  //                 read all student workspaces they own the
+  //                 assignment for
+  //   supervisor  → read-only across ALL workspaces in the org
+  //                 (thesis supervisors, program directors)
+  //   orgAdmin    → full control: manage members, org settings,
+  //                 delete
+  organizationMembers: defineTable({
+    organizationId: v.id("organizations"),
+    userId: v.id("users"),
+    role: v.union(
+      v.literal("student"),
+      v.literal("faculty"),
+      v.literal("supervisor"),
+      v.literal("orgAdmin"),
+    ),
+    invitedBy: v.optional(v.id("users")),
+  })
+    .index("by_organization", ["organizationId"])
+    .index("by_user", ["userId"])
+    .index("by_organization_and_user", ["organizationId", "userId"]),
 
   // Role each user has inside a workspace.
   //   viewer  → read documents + versions

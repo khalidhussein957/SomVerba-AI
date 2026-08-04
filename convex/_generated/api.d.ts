@@ -52,6 +52,7 @@ import type * as importDocx from "../importDocx.js";
 import type * as importDocxUpload from "../importDocxUpload.js";
 import type * as mentionRefs from "../mentionRefs.js";
 import type * as notifications from "../notifications.js";
+import type * as organizations from "../organizations.js";
 import type * as otp_ResendOTPEmailVerification from "../otp/ResendOTPEmailVerification.js";
 import type * as otp_ResendOTPPasswordReset from "../otp/ResendOTPPasswordReset.js";
 import type * as outlines from "../outlines.js";
@@ -119,6 +120,7 @@ declare const fullApi: ApiFromModules<{
   importDocxUpload: typeof importDocxUpload;
   mentionRefs: typeof mentionRefs;
   notifications: typeof notifications;
+  organizations: typeof organizations;
   "otp/ResendOTPEmailVerification": typeof otp_ResendOTPEmailVerification;
   "otp/ResendOTPPasswordReset": typeof otp_ResendOTPPasswordReset;
   outlines: typeof outlines;

@@ -944,14 +944,52 @@ shipped and the remaining institutional-tier scope.
 - [x] Seat-limit banner in the settings Members panel, links back to
       the billing page when the workspace is full.
 
+### Phase 9.3.1 — Institutional organizations: foundation (COMPLETE)
+
+- [x] `organizations` schema — top-level container above workspaces
+      with `slug` / `emailDomain` / `systemPrompt` and creator
+      audit.
+- [x] `organizationMembers` schema with `student | faculty |
+      supervisor | orgAdmin` role hierarchy.
+- [x] `workspaces.organizationId` optional back-link + `by_organization`
+      index so a workspace can join an org.
+- [x] `convex/organizations.ts` — listMine, listMembers,
+      listWorkspaces, createOrganization (creator becomes first
+      orgAdmin), inviteMember (existing-account only for now),
+      setMemberRole (last-admin guard), removeMember (same guard),
+      updateOrganization (name / prompt / email domain),
+      attachWorkspace / detachWorkspace (both require org-admin AND
+      workspace-admin).
+- [x] `/dashboard/organization` UI — org switcher chips, stat
+      cards, org AI prompt editor, invite form, member roster with
+      role-change + remove, workspaces list for faculty+.
+- [x] 11 new convex-test cases: create/last-admin/slug/invite
+      flows + workspace attach/detach permissions.
+
+### Phase 9.3.2 (later) — Assignment workspaces
+
+- [ ] `assignments` table — one row per class assignment with a
+      template document + due date.
+- [ ] Auto-provision a child workspace per student roster row when
+      an assignment is opened.
+- [ ] Faculty read-only access to every student workspace under
+      an assignment they own.
+- [ ] `resolveEffectiveWorkspaceRole` — compose org-membership
+      with workspace-membership so a supervisor gains access to
+      every child workspace without an explicit row per workspace.
+
+### Phase 9.3.3 (later) — Institutional analytics
+
+- [ ] Aggregate rollup of `teamAnalytics` across every child
+      workspace of an org.
+- [ ] Faculty-facing dashboard with per-assignment progress.
+- [ ] Cross-org anonymized benchmarks (opt-in).
+
 ### Still deferred (needs its own batch — order roughly by dependency)
 
 - [ ] Real-time presence — remote caret + selection highlights. Blocked
       on Phase 11 (Yjs sync layer).
 - [ ] Real-time collaboration — see Phase 11.
-- [ ] University workspaces — institutional-tier scope: faculty /
-      student / supervisor role hierarchies, assignment workspaces,
-      institutional analytics.
 
 ## Phase 10: Advanced Intelligence
 
