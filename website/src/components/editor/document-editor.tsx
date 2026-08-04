@@ -286,6 +286,7 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
   );
   const saveEditorImage = useAction(api.editorImages.saveEditorImage);
   const exportDocxAction = useAction(api.exportDocx.run);
+  const notifyMentions = useMutation(api.notifications.notifyMentions);
   const generateImportUploadUrl = useMutation(
     api.importDocxUpload.generateImportUploadUrl,
   );
@@ -473,6 +474,52 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
     });
     return ids;
   }, [currentDoc]);
+
+  // Collect every unique mention userId currently anchored in the
+  // doc. The debounced effect below diffs this against the last-
+  // sent set and fires `notifyMentions` when new users appear —
+  // that mutation dedupes per (target, document, actor) so users
+  // don't get pinged twice for the same doc.
+  const currentMentionIds = useMemo(() => {
+    const ids = new Set<string>();
+    if (!currentDoc) return ids;
+    currentDoc.descendants((node) => {
+      if (node.type.name === "mention") {
+        const id = String(node.attrs.userId ?? "");
+        if (id) ids.add(id);
+      }
+      return true;
+    });
+    return ids;
+  }, [currentDoc]);
+
+  // Ping `notifyMentions` when the mention set changes. The server
+  // is the authority — it re-parses contentJson to find real
+  // mentions and enforces workspace membership. This effect just
+  // debounces the ping so a rapid burst of edits (paste, undo/redo,
+  // autocomplete) produces at most one round-trip per 1.5s.
+  //
+  // The `lastNotified` ref caches "we've already told the server
+  // about these ids in this session" purely as a local optimisation
+  // to skip the network call when nothing changed. Capped at 500
+  // entries — after that we FIFO out the oldest so the ref can't
+  // grow unbounded over a multi-day session.
+  const lastNotifiedMentionsRef = useRef<string[]>([]);
+  useEffect(() => {
+    if (currentMentionIds.size === 0) return;
+    const known = new Set(lastNotifiedMentionsRef.current);
+    const fresh = Array.from(currentMentionIds).filter((id) => !known.has(id));
+    if (fresh.length === 0) return;
+    const t = setTimeout(() => {
+      const ref = lastNotifiedMentionsRef.current;
+      for (const id of fresh) ref.push(id);
+      // FIFO cap so a session that sees thousands of unique
+      // mentions doesn't retain them all in memory.
+      if (ref.length > 500) ref.splice(0, ref.length - 500);
+      void notifyMentions({ documentId: docId });
+    }, 1500);
+    return () => clearTimeout(t);
+  }, [currentMentionIds, docId, notifyMentions]);
 
   const persist = useCallback(
     async (patch: { title?: string; contentJson?: string }) => {

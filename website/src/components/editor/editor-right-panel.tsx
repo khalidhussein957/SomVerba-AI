@@ -475,6 +475,7 @@ export function EditorRightPanel(props: Props) {
           <CommentsTab
             documentId={documentId}
             liveThreadIds={liveCommentThreadIds}
+            workspaceId={workspaceId}
           />
         )}
         {activeTab === "references" && (
@@ -859,16 +860,17 @@ function fleschInterpretation(score: number): string {
 function CommentsTab({
   documentId,
   liveThreadIds,
+  workspaceId,
 }: {
   documentId: Id<"documents">;
   liveThreadIds: ReadonlySet<string>;
+  workspaceId: Id<"workspaces"> | null;
 }) {
   const threads = useQuery(api.comments.listForDocument, { documentId });
-  const addReply = useMutation(api.comments.addReply);
-  const resolve = useMutation(api.comments.resolveThread);
-  const reopen = useMutation(api.comments.reopenThread);
-  const remove = useMutation(api.comments.deleteThread);
-  const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
+  const members = useQuery(
+    api.workspaces.listMembers,
+    workspaceId ? { workspaceId } : "skip",
+  );
 
   if (threads === undefined) {
     return (
@@ -891,21 +893,118 @@ function CommentsTab({
   const open = threads.filter((t) => t.resolvedAt === undefined);
   const resolved = threads.filter((t) => t.resolvedAt !== undefined);
 
-  const focusAnchor = (threadId: string) => {
+  return (
+    <div className="grid gap-4 p-3">
+      {open.length > 0 && (
+        <div>
+          <p className="px-1 pb-2 text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
+            Open ({open.length})
+          </p>
+          <ul className="grid gap-2">
+            {open.map((t) => (
+              <ThreadCard
+                key={t._id}
+                thread={t}
+                members={members ?? null}
+                detached={!liveThreadIds.has(t.threadId)}
+              />
+            ))}
+          </ul>
+        </div>
+      )}
+      {resolved.length > 0 && (
+        <div>
+          <p className="px-1 pb-2 text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
+            Resolved ({resolved.length})
+          </p>
+          <ul className="grid gap-2 opacity-70">
+            {resolved.map((t) => (
+              <ThreadCard
+                key={t._id}
+                thread={t}
+                members={members ?? null}
+                detached={!liveThreadIds.has(t.threadId)}
+              />
+            ))}
+          </ul>
+        </div>
+      )}
+    </div>
+  );
+}
+
+type Thread = {
+  _id: Id<"commentThreads">;
+  threadId: string;
+  createdAt: number;
+  resolvedAt?: number;
+  quote?: string;
+  assignedTo?: Id<"users">;
+  messages: Array<{ authorId: Id<"users">; body: string; createdAt: number }>;
+};
+
+type Member = {
+  _id: Id<"workspaceMembers">;
+  userId: Id<"users">;
+  role: "viewer" | "editor" | "admin";
+  email: string | null;
+  name: string | null;
+};
+
+/**
+ * Per-thread card. Owns its own reply-draft + optimistic assignee
+ * state so typing into one thread's reply box (or picking an
+ * assignee) doesn't force the sibling threads to re-render. Wrapped
+ * in React.memo — props are stable (thread from useQuery, members
+ * from useQuery, detached is a boolean).
+ */
+const ThreadCard = memo(function ThreadCard({
+  thread: t,
+  members,
+  detached,
+}: {
+  thread: Thread;
+  members: Member[] | null;
+  detached: boolean;
+}) {
+  const addReply = useMutation(api.comments.addReply);
+  const resolve = useMutation(api.comments.resolveThread);
+  const reopen = useMutation(api.comments.reopenThread);
+  const remove = useMutation(api.comments.deleteThread);
+  const assign = useMutation(api.comments.assignThread);
+
+  const [replyDraft, setReplyDraft] = useState("");
+  // Optimistic assignee override: reflects the user's picker choice
+  // immediately while the mutation is in flight. Cleared in the
+  // mutation's `.then/.catch` so no useEffect-based sync (which
+  // would trip React 19's setState-in-effect rule).
+  const [optimisticAssignee, setOptimisticAssignee] = useState<
+    Id<"users"> | null | undefined
+  >(undefined);
+  const effectiveAssignee =
+    optimisticAssignee === undefined
+      ? (t.assignedTo ?? null)
+      : optimisticAssignee;
+
+  const memberName = (id: Id<"users"> | null): string => {
+    if (!id || !members) return "";
+    const m = members.find((mm) => mm.userId === id);
+    return m?.name ?? m?.email ?? "";
+  };
+
+  const focusAnchor = () => {
     // Scope to `.sv-editor-root` so the version-preview clone (which
     // also gets `.ProseMirror` via generateHTML + dangerouslySetInnerHTML)
     // can't steal the scroll target.
     const el = document.querySelector<HTMLElement>(
-      `.sv-editor-root [data-thread-id="${CSS.escape(threadId)}"]`,
+      `.sv-editor-root [data-thread-id="${CSS.escape(t.threadId)}"]`,
     );
     el?.scrollIntoView({ behavior: "smooth", block: "center" });
   };
 
-  const renderThread = (t: typeof threads[number]) => {
-    const detached = !liveThreadIds.has(t.threadId);
-    return (
+  const assigneeName = memberName(effectiveAssignee);
+  return (
     <li
-      key={t._id}
       className={cn(
         "rounded-lg border border-border bg-background p-3",
         detached && "border-dashed opacity-70",
@@ -924,7 +1023,7 @@ function CommentsTab({
           <Button
             variant="ghost"
             size="sm"
-            onClick={() => focusAnchor(t.threadId)}
+            onClick={focusAnchor}
             disabled={detached}
             title={detached ? "Original text was deleted" : undefined}
           >
@@ -964,6 +1063,52 @@ function CommentsTab({
           “{t.quote}”
         </p>
       )}
+      {members && members.length > 0 && (
+        <div className="mt-2 flex items-center gap-2">
+          <label
+            htmlFor={`assignee-${t._id}`}
+            className="text-[10px] uppercase tracking-[0.14em] text-muted-foreground"
+          >
+            Assignee
+          </label>
+          <select
+            id={`assignee-${t._id}`}
+            value={effectiveAssignee ? String(effectiveAssignee) : ""}
+            onChange={(e) => {
+              const raw = e.target.value;
+              const next =
+                raw === "" ? null : (raw as unknown as Id<"users">);
+              // Optimistic: reflect the pick immediately so the
+              // select doesn't flash back to the old value while
+              // the mutation is in flight.
+              setOptimisticAssignee(next);
+              // Drop the optimistic override once the server
+              // responds (success OR error) so the next render
+              // reads from the query result again.
+              void assign({ threadRowId: t._id, assigneeId: next }).then(
+                () => setOptimisticAssignee(undefined),
+                () => setOptimisticAssignee(undefined),
+              );
+            }}
+            className="h-7 flex-1 rounded-md border border-border bg-background px-2 text-xs outline-none focus:border-primary"
+          >
+            <option value="">Unassigned</option>
+            {members.map((m) => (
+              <option key={String(m._id)} value={String(m.userId)}>
+                {m.name ?? m.email}
+              </option>
+            ))}
+          </select>
+          {assigneeName && (
+            <span
+              className="rounded-full bg-primary/10 px-2 py-0.5 text-[10px] text-primary"
+              title={assigneeName}
+            >
+              @{assigneeName.split(" ")[0]}
+            </span>
+          )}
+        </div>
+      )}
       <ol className="mt-2 grid gap-1.5">
         {t.messages.map((m, i) => (
           <li
@@ -978,10 +1123,8 @@ function CommentsTab({
         <div className="mt-2 flex items-center gap-2">
           <input
             type="text"
-            value={replyDrafts[t._id] ?? ""}
-            onChange={(e) =>
-              setReplyDrafts((s) => ({ ...s, [t._id]: e.target.value }))
-            }
+            value={replyDraft}
+            onChange={(e) => setReplyDraft(e.target.value)}
             placeholder="Reply…"
             className="h-8 flex-1 rounded-md border border-border bg-background px-2 text-xs outline-none focus:border-primary"
           />
@@ -989,10 +1132,10 @@ function CommentsTab({
             variant="outline"
             size="sm"
             onClick={() => {
-              const body = (replyDrafts[t._id] ?? "").trim();
+              const body = replyDraft.trim();
               if (!body) return;
               void addReply({ threadRowId: t._id, body });
-              setReplyDrafts((s) => ({ ...s, [t._id]: "" }));
+              setReplyDraft("");
             }}
           >
             Send
@@ -1000,30 +1143,8 @@ function CommentsTab({
         </div>
       )}
     </li>
-    );
-  };
-
-  return (
-    <div className="grid gap-4 p-3">
-      {open.length > 0 && (
-        <div>
-          <p className="px-1 pb-2 text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
-            Open ({open.length})
-          </p>
-          <ul className="grid gap-2">{open.map(renderThread)}</ul>
-        </div>
-      )}
-      {resolved.length > 0 && (
-        <div>
-          <p className="px-1 pb-2 text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
-            Resolved ({resolved.length})
-          </p>
-          <ul className="grid gap-2 opacity-70">{resolved.map(renderThread)}</ul>
-        </div>
-      )}
-    </div>
   );
-}
+});
 
 /**
  * References tab — full list of every citable source in the current
