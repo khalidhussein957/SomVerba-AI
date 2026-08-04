@@ -70,12 +70,18 @@ export async function getMembership(
  *          orgAdmin   → admin
  *          supervisor → viewer  (read-only across the org)
  *          faculty    → editor  (can create + edit under the org)
- *          student    → (no implicit access — needs explicit member
- *                         row or a `studentAssignments` link, which
- *                         creates one via `assignments.addStudent`)
+ *          student    → (no implicit access — see fallback #3)
+ *   3. Their `studentAssignments` linkage as a submission-workspace
+ *      fallback: if the caller is the student on a linkage pointing
+ *      at this workspace, they get `editor` even if their direct
+ *      membership row was removed (review fix P2 #32).
  *
- * Returns null if the caller has neither a direct row nor a role-
- * granting org membership.
+ * When both #1 and #2 grant access, the STRONGER role wins — a
+ * user with `viewer` on a workspaceMembers row but `orgAdmin` on
+ * the org shouldn't be silently demoted to viewer (review fix P1
+ * #39). The stronger source is reported in `source`.
+ *
+ * Returns null if none of the paths grant access.
  */
 export async function resolveEffectiveWorkspaceRole(
   ctx: QueryCtx | MutationCtx,
@@ -84,28 +90,59 @@ export async function resolveEffectiveWorkspaceRole(
 ): Promise<{
   role: Role;
   membership: Doc<"workspaceMembers"> | null;
-  source: "member" | "org";
+  source: "member" | "org" | "assignment";
 } | null> {
   const direct = await getMembership(ctx, workspaceId, userId);
+  let best: {
+    role: Role;
+    membership: Doc<"workspaceMembers"> | null;
+    source: "member" | "org" | "assignment";
+  } | null = null;
   if (direct !== null) {
-    return { role: direct.role, membership: direct, source: "member" };
+    best = { role: direct.role, membership: direct, source: "member" };
   }
   const workspace = await ctx.db.get(workspaceId);
-  if (workspace === null || workspace.organizationId === undefined) {
-    return null;
+  if (workspace !== null && workspace.organizationId !== undefined) {
+    const orgMembership = await ctx.db
+      .query("organizationMembers")
+      .withIndex("by_organization_and_user", (q) =>
+        q
+          .eq(
+            "organizationId",
+            workspace.organizationId as Id<"organizations">,
+          )
+          .eq("userId", userId),
+      )
+      .unique();
+    if (orgMembership !== null) {
+      const mapped = mapOrgRoleToWorkspaceRole(orgMembership.role);
+      if (mapped !== null) {
+        if (best === null || roleAtLeast(mapped, best.role)) {
+          if (best === null || !roleAtLeast(best.role, mapped)) {
+            best = {
+              role: mapped,
+              membership: best?.membership ?? null,
+              source: "org",
+            };
+          }
+        }
+      }
+    }
   }
-  const orgMembership = await ctx.db
-    .query("organizationMembers")
-    .withIndex("by_organization_and_user", (q) =>
-      q
-        .eq("organizationId", workspace.organizationId as Id<"organizations">)
-        .eq("userId", userId),
-    )
-    .unique();
-  if (orgMembership === null) return null;
-  const mapped = mapOrgRoleToWorkspaceRole(orgMembership.role);
-  if (mapped === null) return null;
-  return { role: mapped, membership: null, source: "org" };
+  // studentAssignments fallback — only checked when the previous
+  // paths granted nothing, since being a student on a linkage
+  // never trumps a real membership.
+  if (best === null) {
+    const link = await ctx.db
+      .query("studentAssignments")
+      .withIndex("by_workspace", (q) => q.eq("workspaceId", workspaceId))
+      .filter((q) => q.eq(q.field("studentUserId"), userId))
+      .first();
+    if (link !== null) {
+      best = { role: "editor", membership: null, source: "assignment" };
+    }
+  }
+  return best;
 }
 
 function mapOrgRoleToWorkspaceRole(

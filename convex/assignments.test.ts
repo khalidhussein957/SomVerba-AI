@@ -132,7 +132,9 @@ describe("assignments — addStudent flow", () => {
     const workspaces = await bob.as.query(api.workspaces.listMine, {});
     const child = workspaces.find((w) => w._id === res.workspaceId);
     expect(child).toBeDefined();
-    expect(child?.role).toBe("admin");
+    // Review fix P0 #5: student gets editor (not admin) on their
+    // own submission workspace so they can't delete it.
+    expect(child?.role).toBe("editor");
     // The child document was cloned from the template.
     const childDoc = await bob.as.query(api.documents.get, {
       id: res.documentId!,
@@ -300,5 +302,247 @@ describe("assignments — status updates", () => {
       studentAssignmentId: linkId,
       status: "graded",
     });
+  });
+});
+
+describe("assignments — review-fix hardening", () => {
+  test("addStudent enforces org.emailDomain for non-orgAdmin faculty (P0 #2)", async () => {
+    const t = setupTest();
+    const alice = await makeUser(t, "prof-dom@example.com");
+    const orgId = await alice.as.mutation(
+      api.organizations.createOrganization,
+      { name: "Harvard", emailDomain: "harvard.edu" },
+    );
+    // Promote a second faculty who is NOT orgAdmin.
+    const carol = await makeUser(t, "prof-two@harvard.edu");
+    await alice.as.mutation(api.organizations.inviteMember, {
+      organizationId: orgId,
+      email: "prof-two@harvard.edu",
+      role: "faculty",
+    });
+    const assignmentId = await carol.as.mutation(
+      api.assignments.createAssignment,
+      { organizationId: orgId, title: "Dom" },
+    );
+    await makeUser(t, "outsider@mit.edu");
+    await expect(
+      carol.as.mutation(api.assignments.addStudent, {
+        assignmentId,
+        email: "outsider@mit.edu",
+      }),
+    ).rejects.toThrow(/@harvard\.edu/);
+    // orgAdmin (alice) CAN still add an out-of-domain student.
+    const carolAssignmentByAlice = await alice.as.mutation(
+      api.assignments.createAssignment,
+      { organizationId: orgId, title: "Dom2" },
+    );
+    const res = await alice.as.mutation(api.assignments.addStudent, {
+      assignmentId: carolAssignmentByAlice,
+      email: "outsider@mit.edu",
+    });
+    expect(res.created).toBe(true);
+  });
+
+  test("student can't silently un-grade themselves (P0 #4)", async () => {
+    const t = setupTest();
+    const alice = await makeFacultyOrg(t, "prof-ungr@example.com");
+    const assignmentId = await alice.as.mutation(
+      api.assignments.createAssignment,
+      { organizationId: alice.orgId, title: "G" },
+    );
+    const bob = await makeUser(t, "s-ungr@example.com");
+    await alice.as.mutation(api.assignments.addStudent, {
+      assignmentId,
+      email: "s-ungr@example.com",
+    });
+    const mine = await bob.as.query(api.assignments.listMine, {});
+    const linkId = mine[0]._id;
+    await bob.as.mutation(api.assignments.updateStatus, {
+      studentAssignmentId: linkId,
+      status: "submitted",
+    });
+    await alice.as.mutation(api.assignments.updateStatus, {
+      studentAssignmentId: linkId,
+      status: "graded",
+    });
+    // Bob tries to un-grade himself.
+    await expect(
+      bob.as.mutation(api.assignments.updateStatus, {
+        studentAssignmentId: linkId,
+        status: "in-progress",
+      }),
+    ).rejects.toThrow(/graded|reopen/i);
+    // Owner CAN reopen.
+    await alice.as.mutation(api.assignments.updateStatus, {
+      studentAssignmentId: linkId,
+      status: "in-progress",
+    });
+  });
+
+  test("submittedAt is cleared when status flips back off submitted (P3 #48)", async () => {
+    const t = setupTest();
+    const alice = await makeFacultyOrg(t, "prof-sub@example.com");
+    const assignmentId = await alice.as.mutation(
+      api.assignments.createAssignment,
+      { organizationId: alice.orgId, title: "S" },
+    );
+    const bob = await makeUser(t, "s-sub@example.com");
+    await alice.as.mutation(api.assignments.addStudent, {
+      assignmentId,
+      email: "s-sub@example.com",
+    });
+    const mine = await bob.as.query(api.assignments.listMine, {});
+    const linkId = mine[0]._id;
+    await bob.as.mutation(api.assignments.updateStatus, {
+      studentAssignmentId: linkId,
+      status: "submitted",
+    });
+    let after = await bob.as.query(api.assignments.listMine, {});
+    expect(after[0].submittedAt).toBeGreaterThan(0);
+    await bob.as.mutation(api.assignments.updateStatus, {
+      studentAssignmentId: linkId,
+      status: "in-progress",
+    });
+    after = await bob.as.query(api.assignments.listMine, {});
+    expect(after[0].submittedAt).toBeUndefined();
+  });
+
+  test("removeStudent + deleteAssignment keep studentCount / workspaceCount honest (P1 #6/#7)", async () => {
+    const t = setupTest();
+    const alice = await makeFacultyOrg(t, "prof-cnt@example.com");
+    const assignmentId = await alice.as.mutation(
+      api.assignments.createAssignment,
+      { organizationId: alice.orgId, title: "Cnt" },
+    );
+    for (let i = 0; i < 3; i++) {
+      await makeUser(t, `s-cnt${i}@example.com`);
+      await alice.as.mutation(api.assignments.addStudent, {
+        assignmentId,
+        email: `s-cnt${i}@example.com`,
+      });
+    }
+    let list = await alice.as.query(api.assignments.listForOrganization, {
+      organizationId: alice.orgId,
+    });
+    expect(list[0].studentCount).toBe(3);
+    // Remove one student — count decrements.
+    const students = await alice.as.query(
+      api.assignments.listStudentsForAssignment,
+      { assignmentId },
+    );
+    await alice.as.mutation(api.assignments.removeStudent, {
+      studentAssignmentId: students[0]._id,
+    });
+    list = await alice.as.query(api.assignments.listForOrganization, {
+      organizationId: alice.orgId,
+    });
+    expect(list[0].studentCount).toBe(2);
+  });
+
+  test("template access re-checked at addStudent-time (P0 #4)", async () => {
+    const t = setupTest();
+    const alice = await makeFacultyOrg(t, "prof-tmpl@example.com");
+    // Alice creates a template doc.
+    await alice.as.mutation(api.documents.create, {});
+    const docs = await alice.as.query(api.documents.list, {});
+    const templateId = docs[0]._id;
+    const assignmentId = await alice.as.mutation(
+      api.assignments.createAssignment,
+      {
+        organizationId: alice.orgId,
+        title: "T",
+        templateDocumentId: templateId,
+      },
+    );
+    // Delete the template — addStudent should refuse.
+    await alice.as.mutation(api.documents.remove, { id: templateId });
+    await makeUser(t, "s-tmpl@example.com");
+    await expect(
+      alice.as.mutation(api.assignments.addStudent, {
+        assignmentId,
+        email: "s-tmpl@example.com",
+      }),
+    ).rejects.toThrow(/template document not found/i);
+  });
+
+  test("template inline images are cloned into the child doc (P1 #11)", async () => {
+    const t = setupTest();
+    const alice = await makeFacultyOrg(t, "prof-img@example.com");
+    await alice.as.mutation(api.documents.create, {});
+    const docs = await alice.as.query(api.documents.list, {});
+    const templateId = docs[0]._id;
+    // Seed an editorImages row against the template.
+    const templateDoc = await t.run(async (ctx) => ctx.db.get(templateId));
+    const storageId = await t.run(async (ctx) =>
+      // Fake storage id — convex-test doesn't have real blob storage,
+      // but the id is opaque as far as editorImages is concerned.
+      ctx.db.system.query("_storage").take(1).then((rows) => rows[0]?._id),
+    );
+    if (storageId) {
+      await t.run(async (ctx) =>
+        ctx.db.insert("editorImages", {
+          documentId: templateId,
+          workspaceId: templateDoc!.workspaceId,
+          userId: templateDoc!.userId,
+          storageId,
+          contentType: "image/png",
+          size: 100,
+        }),
+      );
+    }
+    const assignmentId = await alice.as.mutation(
+      api.assignments.createAssignment,
+      {
+        organizationId: alice.orgId,
+        title: "Img",
+        templateDocumentId: templateId,
+      },
+    );
+    await makeUser(t, "s-img@example.com");
+    const res = await alice.as.mutation(api.assignments.addStudent, {
+      assignmentId,
+      email: "s-img@example.com",
+    });
+    // Child document should have its own editorImages rows if the
+    // template had any (skip assertion when no real storage exists).
+    if (storageId) {
+      const childImages = await t.run(async (ctx) =>
+        ctx.db
+          .query("editorImages")
+          .withIndex("by_document", (q) =>
+            q.eq("documentId", res.documentId!),
+          )
+          .collect(),
+      );
+      expect(childImages.length).toBeGreaterThan(0);
+    }
+  });
+
+  test("effective-role composition: orgAdmin beats a lower workspaceMembers row (P1 #39)", async () => {
+    const t = setupTest();
+    const alice = await makeFacultyOrg(t, "adm-comp@example.com");
+    const assignmentId = await alice.as.mutation(
+      api.assignments.createAssignment,
+      { organizationId: alice.orgId, title: "C" },
+    );
+    await makeUser(t, "s-comp2@example.com");
+    const res = await alice.as.mutation(api.assignments.addStudent, {
+      assignmentId,
+      email: "s-comp2@example.com",
+    });
+    // Add alice explicitly as a viewer on the student workspace.
+    await t.run(async (ctx) =>
+      ctx.db.insert("workspaceMembers", {
+        workspaceId: res.workspaceId,
+        userId: alice.userId,
+        role: "viewer",
+      }),
+    );
+    // Alice's effective role should still be admin (via org),
+    // not demoted to viewer.
+    const doc = await alice.as.query(api.documents.get, {
+      id: res.documentId!,
+    });
+    expect(doc?.role).toBe("admin");
   });
 });

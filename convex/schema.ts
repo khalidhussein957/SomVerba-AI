@@ -330,6 +330,12 @@ export default defineSchema({
      *  workspace on `addStudent`. */
     templateDocumentId: v.optional(v.id("documents")),
     createdAt: v.number(),
+    /** Denormalized student count maintained by addStudent /
+     *  removeStudent. Prevents the per-assignment N+1 that
+     *  `listForOrganization` would otherwise hit for every list
+     *  render. Optional so pre-9.3.2-fix rows still validate; the
+     *  hydrate helper falls back to a live count when missing. */
+    studentCount: v.optional(v.number()),
   })
     .index("by_organization", ["organizationId"])
     .index("by_owner", ["ownerUserId"])

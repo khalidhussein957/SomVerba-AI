@@ -553,7 +553,7 @@ function OrganizationDetail({ organization }: { organization: Organization }) {
         <AnalyticsSection organizationId={organization._id} />
       )}
 
-      <StudentAssignmentsPanel />
+      <StudentAssignmentsPanel organizationId={organization._id} />
     </div>
   );
 }
@@ -566,11 +566,14 @@ function AssignmentsSection({
   const assignments = useQuery(api.assignments.listForOrganization, {
     organizationId,
   });
+  const myDocs = useQuery(api.documents.list, {});
   const createAssignment = useMutation(api.assignments.createAssignment);
   const deleteAssignment = useMutation(api.assignments.deleteAssignment);
   const [showCreate, setShowCreate] = useState(false);
   const [title, setTitle] = useState("");
+  const [description, setDescription] = useState("");
   const [dueDate, setDueDate] = useState("");
+  const [templateDocId, setTemplateDocId] = useState<string>("");
   const [creating, setCreating] = useState(false);
 
   const onCreate = async () => {
@@ -581,17 +584,26 @@ function AssignmentsSection({
     }
     setCreating(true);
     try {
-      const parsedDue = dueDate.length > 0 ? new Date(dueDate).getTime() : undefined;
+      const parsedDue =
+        dueDate.length > 0 ? new Date(dueDate).getTime() : undefined;
       await createAssignment({
         organizationId,
         title: trimmed,
+        description:
+          description.trim().length > 0 ? description.trim() : undefined,
         dueDate:
           parsedDue !== undefined && Number.isFinite(parsedDue)
             ? parsedDue
             : undefined,
+        templateDocumentId:
+          templateDocId.length > 0
+            ? (templateDocId as Id<"documents">)
+            : undefined,
       });
       setTitle("");
+      setDescription("");
       setDueDate("");
+      setTemplateDocId("");
       setShowCreate(false);
       toast.success("Assignment created.");
     } catch (err) {
@@ -640,14 +652,46 @@ function AssignmentsSection({
           />
           <label className="grid gap-1 text-xs">
             <span className="text-muted-foreground">
-              Due date (optional)
+              Description / instructions (optional, max 2000 chars)
             </span>
-            <Input
-              type="datetime-local"
-              value={dueDate}
-              onChange={(e) => setDueDate(e.target.value)}
+            <textarea
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              maxLength={2000}
+              rows={3}
+              placeholder="Prompt, rubric notes, etc."
+              className="rounded-md border border-input bg-background px-3 py-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/40"
             />
           </label>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="grid gap-1 text-xs">
+              <span className="text-muted-foreground">
+                Due date (optional, your local time)
+              </span>
+              <Input
+                type="datetime-local"
+                value={dueDate}
+                onChange={(e) => setDueDate(e.target.value)}
+              />
+            </label>
+            <label className="grid gap-1 text-xs">
+              <span className="text-muted-foreground">
+                Template document (optional)
+              </span>
+              <select
+                value={templateDocId}
+                onChange={(e) => setTemplateDocId(e.target.value)}
+                className="h-10 rounded-md border border-input bg-background px-3 text-sm"
+              >
+                <option value="">(none — start blank)</option>
+                {myDocs?.map((d) => (
+                  <option key={d._id} value={d._id}>
+                    {d.title || "Untitled"}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
           <div>
             <Button onClick={() => void onCreate()} disabled={creating}>
               {creating ? (
@@ -733,12 +777,36 @@ function AssignmentRow({
   const overdue =
     assignment.dueDate !== undefined && assignment.dueDate < now;
 
+  // Stable per-row remove handler — avoids a fresh async IIFE per
+  // render for every student in the roster (review fix P1 #21 /
+  // duplicate of the same anti-pattern flagged in 9.3.1).
+  const onRemoveStudent = async (
+    studentAssignmentId: Id<"studentAssignments">,
+    displayLabel: string,
+  ) => {
+    if (
+      !window.confirm(
+        `Remove ${displayLabel} from the assignment? Their workspace will be preserved.`,
+      )
+    )
+      return;
+    try {
+      await removeStudent({ studentAssignmentId });
+      toast.success("Removed.");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed.");
+    }
+  };
+
+  const rosterId = `assignment-${assignment._id}-roster`;
   return (
     <li className="px-5 py-3">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <button
           type="button"
           onClick={() => setExpanded((v) => !v)}
+          aria-expanded={expanded}
+          aria-controls={rosterId}
           className="min-w-0 flex-1 text-left"
         >
           <p className="truncate text-sm font-medium">{assignment.title}</p>
@@ -768,7 +836,10 @@ function AssignmentRow({
         </Button>
       </div>
       {expanded && (
-        <div className="mt-3 rounded-md border border-border bg-background p-3">
+        <div
+          id={rosterId}
+          className="mt-3 rounded-md border border-border bg-background p-3"
+        >
           <div className="flex flex-wrap gap-2">
             <Input
               type="email"
@@ -827,24 +898,10 @@ function AssignmentRow({
                       size="icon-sm"
                       aria-label="Remove from assignment"
                       onClick={() =>
-                        void (async () => {
-                          if (
-                            !window.confirm(
-                              `Remove ${s.studentEmail ?? s.studentName ?? "this student"} from the assignment? Their workspace will be preserved.`,
-                            )
-                          )
-                            return;
-                          try {
-                            await removeStudent({
-                              studentAssignmentId: s._id,
-                            });
-                            toast.success("Removed.");
-                          } catch (err) {
-                            toast.error(
-                              err instanceof Error ? err.message : "Failed.",
-                            );
-                          }
-                        })()
+                        void onRemoveStudent(
+                          s._id,
+                          s.studentEmail ?? s.studentName ?? "this student",
+                        )
                       }
                       className="text-destructive hover:bg-destructive/10"
                     >
@@ -866,7 +923,10 @@ function AnalyticsSection({
 }: {
   organizationId: Id<"organizations">;
 }) {
-  const now = useNow(60_000);
+  // Widen the tick to 5 minutes: the query aggregates up to 100k
+  // rows per org so refetching every minute would sustain a lot of
+  // read load. Review fix P1 #30.
+  const now = useNow(5 * 60_000);
   const data = useQuery(api.institutionalAnalytics.forOrganization, {
     organizationId,
     now,
@@ -896,43 +956,121 @@ function AnalyticsSection({
             <StatCard label="Docs (this month)" value={data.totals.docsAuthored} />
             <StatCard label="AI reqs" value={data.totals.aiRequests} />
           </div>
-          {data.assignments.length > 0 && (
-            <div className="overflow-x-auto rounded-md border border-border">
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="border-b border-border text-[11px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
-                    <th className="px-3 py-2 text-left">Assignment</th>
-                    <th className="px-3 py-2 text-right">Students</th>
-                    <th className="px-3 py-2 text-right">Submitted</th>
-                    <th className="px-3 py-2 text-right">Graded</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-border">
-                  {data.assignments.map((a) => (
-                    <tr key={a._id}>
-                      <td className="px-3 py-2">
-                        <p className="truncate font-medium">{a.title}</p>
-                        {a.ownerName && (
-                          <p className="truncate text-[11px] text-muted-foreground">
-                            by {a.ownerName}
-                            {a.overdue ? " · overdue" : ""}
-                          </p>
-                        )}
-                      </td>
-                      <td className="px-3 py-2 text-right tabular-nums">
-                        {a.studentCount}
-                      </td>
-                      <td className="px-3 py-2 text-right tabular-nums">
-                        {a.submittedCount}
-                      </td>
-                      <td className="px-3 py-2 text-right tabular-nums">
-                        {a.gradedCount}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+          {data.assignments.length === 0 &&
+          data.perMember.length === 0 ? (
+            <p className="rounded-md border border-dashed border-border p-4 text-center text-xs italic text-muted-foreground">
+              No activity to summarize yet.
+            </p>
+          ) : (
+            <>
+              {data.assignments.length > 0 && (
+                <div className="overflow-x-auto rounded-md border border-border">
+                  <table className="w-full text-sm">
+                    <caption className="sr-only">
+                      Assignment progress
+                    </caption>
+                    <thead>
+                      <tr className="border-b border-border text-[11px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
+                        <th scope="col" className="px-3 py-2 text-left">
+                          Assignment
+                        </th>
+                        <th scope="col" className="px-3 py-2 text-right">
+                          Students
+                        </th>
+                        <th
+                          scope="col"
+                          className="px-3 py-2 text-right"
+                          title="Includes graded"
+                        >
+                          Submitted*
+                        </th>
+                        <th scope="col" className="px-3 py-2 text-right">
+                          Graded
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-border">
+                      {data.assignments.map((a) => (
+                        <tr key={a._id}>
+                          <td className="px-3 py-2">
+                            <p className="truncate font-medium">{a.title}</p>
+                            {a.ownerName && (
+                              <p className="truncate text-[11px] text-muted-foreground">
+                                by {a.ownerName}
+                                {a.overdue ? " · overdue" : ""}
+                              </p>
+                            )}
+                          </td>
+                          <td className="px-3 py-2 text-right tabular-nums">
+                            {a.studentCount}
+                          </td>
+                          <td className="px-3 py-2 text-right tabular-nums">
+                            {a.submittedCount}
+                          </td>
+                          <td className="px-3 py-2 text-right tabular-nums">
+                            {a.gradedCount}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                  <p className="px-3 pb-2 pt-1 text-[10px] text-muted-foreground">
+                    *Submitted count includes graded work.
+                  </p>
+                </div>
+              )}
+              {data.perMember.length > 0 && (
+                <div className="overflow-x-auto rounded-md border border-border">
+                  <table className="w-full text-sm">
+                    <caption className="sr-only">
+                      Activity by member this month
+                    </caption>
+                    <thead>
+                      <tr className="border-b border-border text-[11px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
+                        <th scope="col" className="px-3 py-2 text-left">
+                          Member
+                        </th>
+                        <th scope="col" className="px-3 py-2 text-right">
+                          Docs
+                        </th>
+                        <th scope="col" className="px-3 py-2 text-right">
+                          AI
+                        </th>
+                        <th scope="col" className="px-3 py-2 text-right">
+                          Comments
+                        </th>
+                        <th scope="col" className="px-3 py-2 text-right">
+                          Mentions
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-border">
+                      {data.perMember.map((m) => (
+                        <tr key={m.userId}>
+                          <td className="px-3 py-2">
+                            <p className="truncate font-medium">
+                              {m.name ?? m.email ?? "Unnamed"}
+                            </p>
+                          </td>
+                          <td className="px-3 py-2 text-right tabular-nums">
+                            {m.docsAuthored}
+                          </td>
+                          <td className="px-3 py-2 text-right tabular-nums">
+                            {m.aiRequests}
+                          </td>
+                          <td className="px-3 py-2 text-right tabular-nums">
+                            {m.commentsPosted}
+                          </td>
+                          <td className="px-3 py-2 text-right tabular-nums">
+                            {m.mentionsReceived}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </>
           )}
         </div>
       )}
@@ -941,12 +1079,16 @@ function AnalyticsSection({
 }
 
 /**
- * Panel that shows the caller's own assigned work. Rendered for
- * every user regardless of role — students see their assignments;
- * faculty who don't happen to be assigned any see nothing.
+ * Panel that shows the caller's own assigned work, scoped to the
+ * currently-selected organization so a student in multiple orgs
+ * doesn't see mixed assignments in one panel. Review fix P1 #22.
  */
-function StudentAssignmentsPanel() {
-  const mine = useQuery(api.assignments.listMine, {});
+function StudentAssignmentsPanel({
+  organizationId,
+}: {
+  organizationId: Id<"organizations">;
+}) {
+  const mine = useQuery(api.assignments.listMine, { organizationId });
   const updateStatus = useMutation(api.assignments.updateStatus);
   if (mine === undefined || mine.length === 0) return null;
   const onSubmit = async (id: Id<"studentAssignments">) => {

@@ -159,23 +159,32 @@ export const forOrganization = query({
     for (const m of orgMembers) memberIds.add(String(m.userId));
 
     // AI requests + mentions per member (scoped to org workspaces).
+    // Use `_creationTime` ranges on the by_user indexes so we don't
+    // read (and then throw away) months of historical rows every
+    // render. Convex appends `_creationTime` to every index prefix,
+    // so `.eq("userId").gte("_creationTime", monthStart)` is a
+    // single indexed range scan.
     for (const idStr of memberIds) {
       const userId = idStr as Id<"users">;
       const aiRows = await ctx.db
         .query("aiRequests")
-        .withIndex("by_user", (q) => q.eq("userId", userId))
+        .withIndex("by_user", (q) =>
+          q.eq("userId", userId).gte("_creationTime", monthStart),
+        )
         .take(5000);
-      const aiThisMonth = aiRows.filter(
-        (r) => r._creationTime >= monthStart,
-      ).length;
-      if (aiThisMonth > 0) touch(userId, { aiRequests: aiThisMonth });
+      if (aiRows.length > 0)
+        touch(userId, { aiRequests: aiRows.length });
       const notifs = await ctx.db
         .query("notifications")
-        .withIndex("by_user_and_created", (q) => q.eq("userId", userId))
+        .withIndex("by_user_and_created", (q) =>
+          q.eq("userId", userId).gte("_creationTime", monthStart),
+        )
         .take(500);
       const mentionsInMonth = notifs.filter(
+        // Note: `workspaceId !== undefined` guard is load-bearing —
+        // `String(undefined) === "undefined"` would spuriously match
+        // if a mention notification lost its workspaceId.
         (r) =>
-          r._creationTime >= monthStart &&
           r.kind === "mention" &&
           r.workspaceId !== undefined &&
           workspaceIdSet.has(String(r.workspaceId)),
