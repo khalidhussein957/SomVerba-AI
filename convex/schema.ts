@@ -268,11 +268,19 @@ export default defineSchema({
      *  domain are auto-added as a `student`. */
     emailDomain: v.optional(v.string()),
     /** Free-form AI system prompt applied to every workspace under
-     *  this org (stacked below the workspace's own systemPrompt).
+     *  this org (stacked BEFORE the workspace's own systemPrompt).
      *  University-branded prompts (citation style, tone, honor
-     *  code) go here. Capped at 2000 chars in code. */
+     *  code) go here. Capped at 2000 chars in code. Consumed by
+     *  `convex/ai/context.ts`. */
     systemPrompt: v.optional(v.string()),
     createdBy: v.id("users"),
+    /** Denormalized counts kept up-to-date by every mutation that
+     *  changes membership or attaches/detaches a workspace. Lets
+     *  `listMine` render totals without a per-org O(N) scan and
+     *  avoids the silent `.take(500)` cap for large universities.
+     *  Optional so pre-9.3.1 legacy rows still validate. */
+    memberCount: v.optional(v.number()),
+    workspaceCount: v.optional(v.number()),
   })
     .index("by_slug", ["slug"])
     .index("by_domain", ["emailDomain"]),

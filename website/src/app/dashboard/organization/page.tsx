@@ -30,6 +30,16 @@ import { cn } from "@/lib/utils";
 
 type OrgRole = "student" | "faculty" | "supervisor" | "orgAdmin";
 
+// Client-side mirror of `convex/organizations.ts:ORG_ROLE_ORDER`,
+// used for the demotion-confirm check. Kept short; if a future
+// phase adds roles, extend both here and there.
+const ORG_ROLE_ORDER: readonly OrgRole[] = [
+  "student",
+  "faculty",
+  "supervisor",
+  "orgAdmin",
+];
+
 type Organization = FunctionReturnType<
   typeof api.organizations.listMine
 >[number];
@@ -38,7 +48,7 @@ const ROLE_LABEL: Record<OrgRole, string> = {
   student: "Student",
   faculty: "Faculty",
   supervisor: "Supervisor",
-  orgAdmin: "Org admin",
+  orgAdmin: "Org Admin",
 };
 
 export default function OrganizationPage() {
@@ -124,16 +134,26 @@ export default function OrganizationPage() {
               onChange={(e) => setName(e.target.value)}
             />
             <div className="grid gap-3 sm:grid-cols-2">
-              <Input
-                placeholder="Slug (optional, e.g. harvard-law)"
-                value={slug}
-                onChange={(e) => setSlug(e.target.value)}
-              />
-              <Input
-                placeholder="Email domain (optional, e.g. harvard.edu)"
-                value={emailDomain}
-                onChange={(e) => setEmailDomain(e.target.value)}
-              />
+              <label className="grid gap-1 text-xs">
+                <span className="text-muted-foreground">
+                  Slug — 3–40 lowercase chars, no leading dash
+                </span>
+                <Input
+                  placeholder="e.g. harvard-law"
+                  value={slug}
+                  onChange={(e) => setSlug(e.target.value)}
+                />
+              </label>
+              <label className="grid gap-1 text-xs">
+                <span className="text-muted-foreground">
+                  Email domain — reserved for future auto-join
+                </span>
+                <Input
+                  placeholder="e.g. harvard.edu"
+                  value={emailDomain}
+                  onChange={(e) => setEmailDomain(e.target.value)}
+                />
+              </label>
             </div>
             <div>
               <Button onClick={() => void onCreate()} disabled={creating}>
@@ -230,9 +250,64 @@ function OrganizationDetail({ organization }: { organization: Organization }) {
       toast.success(res.updated ? "Role updated." : `Invited ${trimmed}.`);
       setInviteEmail("");
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Invite failed.");
+      // Strip the ERR_NO_ACCOUNT: prefix the server emits so users
+      // don't see the raw error code in their toast. Review fix #21.
+      let msg = err instanceof Error ? err.message : "Invite failed.";
+      if (msg.startsWith("ERR_NO_ACCOUNT:")) {
+        msg = msg.slice("ERR_NO_ACCOUNT:".length).trim();
+      }
+      toast.error(msg);
     } finally {
       setInviting(false);
+    }
+  };
+
+  // Stable per-row callback for the role select — one closure per
+  // component render instead of a fresh one per row. Review fix #18.
+  const onChangeRole = async (
+    memberUserId: Id<"users">,
+    newRole: OrgRole,
+    currentRole: OrgRole,
+    displayLabel: string,
+  ) => {
+    // Confirm demotions — role escalations are one-click, downgrades
+    // aren't. Prevents an admin from accidentally demoting a
+    // supervisor by opening the wrong dropdown. Review fix #19.
+    const isDemotion = ORG_ROLE_ORDER.indexOf(newRole) < ORG_ROLE_ORDER.indexOf(currentRole);
+    if (
+      isDemotion &&
+      !window.confirm(
+        `Demote ${displayLabel} to ${ROLE_LABEL[newRole]}?`,
+      )
+    ) {
+      return;
+    }
+    try {
+      await setMemberRole({
+        organizationId: organization._id,
+        userId: memberUserId,
+        role: newRole,
+      });
+      toast.success("Role updated.");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed.");
+    }
+  };
+
+  const onRemove = async (
+    memberUserId: Id<"users">,
+    displayLabel: string,
+  ) => {
+    if (!window.confirm(`Remove ${displayLabel} from the organization?`))
+      return;
+    try {
+      await removeMember({
+        organizationId: organization._id,
+        userId: memberUserId,
+      });
+      toast.success("Member removed.");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed.");
     }
   };
 
@@ -264,9 +339,10 @@ function OrganizationDetail({ organization }: { organization: Organization }) {
         <div className="rounded-2xl border border-border bg-card p-5">
           <p className="text-sm font-semibold">Organization AI instructions</p>
           <p className="mt-1 text-xs text-muted-foreground">
-            Applied to every workspace under this org (stacked below the
-            workspace&apos;s own prompt). Great for university-wide style
-            guides + honor-code reminders.
+            Prepended to every AI request from workspaces attached to
+            this org (stacked BEFORE the workspace&apos;s own prompt so
+            institution rules take priority). Great for university-wide
+            style guides + honor-code reminders.
           </p>
           <textarea
             value={promptDraft}
@@ -347,7 +423,10 @@ function OrganizationDetail({ organization }: { organization: Organization }) {
           </p>
         </div>
         {members === undefined ? (
-          <div className="flex items-center gap-2 p-6 text-sm text-muted-foreground">
+          <div
+            aria-busy
+            className="flex items-center gap-2 p-6 text-sm text-muted-foreground"
+          >
             <Loader2 className="size-4 animate-spin" /> Loading…
           </div>
         ) : (
@@ -370,20 +449,12 @@ function OrganizationDetail({ organization }: { organization: Organization }) {
                     <select
                       value={m.role}
                       onChange={(e) =>
-                        void (async () => {
-                          try {
-                            await setMemberRole({
-                              organizationId: organization._id,
-                              userId: m.userId,
-                              role: e.target.value as OrgRole,
-                            });
-                            toast.success("Role updated.");
-                          } catch (err) {
-                            toast.error(
-                              err instanceof Error ? err.message : "Failed.",
-                            );
-                          }
-                        })()
+                        void onChangeRole(
+                          m.userId,
+                          e.target.value as OrgRole,
+                          m.role,
+                          m.email ?? m.name ?? "this member",
+                        )
                       }
                       className="rounded-md border border-input bg-background px-2 py-1 text-xs"
                     >
@@ -404,25 +475,10 @@ function OrganizationDetail({ organization }: { organization: Organization }) {
                       size="icon-sm"
                       aria-label="Remove member"
                       onClick={() =>
-                        void (async () => {
-                          if (
-                            !window.confirm(
-                              `Remove ${m.email ?? m.name ?? "this member"} from the organization?`,
-                            )
-                          )
-                            return;
-                          try {
-                            await removeMember({
-                              organizationId: organization._id,
-                              userId: m.userId,
-                            });
-                            toast.success("Member removed.");
-                          } catch (err) {
-                            toast.error(
-                              err instanceof Error ? err.message : "Failed.",
-                            );
-                          }
-                        })()
+                        void onRemove(
+                          m.userId,
+                          m.email ?? m.name ?? "this member",
+                        )
                       }
                       className="text-destructive hover:bg-destructive/10"
                     >
@@ -436,17 +492,24 @@ function OrganizationDetail({ organization }: { organization: Organization }) {
         )}
       </div>
 
-      {canBrowseWorkspaces && workspaces !== undefined && (
+      {canBrowseWorkspaces && (
         <div className="rounded-2xl border border-border bg-card">
           <div className="border-b border-border px-5 py-3">
             <p className="text-sm font-semibold">Workspaces</p>
             <p className="text-xs text-muted-foreground">
-              {workspaces.length}{" "}
-              {workspaces.length === 1 ? "workspace" : "workspaces"}{" "}
-              attached to this organization
+              {workspaces === undefined
+                ? "Loading…"
+                : `${workspaces.length} ${workspaces.length === 1 ? "workspace" : "workspaces"} attached to this organization`}
             </p>
           </div>
-          {workspaces.length === 0 ? (
+          {workspaces === undefined ? (
+            <div
+              aria-busy
+              className="flex items-center gap-2 p-6 text-sm text-muted-foreground"
+            >
+              <Loader2 className="size-4 animate-spin" /> Loading workspaces…
+            </div>
+          ) : workspaces.length === 0 ? (
             <p className="p-6 text-center text-xs italic text-muted-foreground">
               No workspaces attached yet. From a team workspace&apos;s
               settings, an org admin can attach it here via{" "}
