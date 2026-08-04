@@ -493,22 +493,30 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
     return ids;
   }, [currentDoc]);
 
-  // Fire `notifyMentions` when new mention userIds appear in the
-  // doc. Debounced so a rapid burst of edits (paste, autocomplete)
-  // only produces one round-trip. The server dedupes further so
-  // stray double-fires don't spam users.
-  const lastNotifiedMentionsRef = useRef<Set<string>>(new Set());
+  // Ping `notifyMentions` when the mention set changes. The server
+  // is the authority — it re-parses contentJson to find real
+  // mentions and enforces workspace membership. This effect just
+  // debounces the ping so a rapid burst of edits (paste, undo/redo,
+  // autocomplete) produces at most one round-trip per 1.5s.
+  //
+  // The `lastNotified` ref caches "we've already told the server
+  // about these ids in this session" purely as a local optimisation
+  // to skip the network call when nothing changed. Capped at 500
+  // entries — after that we FIFO out the oldest so the ref can't
+  // grow unbounded over a multi-day session.
+  const lastNotifiedMentionsRef = useRef<string[]>([]);
   useEffect(() => {
     if (currentMentionIds.size === 0) return;
-    const known = lastNotifiedMentionsRef.current;
+    const known = new Set(lastNotifiedMentionsRef.current);
     const fresh = Array.from(currentMentionIds).filter((id) => !known.has(id));
     if (fresh.length === 0) return;
     const t = setTimeout(() => {
-      for (const id of fresh) known.add(id);
-      void notifyMentions({
-        documentId: docId,
-        userIds: fresh as unknown as Id<"users">[],
-      });
+      const ref = lastNotifiedMentionsRef.current;
+      for (const id of fresh) ref.push(id);
+      // FIFO cap so a session that sees thousands of unique
+      // mentions doesn't retain them all in memory.
+      if (ref.length > 500) ref.splice(0, ref.length - 500);
+      void notifyMentions({ documentId: docId });
     }, 1500);
     return () => clearTimeout(t);
   }, [currentMentionIds, docId, notifyMentions]);

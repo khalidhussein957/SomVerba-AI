@@ -162,12 +162,11 @@ function numberingLevel(
 let sectionBookmarkCounter = 0;
 let columnBookmarkCounter = 0;
 
-type DocxSection = {
-  properties?: {
-    column?: { count: number; space?: number };
-  };
-  children: (Paragraph | Table)[];
-};
+// Pull the section-element type straight from the `docx` package's
+// Document constructor. Guarantees compile-time coverage when the
+// package adds new section options (headers, page size, footnotes)
+// so we don't silently ignore them.
+type DocxSection = ConstructorParameters<typeof Document>[0]["sections"][number];
 
 /**
  * Walk the top-level content and split into Word sections:
@@ -190,11 +189,16 @@ function renderDoc(root: PMNode): DocxSection[] {
     sections.push({ children: current });
     current = [];
   };
+  let pendingSectionBreak = false;
   for (const child of root.content ?? []) {
     if (child.type === "sectionBreak") {
-      // Close the current section; the next block starts fresh.
-      // Also emit the anchor bookmark inside the *next* section so
-      // downstream tooling can find the boundary.
+      // Coalesce consecutive sectionBreaks. Emitting one bookmark
+      // per break would create N empty sections; a single boundary
+      // is what users expect ("go to a new section here").
+      pendingSectionBreak = true;
+      continue;
+    }
+    if (pendingSectionBreak) {
       flush();
       const bookmarkId = `sv-section-${sectionBookmarkCounter++}`;
       current.push(
@@ -202,7 +206,7 @@ function renderDoc(root: PMNode): DocxSection[] {
           children: [new Bookmark({ id: bookmarkId, children: [] })],
         }),
       );
-      continue;
+      pendingSectionBreak = false;
     }
     if (child.type === "columns") {
       // Emit any accumulated single-column content, then a
@@ -210,14 +214,22 @@ function renderDoc(root: PMNode): DocxSection[] {
       flush();
       const count = child.attrs?.count === 3 ? 3 : 2;
       const bookmarkId = `sv-columns-${columnBookmarkCounter++}-${count}`;
+      const rendered = (child.content ?? []).flatMap((c) =>
+        renderBlock(c, { listLevel: 0 }),
+      );
       const columnChildren: (Paragraph | Table)[] = [
         new Paragraph({
           children: [new Bookmark({ id: bookmarkId, children: [] })],
         }),
-        ...(child.content ?? []).flatMap((c) =>
-          renderBlock(c, { listLevel: 0 }),
-        ),
+        ...rendered,
       ];
+      // Word rejects a section whose only child is a bookmark-only
+      // paragraph on some readers (LibreOffice renders a blank
+      // page). Ensure at least one visible paragraph so the
+      // multi-column layout has content to flow into.
+      if (rendered.length === 0) {
+        columnChildren.push(new Paragraph({ children: [] }));
+      }
       sections.push({
         properties: {
           column: { count, space: 720 }, // 720 twips ≈ 0.5in gutter
@@ -229,6 +241,17 @@ function renderDoc(root: PMNode): DocxSection[] {
     for (const emitted of renderBlock(child, { listLevel: 0 })) {
       current.push(emitted);
     }
+  }
+  // Doc ends with a trailing sectionBreak — emit its bookmark
+  // paragraph so no boundary is silently dropped.
+  if (pendingSectionBreak) {
+    flush();
+    const bookmarkId = `sv-section-${sectionBookmarkCounter++}`;
+    current.push(
+      new Paragraph({
+        children: [new Bookmark({ id: bookmarkId, children: [] })],
+      }),
+    );
   }
   flush();
   // Word requires at least one section with at least one child.
@@ -464,26 +487,33 @@ function indentFromCtx(ctx: Ctx): { left: number } | undefined {
   return { left: ctx.indentLeft };
 }
 
-function paragraphRuns(node: PMNode): TextRun[] {
+function paragraphRuns(node: PMNode, forceBold = false): TextRun[] {
   const runs: TextRun[] = [];
   for (const child of node.content ?? []) {
-    runs.push(...inlineRuns(child));
+    runs.push(...inlineRuns(child, forceBold));
   }
-  if (runs.length === 0) runs.push(new TextRun({ text: "" }));
+  if (runs.length === 0) runs.push(new TextRun({ text: "", bold: forceBold }));
   return runs;
 }
 
-function inlineRuns(node: PMNode): TextRun[] {
+function inlineRuns(node: PMNode, forceBold = false): TextRun[] {
   if (node.type === "hardBreak") {
     return [new TextRun({ break: 1 })];
   }
   if (node.type !== "text") {
-    return [new TextRun({ text: collectPlainText(node) })];
+    return [
+      new TextRun({ text: collectPlainText(node), bold: forceBold || undefined }),
+    ];
   }
   const style = collectMarkStyle(node.marks ?? []);
   const run = new TextRun({
     text: node.text ?? "",
-    bold: style.bold,
+    // OR-in the caller's bold override — used by table header cells
+    // so they render bold even when the source text isn't itself
+    // marked. Building the TextRun via the public constructor
+    // instead of copying `(oldRun as any).options` — the private
+    // field isn't a stable docx API.
+    bold: style.bold || forceBold || undefined,
     italics: style.italic,
     underline: style.underline ? { type: UnderlineType.SINGLE } : undefined,
     strike: style.strike,
@@ -588,17 +618,12 @@ function renderTable(node: PMNode, ctx: Ctx): Table {
           ? (cellNode.attrs.rowspan as number)
           : undefined;
       const cellChildren = (cellNode.content ?? []).flatMap((c) => {
-        // Emit paragraphs inside header cells with bold text so the
-        // header stands apart from body rows even when the theme
-        // stripping loses table styles.
+        // Header cells: rebuild each paragraph's runs from the
+        // PMNode with a `forceBold` flag, instead of copying
+        // TextRun.options (a private field that would break on any
+        // docx version bump).
         if (isHeader && c.type === "paragraph") {
-          return [
-            new Paragraph({
-              children: paragraphRuns(c).map(
-                (r) => new TextRun({ ...(r as unknown as { options: object }).options, bold: true }),
-              ),
-            }),
-          ];
+          return [new Paragraph({ children: paragraphRuns(c, true) })];
         }
         return renderBlock(c, ctx).filter((p): p is Paragraph => p instanceof Paragraph);
       });

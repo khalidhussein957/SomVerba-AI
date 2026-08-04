@@ -23,13 +23,15 @@ import { cn } from "@/lib/utils";
  * n days ago" short label so the list stays scannable.
  */
 export function NotificationsMenu() {
-  const notifications = useQuery(api.notifications.list, {});
-  const unread = useQuery(api.notifications.unreadCount, {});
+  // Single-query surface — halves the live-query invalidation
+  // traffic vs. subscribing separately to `list` + `unreadCount`.
+  const data = useQuery(api.notifications.listWithUnread, {});
   const markRead = useMutation(api.notifications.markRead);
   const markAllRead = useMutation(api.notifications.markAllRead);
 
-  const unreadCount = unread ?? 0;
-  const badgeLabel = unreadCount > 99 ? "99+" : String(unreadCount);
+  const notifications = data?.items;
+  const unreadCount = data?.unreadCount ?? 0;
+  const badgeLabel = unreadCount >= 99 ? "99+" : String(unreadCount);
 
   return (
     <DropdownMenu>

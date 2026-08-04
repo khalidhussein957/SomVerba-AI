@@ -71,18 +71,22 @@ export const createThread = mutation({
       quote,
       messages: [{ authorId: userId, body, createdAt: now }],
     });
-    // Notify every doc collaborator except the author. We fan out
-    // to the workspace roster since we haven't got a per-doc
-    // subscriber table yet — the header dropdown groups by
-    // documentId so noise is bounded.
-    const roster = await workspaceRoster(ctx, doc);
+    // New-thread fan-out targets: doc owner + every workspace admin.
+    // We deliberately DON'T fan out to the whole workspace roster
+    // on every comment — a 50-person workspace with 100 daily
+    // comments would burn 5k notification writes and swamp
+    // everyone's inbox with threads they're not part of. Interested
+    // parties can watch the doc via later replies (which notify
+    // participants directly) or subscribe explicitly once a
+    // per-doc watcher table lands.
+    const targets = await newThreadTargets(ctx, doc);
     await notifyForComment(ctx, {
       kind: "comment",
       actorId: userId,
       documentId,
       workspaceId: doc.workspaceId,
       threadRowId: id,
-      targetIds: roster,
+      targetIds: targets,
       preview: buildPreview(body, `commented in "${doc.title || "Untitled"}"`),
     });
     return id;
@@ -207,11 +211,16 @@ async function requireUserId(
 }
 
 /**
- * Return the userIds of every workspace member for a document. For
- * legacy user-owned documents (no workspaceId), returns just the
- * owner. Used by comment fan-out to notify every collaborator.
+ * Return the targets for a NEW-thread notification: the doc owner
+ * (so untouched authors still see comments on their work) plus any
+ * workspace admins (they curate the workspace and typically want
+ * comment visibility). Bounded at 20 to cap fan-out even in a
+ * huge workspace.
+ *
+ * For legacy user-owned documents (no workspaceId), returns just
+ * the owner.
  */
-async function workspaceRoster(
+async function newThreadTargets(
   ctx: import("./_generated/server").MutationCtx,
   doc: Doc<"documents">,
 ): Promise<Id<"users">[]> {
@@ -220,7 +229,11 @@ async function workspaceRoster(
     .query("workspaceMembers")
     .withIndex("by_workspace", (q) => q.eq("workspaceId", doc.workspaceId!))
     .take(200);
-  return members.map((m) => m.userId);
+  const admins = members.filter((m) => m.role === "admin");
+  const targetSet = new Set<string>();
+  targetSet.add(String(doc.userId));
+  for (const a of admins) targetSet.add(String(a.userId));
+  return Array.from(targetSet).slice(0, 20) as Id<"users">[];
 }
 
 function buildPreview(body: string, action: string): string {

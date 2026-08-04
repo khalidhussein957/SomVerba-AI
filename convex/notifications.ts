@@ -1,12 +1,14 @@
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { v } from "convex/values";
 import type { Id } from "./_generated/dataModel";
+import { loadDocumentWithRole } from "./documents";
 import {
   internalMutation,
   mutation,
   query,
   type MutationCtx,
 } from "./_generated/server";
+import { getMembership } from "./workspaces";
 
 /**
  * Per-user notification feed. Rows land here from three sources:
@@ -23,6 +25,14 @@ import {
  * live-updating `list` query.
  */
 
+/**
+ * Wire shape returned to the client. `readAt` normalises to null
+ * for the client's convenience, but storage keeps `readAt` as
+ * `v.optional(v.number())` — a row is unread iff the field is
+ * ABSENT. The `by_user_unread` index queries on `readAt === undefined`
+ * so we must NEVER write `null` back into storage (only `undefined`
+ * via ctx.db.patch), otherwise the index would silently mis-count.
+ */
 const notificationShape = v.object({
   _id: v.id("notifications"),
   _creationTime: v.number(),
@@ -80,15 +90,67 @@ export const unreadCount = query({
   handler: async (ctx) => {
     const userId = await getAuthUserId(ctx);
     if (userId === null) return 0;
-    // Count unread rows via the readAt-scoped index. Cap at 99 —
-    // the badge renders "99+" and we don't need the true number.
+    // Cap at 99 exactly — the badge renders "99+" for anything
+    // above 99, and a `take(100)` used to hand back "100" for that
+    // edge case which overflowed the tiny badge (three chars in a
+    // 4×4 slot). Anything at the cap already means "99+" visually.
     const rows = await ctx.db
       .query("notifications")
       .withIndex("by_user_unread", (q) =>
         q.eq("userId", userId).eq("readAt", undefined),
       )
-      .take(100);
+      .take(99);
     return rows.length;
+  },
+});
+
+/**
+ * Single-query surface that combines the header dropdown's two
+ * reads (`list` + `unreadCount`) so the client subscribes once and
+ * every notification insert only triggers one live-query
+ * invalidation instead of two.
+ */
+export const listWithUnread = query({
+  args: {},
+  returns: v.object({
+    items: v.array(notificationShape),
+    unreadCount: v.number(),
+  }),
+  handler: async (ctx) => {
+    const userId = await getAuthUserId(ctx);
+    if (userId === null) return { items: [], unreadCount: 0 };
+    const rows = await ctx.db
+      .query("notifications")
+      .withIndex("by_user_and_created", (q) => q.eq("userId", userId))
+      .order("desc")
+      .take(40);
+    const items = await Promise.all(
+      rows.map(async (n) => {
+        const actor = await ctx.db.get(n.actorId);
+        return {
+          _id: n._id,
+          _creationTime: n._creationTime,
+          kind: n.kind,
+          actorId: n.actorId,
+          actorName: actor?.name ?? actor?.email ?? null,
+          documentId: n.documentId,
+          workspaceId: n.workspaceId ?? null,
+          threadRowId: n.threadRowId ?? null,
+          preview: n.preview,
+          readAt: n.readAt ?? null,
+        };
+      }),
+    );
+    // Count unread across the full unread set (not just those in
+    // the last 40) so the badge is accurate even when there are
+    // more unreads than the dropdown shows.
+    const unreadRows = await ctx.db
+      .query("notifications")
+      .withIndex("by_user_unread", (q) =>
+        q.eq("userId", userId).eq("readAt", undefined),
+      )
+      .take(99);
+    return { items, unreadCount: unreadRows.length };
   },
 });
 
@@ -131,55 +193,84 @@ export const markAllRead = mutation({
 });
 
 /**
- * Public mutation the editor calls when new `mention` nodes are
- * inserted. Client sends the flat list of userIds it now sees in
- * the doc; we diff against existing mention notifications for the
- * doc + caller, insert one row per genuinely-new mention, and
- * silently skip self-mentions.
+ * Public mutation the editor pings when it notices new `mention`
+ * nodes anchored in the doc. It's a NOTIFICATION HINT, not a
+ * client-authoritative fan-out — this function:
+ *
+ *   1. Verifies the caller has viewer access to the document.
+ *   2. Loads the document's contentJson and walks it server-side
+ *      to enumerate `mention` nodes (client-supplied `userIds` is
+ *      ignored — trusting it would let any signed-in user spam
+ *      arbitrary users with attacker-controlled preview text).
+ *   3. Intersects against workspace membership so a stray mention
+ *      pointing at a non-member userId (imported doc, deleted user)
+ *      can't trigger a stray notification.
+ *   4. De-dupes against the target's unread mention notifications
+ *      for the same document + actor via the `by_user_unread` index.
  */
 export const notifyMentions = mutation({
   args: {
     documentId: v.id("documents"),
-    /** userIds appearing in a `mention` node in the current doc. */
-    userIds: v.array(v.id("users")),
   },
   returns: v.number(),
-  handler: async (ctx, { documentId, userIds }) => {
+  handler: async (ctx, { documentId }) => {
     const actorId = await getAuthUserId(ctx);
     if (actorId === null) return 0;
-    if (userIds.length === 0) return 0;
-    const doc = await ctx.db.get(documentId);
-    if (doc === null) return 0;
-    // De-dupe the incoming list and drop the actor.
+    // Auth gate: viewer access is enough — read-only users may
+    // still notice a mention was inserted by an editor and this
+    // shouldn't be gated harder than the editor itself.
+    const doc = await loadDocumentWithRole(ctx, documentId, "viewer");
+    // Walk the persisted contentJson server-side so a malicious
+    // client can't influence which users get notified. Parse
+    // failures fall through as zero mentions.
+    let mentionedIds: Id<"users">[] = [];
+    try {
+      const json = JSON.parse(doc.contentJson) as unknown;
+      mentionedIds = collectMentionUserIds(json) as Id<"users">[];
+    } catch {
+      return 0;
+    }
+    if (mentionedIds.length === 0) return 0;
+    // De-dupe + drop self-mentions.
     const uniqueTargets = Array.from(
-      new Set(userIds.filter((u) => u !== actorId).map(String)),
+      new Set(
+        mentionedIds
+          .map(String)
+          .filter((u) => u !== String(actorId)),
+      ),
     ) as Id<"users">[];
     if (uniqueTargets.length === 0) return 0;
-    // Find existing mention notifications for this doc so we don't
-    // spam the target on every keystroke — one notification per
-    // (target, document) is enough until they mark it read.
-    const existing = await ctx.db
-      .query("notifications")
-      .withIndex("by_user_and_created", (q) =>
-        q.eq("userId", uniqueTargets[0]),
-      )
-      .take(0);
-    void existing; // (retained for future dedup path)
+    // Intersect against workspace membership so an orphaned
+    // mention (member removed / doc imported from elsewhere)
+    // can't fire a notification. Legacy user-owned docs have no
+    // workspace — accept mentions there too since only the owner
+    // can be a target.
+    let validTargets: Id<"users">[];
+    if (doc.workspaceId === undefined) {
+      validTargets = uniqueTargets.filter((u) => u === doc.userId);
+    } else {
+      const workspaceId = doc.workspaceId;
+      const memberships = await Promise.all(
+        uniqueTargets.map((u) => getMembership(ctx, workspaceId, u)),
+      );
+      validTargets = uniqueTargets.filter((_, i) => memberships[i] !== null);
+    }
+    if (validTargets.length === 0) return 0;
 
     let inserted = 0;
     const actor = await ctx.db.get(actorId);
     const actorLabel = actor?.name ?? actor?.email ?? "Someone";
-    for (const target of uniqueTargets) {
-      // Look for an unread mention notification for the same
-      // (target, document, actor) — if one exists, don't stack
-      // another. Read notifications don't dedupe (a fresh mention
-      // after a read state should re-notify).
+    for (const target of validTargets) {
+      // Unread dedup: one notification per (target, document,
+      // actor) at a time. Once the user marks it read a fresh
+      // mention re-notifies. Query narrows by target via the
+      // index so we never scan another user's rows.
       const priorUnread = await ctx.db
         .query("notifications")
         .withIndex("by_user_unread", (q) =>
           q.eq("userId", target).eq("readAt", undefined),
         )
-        .collect();
+        .take(200);
       const dup = priorUnread.find(
         (n) =>
           n.kind === "mention" &&
@@ -200,6 +291,32 @@ export const notifyMentions = mutation({
     return inserted;
   },
 });
+
+/**
+ * Walk a ProseMirror JSON tree and collect every `mention` node's
+ * `attrs.userId`. Server-side substitute for the client-side
+ * `currentMentionIds` set so an attacker can't smuggle in
+ * arbitrary target ids via the mutation args.
+ */
+function collectMentionUserIds(json: unknown): string[] {
+  const out: string[] = [];
+  const walk = (node: unknown): void => {
+    if (typeof node !== "object" || node === null) return;
+    const n = node as {
+      type?: string;
+      attrs?: { userId?: unknown };
+      content?: unknown[];
+    };
+    if (n.type === "mention" && typeof n.attrs?.userId === "string") {
+      out.push(n.attrs.userId);
+    }
+    if (Array.isArray(n.content)) {
+      for (const child of n.content) walk(child);
+    }
+  };
+  walk(json);
+  return out;
+}
 
 /**
  * Shared helper used by `comments.ts` mutations. Not exported as a
@@ -229,7 +346,15 @@ export async function notifyForComment(
   const uniqueTargets = Array.from(
     new Set(targetIds.filter((u) => u !== actorId).map(String)),
   ) as Id<"users">[];
-  for (const target of uniqueTargets) {
+  // Hard cap on writes per mutation. Convex has a soft ~4k
+  // per-transaction write ceiling and enforces bandwidth limits
+  // well before that; capping the fan-out at 50 keeps any single
+  // comment / assignment safely inside those limits. Callers
+  // already narrow targetIds to interested parties (thread
+  // participants + assignee), so hitting the cap should be rare —
+  // if it becomes common we push fan-out onto ctx.scheduler.
+  const bounded = uniqueTargets.slice(0, 50);
+  for (const target of bounded) {
     await ctx.db.insert("notifications", {
       userId: target,
       kind,
@@ -243,8 +368,13 @@ export async function notifyForComment(
 }
 
 /**
- * Internal cleanup — remove notifications older than 90 days. Wired
- * into no cron yet; can be scheduled from the admin surface.
+ * Internal cleanup — remove notifications older than 90 days.
+ * Admin-triggered only (no cron yet), so the full-table scan
+ * `q.lt(...)` is acceptable. If we ever schedule this on a cron,
+ * add a `_creationTime` index and iterate by that instead.
+ *
+ * Runs at most 500 rows per invocation to stay well inside Convex's
+ * write-per-txn ceiling; the caller can loop for a full purge.
  */
 export const purgeOld = internalMutation({
   args: {},
