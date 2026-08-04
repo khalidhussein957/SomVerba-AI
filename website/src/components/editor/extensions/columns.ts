@@ -27,8 +27,14 @@ declare module "@tiptap/core" {
 export const Columns = Node.create({
   name: "columns",
   group: "block",
-  // Block content, excluding another columns node to prevent nesting.
-  content: "block+",
+  // Explicit content list — `block+` would include `columns` itself
+  // (since this node lives in the `block` group), enabling
+  // arbitrarily nested columns which neither the editor nor the
+  // DOCX exporter is prepared for. Enumerate the non-recursive
+  // block types instead. Extensions added later that need to live
+  // inside a columns region should be added here.
+  content:
+    "(paragraph|heading|bulletList|orderedList|blockquote|codeBlock|image|table|horizontalRule)+",
   defining: true,
 
   addAttributes() {
@@ -42,7 +48,11 @@ export const Columns = Node.create({
         },
         renderHTML: (attrs: { count: number }) => ({
           "data-column-count": String(attrs.count),
-          style: `column-count: ${attrs.count}; column-gap: 2rem;`,
+          // Only emit the count here — `column-gap` lives in the
+          // `.sv-columns` CSS rule as the single source of truth so
+          // an author theming the editor can override it without
+          // fighting inline styles.
+          style: `column-count: ${attrs.count};`,
         }),
       },
     };

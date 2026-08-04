@@ -1203,6 +1203,16 @@ function ResearchTab({
         placeholder="Search title / authors / journal / DOI…"
         className="h-8 rounded-md border border-border bg-background px-2 text-sm outline-none focus:border-primary"
       />
+      {/* researchSources.listForWorkspace caps at 200 server-side.
+          Surface that so users with larger libraries know why not
+          every source appears — otherwise the sidebar silently
+          truncates. */}
+      {sources.length >= 200 && (
+        <p className="px-1 text-[11px] italic text-muted-foreground">
+          Showing the first 200 sources — open the full library for
+          the complete list.
+        </p>
+      )}
       {items.length === 0 ? (
         <p className="p-2 text-xs italic text-muted-foreground">
           {sources.length === 0
@@ -1391,10 +1401,12 @@ function computeReview(text: string): ReviewReport {
     return { duplicates: [], overused: [], passiveSamples: [] };
   }
 
-  // Word tokenisation — lowercase, strip punctuation.
+  // Word tokenisation — lowercase, strip punctuation but keep
+  // digits so numeric tokens ("2024", "50%") contribute to
+  // `words.length` (the overused-word threshold divides by this).
   const words = trimmed
     .toLowerCase()
-    .replace(/[^\p{L}\s]/gu, " ")
+    .replace(/[^\p{L}\p{N}\s]/gu, " ")
     .split(/\s+/)
     .filter(Boolean);
 
@@ -1427,24 +1439,59 @@ function computeReview(text: string): ReviewReport {
     .slice(0, 12)
     .map(([word, count]) => ({ word, count }));
 
-  // Passive-voice sample sentences — same regex as the Insights tab
-  // uses for the count, but here we capture the sentence-in-context.
+  // Passive-voice sample sentences — same shape as the Insights
+  // regex, but we dedupe the samples (the same sentence pasted
+  // twice would otherwise appear twice) and filter -ed/-en words
+  // that aren't verbs (avoid "children were seven" false matches).
   const sentences = trimmed.split(/[.!?]+(?:\s|$)/).filter(Boolean);
   const passiveRx =
-    /\b(am|is|are|was|were|be|been|being)\s+(\S+\s+){0,2}\S*(ed|en)\b/i;
+    /\b(am|is|are|was|were|be|been|being)\s+((\S+)\s+){0,2}(\S+(ed|en))\b/i;
   const passiveSamples: string[] = [];
+  const seenSamples = new Set<string>();
   for (const s of sentences) {
     if (passiveSamples.length >= 5) break;
-    if (passiveRx.test(s)) {
-      const clean = s.trim();
-      passiveSamples.push(
-        clean.length > 160 ? `${clean.slice(0, 157)}…` : clean,
-      );
-    }
+    const m = s.match(passiveRx);
+    if (!m) continue;
+    const participleCandidate = (m[4] ?? "").toLowerCase();
+    if (PASSIVE_FALSE_POSITIVES.has(participleCandidate)) continue;
+    const clean = s.trim();
+    const key = clean.toLowerCase();
+    if (seenSamples.has(key)) continue;
+    seenSamples.add(key);
+    passiveSamples.push(
+      clean.length > 160 ? `${clean.slice(0, 157)}…` : clean,
+    );
   }
 
   return { duplicates, overused, passiveSamples };
 }
+
+/**
+ * Common English words ending in -ed/-en that AREN'T past
+ * participles — the passive-voice regex would flag "were seven"
+ * or "is often" as passive without this list.
+ */
+const PASSIVE_FALSE_POSITIVES = new Set<string>([
+  "seven",
+  "eleven",
+  "twelve",
+  "ten",
+  "even",
+  "often",
+  "seen",
+  "open",
+  "children",
+  "given",
+  "olden",
+  "golden",
+  "wooden",
+  "sudden",
+  "hidden",
+  "garden",
+  "linen",
+  "listen",
+  "chosen",
+]);
 
 function formatDuration(minutes: number): string {
   if (minutes < 1) {

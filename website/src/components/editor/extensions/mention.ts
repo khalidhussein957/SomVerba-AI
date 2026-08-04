@@ -6,28 +6,34 @@ import { Plugin, PluginKey } from "@tiptap/pm/state";
  * in the editor and a plain "@Name" in exports so DOCX / PDF stay
  * legible without needing a member-directory lookup.
  *
- * Triggering:
+ * Triggering + navigation:
  *   Typing `@` at a word boundary fires a `somverba:mention-query`
- *   CustomEvent on the ProseMirror root with `{ query, coords }`.
- *   `MentionPicker` (in document-editor.tsx sibling) subscribes to
- *   that event, renders the member list, and calls
- *   `editor.commands.insertMention({ userId, name })` on pick.
+ *   CustomEvent on the ProseMirror root with `{ query, from, to,
+ *   coords }`. The picker subscribes to it, renders a member list,
+ *   and calls `editor.commands.insertMention({ from, to, userId,
+ *   name })` on pick — the `from/to` slot in the trigger position
+ *   captured at event time so a stale cursor can't slice arbitrary
+ *   text.
  *
- * The extension deliberately doesn't bundle the picker UI — the
- * mention list is workspace-scoped and the ribbon layer already
- * owns Convex queries. Keeping the picker in DocumentEditor keeps
- * this file dependency-free.
+ *   While the picker is open, the plugin also intercepts
+ *   Enter/ArrowUp/ArrowDown/Escape and re-broadcasts them as
+ *   `somverba:mention-key` events so the picker owns keyboard nav
+ *   without racing ProseMirror.
  */
 
 declare module "@tiptap/core" {
   interface Commands<ReturnType> {
     mention: {
-      insertMention: (opts: { userId: string; name: string }) => ReturnType;
-      // Replace the "@<partial-query>" text preceding the cursor
-      // with a mention node — used by the picker's "select" flow
-      // so we clean up the trigger text at the same time.
-      replaceMentionQuery: (opts: {
-        queryLength: number;
+      /**
+       * Insert a mention at a specific range. `from`/`to` bracket
+       * the trigger text (`@partial-query`) that should be
+       * replaced; both should point at the same paragraph. If the
+       * range is empty (from === to), the mention is inserted at
+       * that position without deletion.
+       */
+      insertMention: (opts: {
+        from: number;
+        to: number;
         userId: string;
         name: string;
       }) => ReturnType;
@@ -35,7 +41,7 @@ declare module "@tiptap/core" {
   }
 }
 
-const mentionTriggerKey = new PluginKey("mentionTrigger");
+const mentionTriggerKey = new PluginKey<{ active: boolean }>("mentionTrigger");
 
 export const Mention = Node.create({
   name: "mention",
@@ -58,6 +64,13 @@ export const Mention = Node.create({
         parseHTML: (el: HTMLElement) => el.getAttribute("data-name") ?? "",
         renderHTML: (attrs: { name: string }) => ({
           "data-name": attrs.name,
+        }),
+      },
+      email: {
+        default: "",
+        parseHTML: (el: HTMLElement) => el.getAttribute("data-email") ?? "",
+        renderHTML: (attrs: { email: string }) => ({
+          "data-email": attrs.email,
         }),
       },
     };
@@ -85,10 +98,15 @@ export const Mention = Node.create({
       dom.className = "sv-mention";
       const name = String(node.attrs.name ?? "");
       const userId = String(node.attrs.userId ?? "");
+      const email = String(node.attrs.email ?? "");
       dom.setAttribute("data-name", name);
       dom.setAttribute("data-user-id", userId);
+      if (email) dom.setAttribute("data-email", email);
       dom.textContent = `@${name}`;
-      dom.title = name;
+      // Hover title includes email when available so team members
+      // can disambiguate two people with the same first name at a
+      // glance.
+      dom.title = email ? `${name} (${email})` : name;
       return { dom };
     };
   },
@@ -96,71 +114,93 @@ export const Mention = Node.create({
   addCommands() {
     return {
       insertMention:
-        ({ userId, name }) =>
-        ({ chain }) => {
-          if (!userId || !name) return false;
-          return chain()
-            .focus()
-            .insertContent([
-              { type: this.name, attrs: { userId, name } },
-              { type: "text", text: " " },
-            ])
-            .run();
-        },
-      replaceMentionQuery:
-        ({ queryLength, userId, name }) =>
+        ({ from, to, userId, name }) =>
         ({ chain, editor }) => {
           if (!userId || !name) return false;
-          const to = editor.state.selection.to;
-          // Include the "@" in the deletion length.
-          const from = Math.max(0, to - queryLength - 1);
+          // Decide whether to append a trailing space. If the
+          // insertion is at end-of-block (or the next char is
+          // already whitespace), the extra space becomes stray
+          // trailing whitespace in exports — skip it.
+          const nextChar =
+            to < editor.state.doc.content.size
+              ? editor.state.doc.textBetween(to, to + 1, "\0", "\0")
+              : "";
+          const atBlockEnd = nextChar === "" || nextChar === "\0";
+          const followsWithSpace = /\s/.test(nextChar);
+          const insertions: Array<
+            | { type: string; attrs?: Record<string, unknown> }
+            | { type: "text"; text: string }
+          > = [
+            {
+              type: this.name,
+              attrs: { userId, name, email: "" },
+            },
+          ];
+          if (!atBlockEnd && !followsWithSpace) {
+            insertions.push({ type: "text", text: " " });
+          }
           return chain()
             .focus()
             .deleteRange({ from, to })
-            .insertContent([
-              { type: this.name, attrs: { userId, name } },
-              { type: "text", text: " " },
-            ])
+            .insertContentAt(from, insertions)
             .run();
         },
     };
   },
 
   /**
-   * Watch for `@…` typed at a word boundary and fire a DOM event so
-   * the picker component can render a floating list. We drive this
-   * with `handleTextInput` + `handleKeyDown` so the event fires on
-   * every keystroke while the trigger is "live" and stops when the
-   * user types a space, moves the cursor away, or escapes.
+   * Watch for `@…` typed at a word boundary and fire DOM events so
+   * the picker component can render + navigate a floating list. All
+   * position info the picker needs to commit a mention (`from`/`to`
+   * of the trigger, viewport coords for placement) rides on the
+   * event — no `editor.state.selection` reads at commit time.
    */
   addProseMirrorPlugins() {
     return [
       new Plugin({
         key: mentionTriggerKey,
+        state: {
+          init: () => ({ active: false }),
+          apply(tr, prev) {
+            const meta = tr.getMeta(mentionTriggerKey) as
+              | { active: boolean }
+              | undefined;
+            return meta ?? prev;
+          },
+        },
         props: {
           handleTextInput(view, from, _to, text) {
             const state = view.state;
             const $pos = state.doc.resolve(from);
-            // Scan backward from the cursor to the last "@" that
-            // isn't preceded by a word char (word-boundary rule).
-            // Then everything from "@" to the cursor is the query.
+            // textBetween replaces atoms with "\0"; keep the marker
+            // so we can bail below when an atom sits between the
+            // trigger and the cursor.
             const before =
-              $pos.parent.textBetween(0, $pos.parentOffset, "\0", "\0") + text;
+              $pos.parent.textBetween(0, $pos.parentOffset, "\0", "\0") +
+              text;
             const atIdx = before.lastIndexOf("@");
-            const trigger =
-              atIdx >= 0 &&
-              (atIdx === 0 || !/\w/.test(before[atIdx - 1] ?? ""));
+            if (atIdx < 0) return false;
+            const preceded = before[atIdx - 1] ?? "";
+            const trigger = atIdx === 0 || !/\w/.test(preceded);
             if (!trigger) return false;
             const query = before.slice(atIdx + 1);
-            // Only fire while the query is short + word-like — a
-            // space or punctuation kills the pop-up.
             if (query.length > 32 || /\s/.test(query)) return false;
-            const coords = view.coordsAtPos(from + text.length);
+            // Atom in the way (image / math / another mention) —
+            // don't fire, the "@" is on the wrong side of a leaf.
+            if (query.includes("\0")) return false;
+            const cursorPos = from + text.length;
+            const triggerFrom = cursorPos - (query.length + 1);
+            const coords = view.coordsAtPos(cursorPos);
+            view.dispatch(
+              view.state.tr.setMeta(mentionTriggerKey, { active: true }),
+            );
             view.dom.dispatchEvent(
               new CustomEvent("somverba:mention-query", {
                 bubbles: true,
                 detail: {
                   query,
+                  from: triggerFrom,
+                  to: cursorPos,
                   coords: { x: coords.left, y: coords.bottom },
                 },
               }),
@@ -168,9 +208,57 @@ export const Mention = Node.create({
             return false;
           },
           handleKeyDown(view, event) {
-            // Backspace inside a live trigger also updates the query.
+            const pluginState = mentionTriggerKey.getState(view.state);
+            const pickerActive = pluginState?.active ?? false;
+
+            // While the picker is active, forward navigation keys
+            // so the picker can select without ProseMirror inserting
+            // newlines or moving the caret.
+            if (pickerActive) {
+              if (
+                event.key === "Enter" ||
+                event.key === "ArrowDown" ||
+                event.key === "ArrowUp" ||
+                event.key === "Tab"
+              ) {
+                event.preventDefault();
+                view.dom.dispatchEvent(
+                  new CustomEvent("somverba:mention-key", {
+                    bubbles: true,
+                    detail: { key: event.key },
+                  }),
+                );
+                return true;
+              }
+              if (event.key === "Escape") {
+                event.preventDefault();
+                view.dispatch(
+                  view.state.tr.setMeta(mentionTriggerKey, { active: false }),
+                );
+                view.dom.dispatchEvent(new CustomEvent("somverba:mention-close"));
+                return true;
+              }
+            }
+
             if (event.key === "Backspace") {
               const state = view.state;
+              // Backspace on a range deletes the whole range, not
+              // one char — predicting from `from - 1` would produce
+              // stale text. Close the picker and let PM handle the
+              // deletion normally.
+              if (!state.selection.empty) {
+                if (pickerActive) {
+                  view.dispatch(
+                    view.state.tr.setMeta(mentionTriggerKey, {
+                      active: false,
+                    }),
+                  );
+                  view.dom.dispatchEvent(
+                    new CustomEvent("somverba:mention-close"),
+                  );
+                }
+                return false;
+              }
               const $pos = state.doc.resolve(state.selection.from);
               const before = $pos.parent.textBetween(
                 0,
@@ -178,37 +266,59 @@ export const Mention = Node.create({
                 "\0",
                 "\0",
               );
-              // We're about to delete one char; predict the new state.
               const nextBefore = before.slice(0, -1);
               const atIdx = nextBefore.lastIndexOf("@");
               if (atIdx < 0) {
-                view.dom.dispatchEvent(
-                  new CustomEvent("somverba:mention-close"),
-                );
+                if (pickerActive) {
+                  view.dispatch(
+                    view.state.tr.setMeta(mentionTriggerKey, {
+                      active: false,
+                    }),
+                  );
+                  view.dom.dispatchEvent(
+                    new CustomEvent("somverba:mention-close"),
+                  );
+                }
                 return false;
               }
-              const trigger =
-                atIdx === 0 ||
-                !/\w/.test(nextBefore[atIdx - 1] ?? "");
+              const preceded = nextBefore[atIdx - 1] ?? "";
+              const trigger = atIdx === 0 || !/\w/.test(preceded);
               if (!trigger) return false;
               const query = nextBefore.slice(atIdx + 1);
-              if (/\s/.test(query)) return false;
-              const coords = view.coordsAtPos(state.selection.from - 1);
+              if (/\s/.test(query) || query.includes("\0")) return false;
+              const cursorPos = state.selection.from - 1;
+              const triggerFrom = cursorPos - (query.length + 1);
+              const coords = view.coordsAtPos(cursorPos);
+              view.dispatch(
+                view.state.tr.setMeta(mentionTriggerKey, { active: true }),
+              );
               view.dom.dispatchEvent(
                 new CustomEvent("somverba:mention-query", {
                   bubbles: true,
                   detail: {
                     query,
+                    from: triggerFrom,
+                    to: cursorPos,
                     coords: { x: coords.left, y: coords.bottom },
                   },
                 }),
               );
               return false;
             }
-            if (event.key === "Escape") {
-              view.dom.dispatchEvent(
-                new CustomEvent("somverba:mention-close"),
+
+            // Any other key closes an open picker if the caret
+            // leaves the trigger region entirely (space, punctuation).
+            if (
+              pickerActive &&
+              (event.key === " " ||
+                event.key === "," ||
+                event.key === ";")
+            ) {
+              view.dispatch(
+                view.state.tr.setMeta(mentionTriggerKey, { active: false }),
               );
+              view.dom.dispatchEvent(new CustomEvent("somverba:mention-close"));
+              // Don't preventDefault — the space still goes into the doc.
             }
             return false;
           },

@@ -152,13 +152,15 @@ function numberingLevel(
 
 // ─── Translator ───────────────────────────────────────────────────
 
-// Module-scoped counter for section-break bookmark ids. Reset in
-// `renderDoc` at the start of every export so counters don't leak
-// between invocations of the action.
+// Module-scoped counters for the anchor bookmarks we drop on
+// section and columns nodes. Reset in `renderDoc` at the start of
+// every export so ids don't leak between invocations of the action.
 let sectionBookmarkCounter = 0;
+let columnBookmarkCounter = 0;
 
 function renderDoc(root: PMNode): (Paragraph | Table)[] {
   sectionBookmarkCounter = 0;
+  columnBookmarkCounter = 0;
   const out: (Paragraph | Table)[] = [];
   for (const child of root.content ?? []) {
     for (const emitted of renderBlock(child, { listLevel: 0 })) out.push(emitted);
@@ -262,26 +264,23 @@ function renderBlock(node: PMNode, ctx: Ctx): (Paragraph | Table)[] {
     }
     case "table":
       return [renderTable(node, ctx)];
-    case "columns":
-      // docx-package sections can carry a `column` config, but per-
-      // section wiring requires splitting the whole export into
-      // multiple sections. As a shipping compromise we flatten the
-      // columns node into its children with a lead paragraph tagged
-      // with the requested count — that keeps the content intact
-      // and preserves the layout intent for a future exporter that
-      // actually splits sections.
+    case "columns": {
+      // Real `w:cols` output requires splitting the whole doc into
+      // multiple sections. Until we do that, flatten the columns
+      // node into its children AND drop an INVISIBLE bookmark
+      // named `sv-columns-N-{count}` at the start so a future
+      // section-aware exporter can find these regions without re-
+      // walking the ProseMirror JSON. No visible marker — Word
+      // shouldn't show grey "[Columns: N]" text mid-body.
+      const count = node.attrs?.count ?? 2;
+      const bookmarkId = `sv-columns-${columnBookmarkCounter++}-${count}`;
       return [
         new Paragraph({
-          children: [
-            new TextRun({
-              text: `[Columns: ${node.attrs?.count ?? 2}]`,
-              italics: true,
-              color: "808080",
-            }),
-          ],
+          children: [new Bookmark({ id: bookmarkId, children: [] })],
         }),
         ...(node.content ?? []).flatMap((c) => renderBlock(c, ctx)),
       ];
+    }
     default:
       return [
         new Paragraph({
