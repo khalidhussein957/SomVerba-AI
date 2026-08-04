@@ -1046,6 +1046,16 @@ function LayoutRibbon({ editor }: RibbonProps & { editor: Editor }) {
           label="Section break"
           icon={SeparatorHorizontal}
         />
+        <RTile
+          onClick={() => editor.chain().focus().insertColumns(2).run()}
+          label="2 columns"
+          icon={Columns3}
+        />
+        <RTile
+          onClick={() => editor.chain().focus().insertColumns(3).run()}
+          label="3 columns"
+          icon={Columns3}
+        />
       </RibbonGroup>
     </div>
   );

@@ -411,6 +411,32 @@ section[id] {
   color: var(--primary);
 }
 
+/* Multi-column body region. `column-count` is emitted inline by
+   the extension's renderHTML so this rule mostly adds spacing +
+   ensures the container doesn't shrink to fit its contents. */
+.ProseMirror .sv-columns {
+  margin: 1rem 0;
+  padding: 0.5rem 0;
+  column-gap: 2rem;
+}
+.ProseMirror .sv-columns > * {
+  break-inside: avoid-column;
+}
+
+/* @mention pill — inline atom rendered as a subtle chip so users
+   can see who's tagged at a glance. */
+.ProseMirror span.sv-mention {
+  display: inline-block;
+  padding: 0 6px;
+  border-radius: 9999px;
+  background: color-mix(in oklab, var(--primary) 15%, transparent);
+  color: var(--primary);
+  font-weight: 500;
+  font-size: 0.9em;
+  cursor: pointer;
+  user-select: none;
+}
+
 /* Watermark — tiled SVG background so it scrolls with the doc AND
    repeats down the page instead of stamping once at 30%. The
    PageLayout plugin sets the `--sv-watermark` custom property to a

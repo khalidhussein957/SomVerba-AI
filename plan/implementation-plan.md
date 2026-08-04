@@ -719,6 +719,26 @@ scope; items are being shipped in batches on top of Phase 7.
       and marking the reorder as `addToHistory: false` so undo
       doesn't rewind past user edits.
 
+**Shipped in the sidebar-mentions-columns batch (`feat/phase-7.11-sidebar-mentions-columns`):**
+
+- [x] Column layout — `Columns` block node with 2 / 3 preset that
+      emits inline CSS `column-count` in the editor and a marker
+      paragraph in DOCX (real `w:cols` splitting deferred to the
+      pagination batch).
+- [x] Research right-sidebar tab — lists workspace
+      `researchSources` with a title/author/journal/DOI search
+      filter + click-to-expand abstract preview + link out to
+      `/dashboard/research`.
+- [x] Review right-sidebar tab — client-side prose-quality checks
+      distinct from Insights: duplicate 3-gram detection with
+      stop-word skipping, threshold-scaled overused-word list, and
+      passive-voice sample sentences pulled from a regex sweep.
+- [x] @mentions — `Mention` inline atom + a ProseMirror plugin
+      that watches for `@…` at word boundaries and dispatches
+      `somverba:mention-query` DOM events; `MentionPicker`
+      component filters workspace members via
+      `api.workspaces.listMembers` and inserts on click.
+
 **Still deferred (needs its own batch — order roughly by
 dependency):**
 
@@ -726,12 +746,14 @@ dependency):**
       + running headers with automatic `counter(page)` numbers.
       Tiptap has no native pagination; needs a custom
       `PaginationExtension` or hand-rolled layout.
-- [ ] Column layout (multi-column body regions).
-- [ ] Track changes + @mentions (needs Yjs for real-time collab).
-- [ ] Additional right-sidebar tabs beyond Outline / Insights /
-      Comments / References: Research (paper search / filters /
-      summarise / evidence extraction), Review (readability /
-      consistency / duplicate-phrase detection).
+- [ ] Real DOCX section / column output (`w:sectPr` + `w:cols`) —
+      requires splitting the exporter into per-section blocks
+      instead of a single flat section.
+- [ ] Track changes (needs Yjs for real-time collab; the
+      `comment` mark + `mention` node are the two collab primitives
+      already in place).
+- [ ] Mention notifications (server-side hook that surfaces "@you"
+      in a to-do list) — needs a workspace notification table.
 
 ## Phase 8: Browser Extension and Cross-App Integrations (COMPLETE)
 

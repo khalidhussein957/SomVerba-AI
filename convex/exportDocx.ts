@@ -262,6 +262,26 @@ function renderBlock(node: PMNode, ctx: Ctx): (Paragraph | Table)[] {
     }
     case "table":
       return [renderTable(node, ctx)];
+    case "columns":
+      // docx-package sections can carry a `column` config, but per-
+      // section wiring requires splitting the whole export into
+      // multiple sections. As a shipping compromise we flatten the
+      // columns node into its children with a lead paragraph tagged
+      // with the requested count — that keeps the content intact
+      // and preserves the layout intent for a future exporter that
+      // actually splits sections.
+      return [
+        new Paragraph({
+          children: [
+            new TextRun({
+              text: `[Columns: ${node.attrs?.count ?? 2}]`,
+              italics: true,
+              color: "808080",
+            }),
+          ],
+        }),
+        ...(node.content ?? []).flatMap((c) => renderBlock(c, ctx)),
+      ];
     default:
       return [
         new Paragraph({
