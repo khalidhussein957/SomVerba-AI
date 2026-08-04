@@ -54,6 +54,7 @@ import {
   Scissors,
   Search,
   SpellCheck,
+  SeparatorHorizontal,
   Sparkles,
   StickyNote,
   Strikethrough,
@@ -481,7 +482,10 @@ function RTile({
       className={cn(
         "inline-flex h-14 min-w-14 flex-col items-center justify-center gap-0.5 rounded-md px-2 text-[10px] font-medium transition disabled:opacity-40",
         active
-          ? "bg-primary/15 text-primary"
+          ? // Slightly stronger tint + border so the active state is
+            // visible at a glance in light mode; /15 alpha wasn't
+            // distinguishable enough from the default hover state.
+            "bg-primary/20 text-primary ring-1 ring-primary/25"
           : "text-muted-foreground hover:bg-muted hover:text-foreground",
       )}
     >
@@ -931,12 +935,13 @@ function InsertRibbon({
 function LayoutRibbon({ editor }: RibbonProps & { editor: Editor }) {
   // Subscribe to the doc's attrs so tile labels update the moment
   // the user changes paper size / header / watermark from the same
-  // ribbon. Without this, `editor.state.doc.attrs` is read once at
-  // render time and the "Watermark ✓" indicator lags a keystroke
-  // behind because setDocAttribute doesn't fire selectionUpdate.
+  // ribbon. Return `doc.attrs` bare (no `?? {}` fallback) so the
+  // referential-equality check stays valid — a fresh `{}` fallback
+  // would defeat the memo and force a re-render on every state
+  // tick during the transient editor-null window.
   const docAttrs = useEditorState({
     editor,
-    selector: (ctx) => ctx.editor?.state.doc.attrs ?? {},
+    selector: (ctx) => ctx.editor?.state.doc.attrs,
     equalityFn: (a, b) => a === b,
   });
   const paperSize = String(docAttrs?.paperSize ?? "Letter");
@@ -1039,7 +1044,7 @@ function LayoutRibbon({ editor }: RibbonProps & { editor: Editor }) {
         <RTile
           onClick={() => editor.chain().focus().insertSectionBreak().run()}
           label="Section break"
-          icon={Rows3}
+          icon={SeparatorHorizontal}
         />
       </RibbonGroup>
     </div>

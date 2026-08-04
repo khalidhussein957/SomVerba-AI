@@ -82,13 +82,6 @@ export const PageBreak = Node.create({
             .focus()
             .insertContent({ type: this.name })
             .run(),
-      insertSectionBreak:
-        () =>
-        ({ chain }) =>
-          chain()
-            .focus()
-            .insertContent({ type: "sectionBreak" })
-            .run(),
     };
   },
 });
@@ -126,6 +119,20 @@ export const SectionBreak = Node.create({
       dom.className = SECTION_BREAK_CLASS;
       dom.textContent = "— Section break —";
       return { dom };
+    };
+  },
+
+  addCommands() {
+    return {
+      // Owned by the SectionBreak extension so removing PageBreak
+      // doesn't silently strip the section-break command.
+      insertSectionBreak:
+        () =>
+        ({ chain }) =>
+          chain()
+            .focus()
+            .insertContent({ type: this.name })
+            .run(),
     };
   },
 });

@@ -746,7 +746,7 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
         // every editor mount.
         const { exportEditorToPdf } = await import("@/lib/export-pdf");
         const docAttrs = editor.state.doc.attrs;
-        await exportEditorToPdf({
+        const { watermarkDropped } = await exportEditorToPdf({
           title: title || filename,
           editorRoot: proseMirror,
           fileName: `${filename}.pdf`,
@@ -763,6 +763,11 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
             | "landscape",
         });
         toast.success("Exported as PDF.", { id: t });
+        if (watermarkDropped) {
+          toast.info(
+            "Watermark couldn't be drawn in this PDF (jsPDF graphics-state API unavailable).",
+          );
+        }
       } catch (err) {
         toast.error(err instanceof Error ? err.message : "PDF export failed.", {
           id: t,

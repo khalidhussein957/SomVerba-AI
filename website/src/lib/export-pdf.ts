@@ -95,7 +95,7 @@ export async function exportEditorToPdf({
   watermark,
   paperSize = "Letter",
   orientation = "portrait",
-}: ExportPdfArgs): Promise<void> {
+}: ExportPdfArgs): Promise<{ watermarkDropped: boolean }> {
   if (typeof window === "undefined") {
     throw new Error("PDF export can only run in the browser.");
   }
@@ -153,6 +153,10 @@ export async function exportEditorToPdf({
   container.style.top = "0";
   document.body.appendChild(container);
 
+  // Hoisted so the return statement after the finally block can see
+  // it — flipped to true from inside the jsPDF hook when the
+  // graphics-state API needed for opacity is missing.
+  let watermarkDropped = false;
   try {
     // Header + footer are drawn PER PAGE via jsPDF.text after
     // html2pdf finishes rasterising. Adding them to the offscreen
@@ -212,6 +216,14 @@ export async function exportEditorToPdf({
                 angle: 30,
               });
               restore.call(pdf);
+            } else if (!watermarkDropped) {
+              // Flag once so the caller can toast a single warning
+              // rather than one per page. Also log for support:
+              // this happens with older html2pdf/jsPDF bundles.
+              watermarkDropped = true;
+              console.warn(
+                "PDF watermark skipped: jsPDF graphics-state API unavailable in this bundle.",
+              );
             }
           }
 
@@ -238,6 +250,7 @@ export async function exportEditorToPdf({
   } finally {
     container.remove();
   }
+  return { watermarkDropped };
 }
 
 /**

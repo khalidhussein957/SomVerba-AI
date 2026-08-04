@@ -3,6 +3,7 @@
 import { v } from "convex/values";
 import {
   AlignmentType,
+  Bookmark,
   Document,
   HeadingLevel,
   LevelFormat,
@@ -151,7 +152,13 @@ function numberingLevel(
 
 // ─── Translator ───────────────────────────────────────────────────
 
+// Module-scoped counter for section-break bookmark ids. Reset in
+// `renderDoc` at the start of every export so counters don't leak
+// between invocations of the action.
+let sectionBookmarkCounter = 0;
+
 function renderDoc(root: PMNode): (Paragraph | Table)[] {
+  sectionBookmarkCounter = 0;
   const out: (Paragraph | Table)[] = [];
   for (const child of root.content ?? []) {
     for (const emitted of renderBlock(child, { listLevel: 0 })) out.push(emitted);
@@ -211,30 +218,30 @@ function renderBlock(node: PMNode, ctx: Ctx): (Paragraph | Table)[] {
     case "hardBreak":
       return [new Paragraph({ children: [] })];
     case "pageBreak":
-      // Emit a real Word page break — a paragraph with a
-      // `pageBreakBefore` marker. Sequential page breaks stack so
-      // multi-page separators work.
+      // `pageBreakBefore: true` alone is enough — adding a
+      // `TextRun({ break: 1 })` on top would emit "new page +
+      // blank line before next content." Empty children is the
+      // canonical docx way to render a pure page break.
+      return [new Paragraph({ pageBreakBefore: true })];
+    case "sectionBreak": {
+      // Section breaks share "start on a new page" semantics with
+      // pageBreak today; the difference lives in an INVISIBLE
+      // docx bookmark named `sv-section-N` so a future exporter
+      // that emits real `w:sectPr` can pick them out without
+      // re-walking the ProseMirror JSON. No visible marker — Word's
+      // native section indicators are invisible unless the user
+      // turns on formatting marks, and we shouldn't be louder than
+      // Word here.
+      const bookmarkId = `sv-section-${sectionBookmarkCounter++}`;
       return [
         new Paragraph({
-          children: [new TextRun({ break: 1 })],
           pageBreakBefore: true,
-        }),
-      ];
-    case "sectionBreak":
-      // Section breaks share the "start on a new page" semantics
-      // with pageBreak today, but we tag the paragraph text so a
-      // future docx exporter that emits `w:sectPr` can pick these
-      // out without re-walking the ProseMirror JSON. The visible
-      // "[Section]" marker doubles as a bookmarking aid when
-      // viewing the .docx.
-      return [
-        new Paragraph({
           children: [
-            new TextRun({ text: "[Section]", italics: true, color: "808080" }),
+            new Bookmark({ id: bookmarkId, children: [] }),
           ],
-          pageBreakBefore: true,
         }),
       ];
+    }
     case "image": {
       // No fetch inside the translator; drop a placeholder run that
       // references the src so the exported document at least points

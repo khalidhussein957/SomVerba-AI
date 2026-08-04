@@ -1,10 +1,11 @@
 @import "tailwindcss";
 @import "tw-animate-css";
-/* KaTeX styles ship in every page's CSS bundle (~24 kB) because
-   Next.js App Router restricts global CSS imports to the root
-   layout — a per-editor-component import isn't legal. Follow-up:
-   move to a CSS module / dynamic <link> if the surface expands
-   beyond math-heavy documents. */
+/* KaTeX styles ship in every page's CSS bundle (~24 kB). Nested
+   layouts (e.g. `dashboard/documents/[docId]/layout.tsx`) CAN
+   import their own global CSS in the App Router — we just haven't
+   scoped a dedicated editor-route layout yet. Follow-up: move the
+   import there or to a dynamic <link> if the site surface grows
+   substantially beyond math-heavy documents. */
 @import "katex/dist/katex.min.css";
 @plugin "@tailwindcss/typography";
 
@@ -410,28 +411,17 @@ section[id] {
   color: var(--primary);
 }
 
-/* Watermark — CSS pseudo-element sitting behind the doc content.
-   The extension writes the text into `data-page-watermark` and this
-   rule pulls it out via attr(). Only shown when the attr is set.
-   Anchored to the ProseMirror root (not the viewport) so the
-   watermark scrolls with the doc — a fixed position would pin it
-   to the visible pane, which reads as broken on a long document. */
+/* Watermark — tiled SVG background so it scrolls with the doc AND
+   repeats down the page instead of stamping once at 30%. The
+   PageLayout plugin sets the `--sv-watermark` custom property to a
+   data-URL SVG on the ProseMirror root whenever the doc's watermark
+   attr is non-empty; this rule paints it as a repeating background
+   layer sized to a 600x400 tile. */
 .ProseMirror[data-page-watermark]:not([data-page-watermark=""]) {
   position: relative;
-}
-.ProseMirror[data-page-watermark]:not([data-page-watermark=""])::before {
-  content: attr(data-page-watermark);
-  position: absolute;
-  top: 30%;
-  left: 50%;
-  transform: translate(-50%, -50%) rotate(-30deg);
-  font-size: 6rem;
-  font-weight: 700;
-  color: rgba(0, 0, 0, 0.06);
-  pointer-events: none;
-  user-select: none;
-  z-index: 0;
-  white-space: nowrap;
+  background-image: var(--sv-watermark);
+  background-repeat: repeat;
+  background-size: 600px 400px;
 }
 .ProseMirror[data-page-watermark]:not([data-page-watermark=""]) > * {
   position: relative;

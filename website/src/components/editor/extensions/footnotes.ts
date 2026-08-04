@@ -238,9 +238,16 @@ export const FootnoteCommands = Extension.create({
           const doc = newState.doc;
           const last = doc.lastChild;
           // Early exit when there's no trailing FootnoteList at all
-          // — most keystrokes hit this branch, so we avoid the
-          // full-doc `descendants` walk that follows.
-          if (!last || last.type.name !== "footnoteList") return null;
+          // OR the list exists but is empty (nothing to reorder yet).
+          // Most keystrokes hit this branch, so we avoid the full-doc
+          // `descendants` walk that follows.
+          if (
+            !last ||
+            last.type.name !== "footnoteList" ||
+            last.childCount === 0
+          ) {
+            return null;
+          }
 
           // Re-entry note: this appendTransaction dispatches a new
           // doc-changing transaction when it reorders items, which
