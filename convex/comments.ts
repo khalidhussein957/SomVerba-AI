@@ -3,7 +3,9 @@ import { v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import { mutation, query } from "./_generated/server";
 import { loadDocumentWithRole } from "./documents";
-import { notifyForComment } from "./notifications";
+import { parseMentionRefs } from "./mentionRefs";
+import { notifyForComment, notifyForCommentMention } from "./notifications";
+import { getMembership } from "./workspaces";
 
 /**
  * Comment threads. Each thread lives here (bodies + author metadata
@@ -89,6 +91,16 @@ export const createThread = mutation({
       targetIds: targets,
       preview: buildPreview(body, `commented in "${doc.title || "Untitled"}"`),
     });
+    // Fan `@mention` notifications for users tagged inside the
+    // comment body itself. Bodies use `@[Name](userId)` markers
+    // (see extractBodyMentions) — those users get an extra
+    // `mention`-kind notification on top of any comment fan-out.
+    await notifyBodyMentions(ctx, {
+      body,
+      doc,
+      actorId: userId,
+      threadRowId: id,
+    });
     return id;
   },
 });
@@ -124,6 +136,12 @@ export const addReply = mutation({
       threadRowId,
       targetIds: Array.from(participants) as Id<"users">[],
       preview: buildPreview(body, `replied in "${doc.title || "Untitled"}"`),
+    });
+    await notifyBodyMentions(ctx, {
+      body,
+      doc,
+      actorId: userId,
+      threadRowId,
     });
     return null;
   },
@@ -234,6 +252,77 @@ async function newThreadTargets(
   targetSet.add(String(doc.userId));
   for (const a of admins) targetSet.add(String(a.userId));
   return Array.from(targetSet).slice(0, 20) as Id<"users">[];
+}
+
+/**
+ * Fan `mention`-kind notifications for every `@[Name](userId)`
+ * token in a comment body. Runs alongside the primary comment /
+ * reply notification so a mentioned user sees an explicit
+ * `mention` row even if they're not otherwise a thread
+ * participant.
+ *
+ * Validates userIds via `ctx.db.normalizeId("users", ...)` BEFORE
+ * hitting `getMembership` — a hand-crafted body like `@[X](bad)`
+ * would otherwise throw at the index-lookup validator, rolling
+ * back the entire `createThread`/`addReply` mutation (DoS vector
+ * flagged by the review).
+ *
+ * Dedupes against unread notifications for the same
+ * (target, threadRowId, actor) so replying repeatedly with the
+ * same mention doesn't stack duplicates in the target's inbox.
+ */
+async function notifyBodyMentions(
+  ctx: import("./_generated/server").MutationCtx,
+  {
+    body,
+    doc,
+    actorId,
+    threadRowId,
+  }: {
+    body: string;
+    doc: Doc<"documents">;
+    actorId: Id<"users">;
+    threadRowId: Id<"commentThreads">;
+  },
+): Promise<void> {
+  const refs = parseMentionRefs(body);
+  if (refs.length === 0) return;
+  // Normalize + validate ids FIRST so malformed strings can't
+  // reach getMembership (which throws at the index-lookup
+  // validator, rolling back the caller's mutation).
+  const uniqueIds = Array.from(new Set(refs.map((r) => r.userId)));
+  const validIds: Id<"users">[] = [];
+  for (const raw of uniqueIds) {
+    const normalized = ctx.db.normalizeId("users", raw);
+    if (normalized !== null) validIds.push(normalized);
+  }
+  if (validIds.length === 0) return;
+
+  // Intersect against workspace membership so an @-mention pointing
+  // at a non-member (imported doc, deleted user, spoofed id)
+  // can't fire a stray notification. Legacy user-owned docs only
+  // notify the owner.
+  let targets: Id<"users">[] = [];
+  if (doc.workspaceId === undefined) {
+    targets = validIds.filter((u) => u === doc.userId);
+  } else {
+    const workspaceId = doc.workspaceId;
+    const memberships = await Promise.all(
+      validIds.map((u) => getMembership(ctx, workspaceId, u)),
+    );
+    targets = validIds.filter((_, i) => memberships[i] !== null);
+  }
+  if (targets.length === 0) return;
+  const actor = await ctx.db.get(actorId);
+  const actorLabel = actor?.name ?? actor?.email ?? "Someone";
+  await notifyForCommentMention(ctx, {
+    actorId,
+    documentId: doc._id,
+    workspaceId: doc.workspaceId,
+    threadRowId,
+    targetIds: targets,
+    preview: `${actorLabel} mentioned you in a comment on "${doc.title || "Untitled"}"`,
+  });
 }
 
 function buildPreview(body: string, action: string): string {

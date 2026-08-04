@@ -172,6 +172,113 @@ export const markRead = mutation({
   },
 });
 
+/**
+ * Cursor-based inbox query for `/dashboard/inbox`. Returns rows
+ * chronologically (newest first) with optional filters by kind +
+ * read state, plus a `nextCursor` for "Load more" pagination.
+ *
+ * We paginate by `_creationTime` (via the `by_user_and_created`
+ * index) rather than a Convex `paginate()` helper because the
+ * filters may exclude arbitrary rows — a fixed page size after
+ * filtering could return anywhere from 0 to N items per page.
+ */
+export const listPaged = query({
+  args: {
+    kind: v.union(
+      v.literal("all"),
+      v.literal("mention"),
+      v.literal("comment"),
+      v.literal("comment_reply"),
+      v.literal("assignment"),
+    ),
+    readState: v.union(
+      v.literal("all"),
+      v.literal("unread"),
+      v.literal("read"),
+    ),
+    cursor: v.optional(v.number()),
+  },
+  returns: v.object({
+    items: v.array(notificationShape),
+    nextCursor: v.union(v.number(), v.null()),
+  }),
+  handler: async (ctx, { kind, readState, cursor }) => {
+    const userId = await getAuthUserId(ctx);
+    if (userId === null) return { items: [], nextCursor: null };
+    // Fetch a slightly larger window than we return so filtered-out
+    // rows don't collapse the effective page size. Capped at 200
+    // per call to bound the read cost.
+    const WINDOW = 100;
+    const PAGE = 25;
+    // Base query narrows to this user via the index; only add the
+    // `q.lt` filter when we actually have a cursor. The prior
+    // no-op eq-userId branch was redundant with `withIndex`.
+    const baseQuery = ctx.db
+      .query("notifications")
+      .withIndex("by_user_and_created", (q) => q.eq("userId", userId))
+      .order("desc");
+    const fetched = await (cursor === undefined
+      ? baseQuery
+      : baseQuery.filter((q) =>
+          q.lt(q.field("_creationTime"), cursor),
+        )
+    ).take(WINDOW);
+    const filtered = fetched.filter((n) => {
+      if (kind !== "all" && n.kind !== kind) return false;
+      if (readState === "unread" && n.readAt !== undefined) return false;
+      if (readState === "read" && n.readAt === undefined) return false;
+      return true;
+    });
+    const page = filtered.slice(0, PAGE);
+    // Next cursor must come from the LAST EMITTED row, not the
+    // last fetched — otherwise `filtered[PAGE..WINDOW]` (rows
+    // that matched the filter but didn't fit this page) would be
+    // stranded. If we still have unemitted matches in the window,
+    // continue right after the last emitted row; only fall back to
+    // the fetched window's edge when everything matched.
+    const lastEmitted = page[page.length - 1];
+    let nextCursor: number | null = null;
+    if (page.length === 0) {
+      // Whole window filtered out — jump the cursor to just after
+      // the last fetched row so subsequent calls make forward
+      // progress.
+      nextCursor =
+        fetched.length < WINDOW
+          ? null
+          : (fetched[fetched.length - 1]?._creationTime ?? null);
+    } else if (filtered.length > PAGE) {
+      // More matches in this window — continue from the last
+      // emitted row so nothing gets lost.
+      nextCursor = lastEmitted!._creationTime;
+    } else if (fetched.length < WINDOW) {
+      // Reached end of the user's stream.
+      nextCursor = null;
+    } else {
+      // Emitted everything that matched in this window; continue
+      // past the fetched edge to keep scanning.
+      nextCursor = fetched[fetched.length - 1]?._creationTime ?? null;
+    }
+    const items = await Promise.all(
+      page.map(async (n) => {
+        const actor = await ctx.db.get(n.actorId);
+        return {
+          _id: n._id,
+          _creationTime: n._creationTime,
+          kind: n.kind,
+          actorId: n.actorId,
+          actorName: actor?.name ?? actor?.email ?? null,
+          documentId: n.documentId,
+          workspaceId: n.workspaceId ?? null,
+          threadRowId: n.threadRowId ?? null,
+          preview: n.preview,
+          readAt: n.readAt ?? null,
+        };
+      }),
+    );
+    return { items, nextCursor };
+  },
+});
+
 export const markAllRead = mutation({
   args: {},
   returns: v.number(),
@@ -353,11 +460,80 @@ export async function notifyForComment(
   // already narrow targetIds to interested parties (thread
   // participants + assignee), so hitting the cap should be rare —
   // if it becomes common we push fan-out onto ctx.scheduler.
+  if (uniqueTargets.length > 50) {
+    console.warn(
+      `notifyForComment: truncating fan-out from ${uniqueTargets.length} to 50 (doc=${documentId})`,
+    );
+  }
   const bounded = uniqueTargets.slice(0, 50);
   for (const target of bounded) {
     await ctx.db.insert("notifications", {
       userId: target,
       kind,
+      actorId,
+      documentId,
+      workspaceId,
+      threadRowId,
+      preview,
+    });
+  }
+}
+
+/**
+ * Sibling of `notifyForComment` for `@mention` tokens inside a
+ * comment body. Uses `kind: "mention"` so the Inbox "Mentions"
+ * filter surfaces these rows (using "comment" would silently hide
+ * them). Dedupes per (target, threadRowId, actor) so replying
+ * multiple times mentioning the same user doesn't stack unread
+ * rows.
+ */
+export async function notifyForCommentMention(
+  ctx: MutationCtx,
+  {
+    actorId,
+    documentId,
+    workspaceId,
+    threadRowId,
+    targetIds,
+    preview,
+  }: {
+    actorId: Id<"users">;
+    documentId: Id<"documents">;
+    workspaceId: Id<"workspaces"> | undefined;
+    threadRowId: Id<"commentThreads">;
+    targetIds: Id<"users">[];
+    preview: string;
+  },
+): Promise<void> {
+  const uniqueTargets = Array.from(
+    new Set(targetIds.filter((u) => u !== actorId).map(String)),
+  ) as Id<"users">[];
+  if (uniqueTargets.length > 50) {
+    console.warn(
+      `notifyForCommentMention: truncating fan-out from ${uniqueTargets.length} to 50 (doc=${documentId})`,
+    );
+  }
+  const bounded = uniqueTargets.slice(0, 50);
+  for (const target of bounded) {
+    // Dedup: one unread mention notification per (target,
+    // threadRowId, actor). Once the user marks it read, a fresh
+    // mention re-notifies.
+    const priorUnread = await ctx.db
+      .query("notifications")
+      .withIndex("by_user_unread", (q) =>
+        q.eq("userId", target).eq("readAt", undefined),
+      )
+      .take(200);
+    const dup = priorUnread.find(
+      (n) =>
+        n.kind === "mention" &&
+        n.threadRowId === threadRowId &&
+        n.actorId === actorId,
+    );
+    if (dup) continue;
+    await ctx.db.insert("notifications", {
+      userId: target,
+      kind: "mention",
       actorId,
       documentId,
       workspaceId,

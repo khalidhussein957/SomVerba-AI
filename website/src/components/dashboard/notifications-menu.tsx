@@ -68,6 +68,14 @@ export function NotificationsMenu() {
             </button>
           )}
         </div>
+        <div className="border-b border-border px-3 py-1 text-right">
+          <Link
+            href="/dashboard/inbox"
+            className="text-[11px] text-primary underline-offset-4 hover:underline"
+          >
+            Open inbox →
+          </Link>
+        </div>
         <div className="max-h-[60vh] overflow-y-auto">
           {notifications === undefined ? (
             <p className="p-4 text-xs text-muted-foreground">Loading…</p>
@@ -80,7 +88,14 @@ export function NotificationsMenu() {
               {notifications.map((n) => (
                 <li key={n._id}>
                   <Link
-                    href={`/dashboard/documents/${n.documentId}`}
+                    // Include `#thread=…` when the notification
+                    // came from a comment thread so the editor can
+                    // scroll to it on mount.
+                    href={
+                      n.threadRowId
+                        ? `/dashboard/documents/${n.documentId}#thread=${n.threadRowId}`
+                        : `/dashboard/documents/${n.documentId}`
+                    }
                     onClick={() => void markRead({ ids: [n._id] })}
                     className={cn(
                       "flex items-start gap-3 px-3 py-2 text-left transition hover:bg-muted",

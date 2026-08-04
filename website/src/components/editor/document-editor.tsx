@@ -611,6 +611,18 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
     initialized.current = false;
   }, [docId]);
 
+  // If the URL landed here with `#thread=<id>`, open the Comments
+  // tab so the user goes straight to the conversation the
+  // notification pointed at. The CommentsTab itself handles scroll-
+  // into-view for the anchored mark.
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const hash = window.location.hash;
+    if (!hash.startsWith("#thread=")) return;
+    setPanelOpen(true);
+    setPanelTab("comments");
+  }, [setPanelOpen, setPanelTab]);
+
   // Load document once; kick off an initial suggestion pass only if
   // the panel is showing grammar (no point burning quota to fill a
   // hidden tab).
