@@ -2,7 +2,7 @@
 import { convexTest } from "convex-test";
 import { describe, expect, test } from "vitest";
 import rateLimiterSchema from "../node_modules/@convex-dev/rate-limiter/src/component/schema";
-import { api } from "./_generated/api";
+import { api, internal } from "./_generated/api";
 import schema from "./schema";
 
 const appModules = import.meta.glob("./**/*.ts");
@@ -200,3 +200,405 @@ describe("workspaceBilling — seat enforcement", () => {
     expect(summary?.seatsInUse).toBe(1);
   });
 });
+
+describe("workspaceBilling — switchToFree guardrails", () => {
+  test("throws when a live SNAP subscription is attached", async () => {
+    const t = setupTest();
+    const { asOwner, wsId } = await makeWorkspace(t, "sf-snap@example.com");
+    // Attach a live SNAP subscription directly.
+    await t.run(async (ctx) =>
+      ctx.db.insert("workspaceSubscriptions", {
+        workspaceId: wsId,
+        planKey: "team",
+        since: Date.now(),
+        seatCount: 20,
+        snapSubscriptionId: "sub_live",
+        snapCustomerId: "cus_live",
+        status: "active",
+      }),
+    );
+    await expect(
+      asOwner.mutation(api.workspaceBilling.switchToFree, {
+        workspaceId: wsId,
+      }),
+    ).rejects.toThrow(/cancel/i);
+  });
+
+  test("throws when current members exceed the free-tier cap", async () => {
+    const t = setupTest();
+    const { asOwner, wsId } = await makeWorkspace(t, "sf-cap@example.com");
+    // Simulate a paid plan with 10 seats then fill.
+    const subId = await t.run(async (ctx) =>
+      ctx.db.insert("workspaceSubscriptions", {
+        workspaceId: wsId,
+        planKey: "team",
+        since: Date.now(),
+        seatCount: 10,
+      }),
+    );
+    for (let i = 0; i < 6; i++) {
+      await t.run(async (ctx) =>
+        ctx.db.insert("users", { email: `over${i}@example.com` }),
+      );
+      await asOwner.mutation(api.workspaces.inviteByEmail, {
+        workspaceId: wsId,
+        email: `over${i}@example.com`,
+        role: "editor",
+      });
+    }
+    // Owner + 6 = 7 members, > 5 free cap.
+    await expect(
+      asOwner.mutation(api.workspaceBilling.switchToFree, {
+        workspaceId: wsId,
+      }),
+    ).rejects.toThrow(/free tier.*capped/i);
+    // Silence unused-warning on subId — kept for readability of the arrange step.
+    void subId;
+  });
+
+  test("succeeds when members fit under the free-tier cap and no SNAP sub", async () => {
+    const t = setupTest();
+    const { asOwner, wsId } = await makeWorkspace(t, "sf-ok@example.com");
+    await t.run(async (ctx) =>
+      ctx.db.insert("workspaceSubscriptions", {
+        workspaceId: wsId,
+        planKey: "team",
+        since: Date.now(),
+        seatCount: 10,
+      }),
+    );
+    await asOwner.mutation(api.workspaceBilling.switchToFree, {
+      workspaceId: wsId,
+    });
+    const summary = await asOwner.query(api.workspaceBilling.forWorkspace, {
+      workspaceId: wsId,
+    });
+    expect(summary?.planKey).toBe("free");
+  });
+});
+
+describe("workspaceBilling — SNAP webhook routing", () => {
+  test("subscription.created with metadata.workspaceId routes to workspaceSubscriptions", async () => {
+    const t = setupTest();
+    const { wsId } = await makeWorkspace(t, "hook-ws@example.com");
+    const payload = JSON.stringify({
+      id: "evt_ws_created",
+      type: "subscription.created",
+      livemode: false,
+      data: {
+        object: {
+          id: "sub_ws_1",
+          customer_id: "cus_ws_1",
+          status: "active",
+          interval: "month",
+          current_period_end: Date.now() + 30 * 24 * 3600 * 1000,
+          metadata: { workspaceId: wsId, planKey: "team", seats: "20" },
+        },
+      },
+    });
+    const result = await t.mutation(internal.billing.webhook.dispatch, {
+      snapEventId: "evt_ws_created",
+      type: "subscription.created",
+      livemode: false,
+      payload,
+    });
+    expect(result).toBe("processed");
+    const sub = await t.run(async (ctx) =>
+      ctx.db
+        .query("workspaceSubscriptions")
+        .withIndex("by_workspace", (q) => q.eq("workspaceId", wsId))
+        .unique(),
+    );
+    expect(sub?.planKey).toBe("team");
+    expect(sub?.seatCount).toBe(20);
+    expect(sub?.snapSubscriptionId).toBe("sub_ws_1");
+  });
+
+  test("forged metadata.workspaceId with malformed id no-ops (doesn't 500 the webhook)", async () => {
+    const t = setupTest();
+    const payload = JSON.stringify({
+      id: "evt_forged_ws",
+      type: "subscription.created",
+      livemode: false,
+      data: {
+        object: {
+          id: "sub_forged",
+          customer_id: "cus_forged",
+          status: "active",
+          metadata: { workspaceId: "not-a-real-id", planKey: "team" },
+        },
+      },
+    });
+    const result = await t.mutation(internal.billing.webhook.dispatch, {
+      snapEventId: "evt_forged_ws",
+      type: "subscription.created",
+      livemode: false,
+      payload,
+    });
+    expect(result).toBe("processed");
+    // No user OR workspace subscription rows should have been created
+    // because the metadata id didn't normalize + the fallback flow
+    // requires a resolvable user identity.
+    const wsRows = await t.run(async (ctx) =>
+      ctx.db.query("workspaceSubscriptions").take(10),
+    );
+    expect(wsRows).toHaveLength(0);
+  });
+
+  test("subscription.updated with omitted cancel_at_period_end does NOT clear pending cancellation", async () => {
+    const t = setupTest();
+    const { wsId } = await makeWorkspace(t, "hook-noclear@example.com");
+    // Seed a sub with cancelAtPeriodEnd=true.
+    await t.run(async (ctx) =>
+      ctx.db.insert("workspaceSubscriptions", {
+        workspaceId: wsId,
+        planKey: "team",
+        since: Date.now(),
+        seatCount: 10,
+        snapSubscriptionId: "sub_seed",
+        status: "active",
+        cancelAtPeriodEnd: true,
+      }),
+    );
+    // Update payload omits cancel_at_period_end.
+    const payload = JSON.stringify({
+      id: "evt_update_noclear",
+      type: "subscription.updated",
+      livemode: false,
+      data: {
+        object: {
+          id: "sub_seed",
+          status: "active",
+          metadata: { workspaceId: wsId, planKey: "team", seats: "10" },
+        },
+      },
+    });
+    await t.mutation(internal.billing.webhook.dispatch, {
+      snapEventId: "evt_update_noclear",
+      type: "subscription.updated",
+      livemode: false,
+      payload,
+    });
+    const sub = await t.run(async (ctx) =>
+      ctx.db
+        .query("workspaceSubscriptions")
+        .withIndex("by_workspace", (q) => q.eq("workspaceId", wsId))
+        .unique(),
+    );
+    expect(sub?.cancelAtPeriodEnd).toBe(true);
+  });
+
+  test("subscription.deleted preserves existing seatCount when it exceeds free-tier cap", async () => {
+    const t = setupTest();
+    const { wsId } = await makeWorkspace(t, "hook-del@example.com");
+    await t.run(async (ctx) =>
+      ctx.db.insert("workspaceSubscriptions", {
+        workspaceId: wsId,
+        planKey: "team",
+        since: Date.now(),
+        seatCount: 20,
+        snapSubscriptionId: "sub_gone",
+        status: "active",
+      }),
+    );
+    const payload = JSON.stringify({
+      id: "evt_deleted",
+      type: "subscription.deleted",
+      livemode: false,
+      data: { object: { id: "sub_gone", metadata: { workspaceId: wsId } } },
+    });
+    await t.mutation(internal.billing.webhook.dispatch, {
+      snapEventId: "evt_deleted",
+      type: "subscription.deleted",
+      livemode: false,
+      payload,
+    });
+    const sub = await t.run(async (ctx) =>
+      ctx.db
+        .query("workspaceSubscriptions")
+        .withIndex("by_workspace", (q) => q.eq("workspaceId", wsId))
+        .unique(),
+    );
+    expect(sub?.planKey).toBe("free");
+    expect(sub?.status).toBe("canceled");
+    // seatCount preserved at 20 (max of existing 20 and free-tier 5).
+    expect(sub?.seatCount).toBe(20);
+  });
+
+  test("invoice.paid without subscription_id AND without metadata is dropped (fail-closed)", async () => {
+    const t = setupTest();
+    const { wsId } = await makeWorkspace(t, "hook-inv-drop@example.com");
+    await t.run(async (ctx) =>
+      ctx.db.insert("workspaceSubscriptions", {
+        workspaceId: wsId,
+        planKey: "team",
+        since: Date.now(),
+        seatCount: 10,
+        snapCustomerId: "cus_ambiguous",
+        snapSubscriptionId: "sub_workspace",
+      }),
+    );
+    // Invoice payload has no subscription_id and no metadata — customer
+    // id alone could match multiple tenants, so the resolver must
+    // fail-closed rather than silently misattribute.
+    const payload = JSON.stringify({
+      id: "evt_bad_invoice",
+      type: "invoice.paid",
+      livemode: false,
+      data: {
+        object: {
+          id: "in_ambiguous",
+          customer_id: "cus_ambiguous",
+          amount_due: 4900,
+          status: "paid",
+        },
+      },
+    });
+    await t.mutation(internal.billing.webhook.dispatch, {
+      snapEventId: "evt_bad_invoice",
+      type: "invoice.paid",
+      livemode: false,
+      payload,
+    });
+    // No invoice row should exist.
+    const inv = await t.run(async (ctx) =>
+      ctx.db
+        .query("invoices")
+        .withIndex("by_snap_invoice", (q) =>
+          q.eq("snapInvoiceId", "in_ambiguous"),
+        )
+        .unique(),
+    );
+    expect(inv).toBeNull();
+  });
+
+  test("invoice.paid with subscription_id routes to workspace and doesn't attribute to owner", async () => {
+    const t = setupTest();
+    const { wsId } = await makeWorkspace(t, "hook-inv-ws@example.com");
+    await t.run(async (ctx) =>
+      ctx.db.insert("workspaceSubscriptions", {
+        workspaceId: wsId,
+        planKey: "team",
+        since: Date.now(),
+        seatCount: 10,
+        snapSubscriptionId: "sub_wsinv",
+      }),
+    );
+    const payload = JSON.stringify({
+      id: "evt_wsinv",
+      type: "invoice.paid",
+      livemode: false,
+      data: {
+        object: {
+          id: "in_wsinv",
+          subscription_id: "sub_wsinv",
+          amount_due: 4900,
+          status: "paid",
+        },
+      },
+    });
+    await t.mutation(internal.billing.webhook.dispatch, {
+      snapEventId: "evt_wsinv",
+      type: "invoice.paid",
+      livemode: false,
+      payload,
+    });
+    const inv = await t.run(async (ctx) =>
+      ctx.db
+        .query("invoices")
+        .withIndex("by_snap_invoice", (q) =>
+          q.eq("snapInvoiceId", "in_wsinv"),
+        )
+        .unique(),
+    );
+    expect(inv?.workspaceId).toBe(wsId);
+    // Owner attribution deliberately omitted — invoice should NOT
+    // leak into the owner's personal /dashboard/subscription tab.
+    expect(inv?.userId).toBeUndefined();
+  });
+});
+
+describe("workspaceBilling — startCheckout math + validation", () => {
+  test("rejects non-integer / out-of-range seat counts", async () => {
+    const t = setupTest();
+    const { wsId, asOwner } = await makeWorkspace(t, "co-seats@example.com");
+    // Seed a valid team plan so we get past the plan lookup.
+    await t.run(async (ctx) =>
+      ctx.db.insert("plans", {
+        key: "team",
+        displayName: "Team",
+        monthlyQuotaSmall: 1000,
+        monthlyQuotaLarge: 100,
+        maxInputChars: 100_000,
+        smallThresholdChars: 4000,
+        smallModel: "gemini-2.5-flash",
+        largeModel: "gemini-2.5-pro",
+        allowedIntents: [],
+        isTeamPlan: true,
+        priceMonthlyCents: 4900,
+        priceYearlyCents: 49000,
+        includedSeats: 10,
+        snapPriceIdMonthly: "price_month",
+        snapPriceIdYearly: "price_year",
+      }),
+    );
+    // Non-integer.
+    await expect(
+      asOwner.action(api.workspaceBilling.startCheckout, {
+        workspaceId: wsId,
+        planKey: "team",
+        interval: "month",
+        seats: 1.5,
+        successUrl: "https://x",
+        cancelUrl: "https://x",
+      }),
+    ).rejects.toThrow(/whole number/i);
+    // Too large.
+    await expect(
+      asOwner.action(api.workspaceBilling.startCheckout, {
+        workspaceId: wsId,
+        planKey: "team",
+        interval: "month",
+        seats: 5000,
+        successUrl: "https://x",
+        cancelUrl: "https://x",
+      }),
+    ).rejects.toThrow(/whole number/i);
+  });
+
+  test("refuses when seats > includedSeats and no per-seat pricing is configured", async () => {
+    const t = setupTest();
+    const { wsId, asOwner } = await makeWorkspace(t, "co-overflow@example.com");
+    await t.run(async (ctx) =>
+      ctx.db.insert("plans", {
+        key: "team",
+        displayName: "Team",
+        monthlyQuotaSmall: 1000,
+        monthlyQuotaLarge: 100,
+        maxInputChars: 100_000,
+        smallThresholdChars: 4000,
+        smallModel: "gemini-2.5-flash",
+        largeModel: "gemini-2.5-pro",
+        allowedIntents: [],
+        isTeamPlan: true,
+        priceMonthlyCents: 4900,
+        priceYearlyCents: 49000,
+        includedSeats: 10,
+        // no perSeatMonthlyCents
+        snapPriceIdMonthly: "price_month",
+        snapPriceIdYearly: "price_year",
+      }),
+    );
+    await expect(
+      asOwner.action(api.workspaceBilling.startCheckout, {
+        workspaceId: wsId,
+        planKey: "team",
+        interval: "month",
+        seats: 15,
+        successUrl: "https://x",
+        cancelUrl: "https://x",
+      }),
+    ).rejects.toThrow(/per-seat pricing/i);
+  });
+});
+

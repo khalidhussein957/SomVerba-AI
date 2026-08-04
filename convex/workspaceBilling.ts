@@ -25,11 +25,12 @@ import { requireWorkspaceRole } from "./workspaces";
  * `userSubscriptions`.
  *
  * Seat model: a workspace's paid `seatCount` is the ceiling on how
- * many members it can carry. `getSeatUsage` returns the live count of
- * `workspaceMembers` rows so the invite path (in `workspaces.ts` and
+ * many members it can carry. `countWorkspaceMembers` returns the live
+ * count so the invite path (in `workspaces.ts` and
  * `workspaceInvitations.ts`) can refuse once the cap is hit. Free /
- * unsubscribed workspaces are treated as 1-seat capped by convention
- * so the invite flow always has a definite budget to check against.
+ * unsubscribed workspaces default to `FREE_WORKSPACE_SEATS` (or the
+ * `plans.free.includedSeats` override) so the invite flow always has
+ * a definite budget to check against.
  *
  * The SNAP webhook (`convex/billing/webhook.ts`) branches on
  * `metadata.workspaceId` — if present, events route into this table
@@ -47,37 +48,37 @@ const statusUnion = v.union(
 
 const intervalUnion = v.union(v.literal("month"), v.literal("year"));
 
-// Free workspaces (no row in workspaceSubscriptions) get this many
-// seats implicitly. Set generously so a fresh team can start
-// collaborating immediately; upgrading to a team plan only becomes
-// necessary once a workspace grows past a small group. Overridable
-// per-plan via `plans.free.includedSeats` — this constant is only
-// the fallback when the plans table doesn't specify.
+// Fallback seat cap when neither the `plans.free` row nor the
+// workspace's subscription specify one. `computeSeatLimit` prefers
+// `plan.includedSeats` when a plans row exists AND either there's
+// no sub row OR the sub is canceled; a live sub row's `seatCount`
+// wins over both. Generous default so fresh teams can start
+// collaborating without immediately hitting a wall.
 const FREE_WORKSPACE_SEATS = 5;
 
 // ─── Queries ───────────────────────────────────────────────────────
 
 export const forWorkspace = query({
   args: { workspaceId: v.id("workspaces") },
-  returns: v.union(
-    v.null(),
-    v.object({
-      planKey: v.string(),
-      planName: v.string(),
-      seatCount: v.number(),
-      seatsInUse: v.number(),
-      seatLimit: v.number(),
-      status: v.optional(statusUnion),
-      interval: v.optional(intervalUnion),
-      currentPeriodEnd: v.optional(v.number()),
-      cancelAtPeriodEnd: v.optional(v.boolean()),
-      trialEndsAt: v.optional(v.number()),
-      snapSubscriptionId: v.optional(v.string()),
-      hasSnapCustomer: v.boolean(),
-      latestInvoiceUrl: v.optional(v.string()),
-      isAdmin: v.boolean(),
-    }),
-  ),
+  // Handler always returns the object shape (throws on unauthorized),
+  // so the return validator is a plain object — no v.null() union.
+  // Review fix #26.
+  returns: v.object({
+    planKey: v.string(),
+    planName: v.string(),
+    seatCount: v.number(),
+    seatsInUse: v.number(),
+    seatLimit: v.number(),
+    status: v.optional(statusUnion),
+    interval: v.optional(intervalUnion),
+    currentPeriodEnd: v.optional(v.number()),
+    cancelAtPeriodEnd: v.optional(v.boolean()),
+    trialEndsAt: v.optional(v.number()),
+    snapSubscriptionId: v.optional(v.string()),
+    hasSnapCustomer: v.boolean(),
+    latestInvoiceUrl: v.optional(v.string()),
+    isAdmin: v.boolean(),
+  }),
   handler: async (ctx, { workspaceId }) => {
     // Viewers + editors can see the plan + seat usage (drives the
     // seat-limit banner in Members). Only admins can act on it.
@@ -86,6 +87,7 @@ export const forWorkspace = query({
       workspaceId,
       "viewer",
     );
+    const isAdmin = membership.role === "admin";
     const sub = await getWorkspaceSubscription(ctx, workspaceId);
     const planKey = sub?.planKey ?? "free";
     const plan = await ctx.db
@@ -105,10 +107,12 @@ export const forWorkspace = query({
       currentPeriodEnd: sub?.currentPeriodEnd,
       cancelAtPeriodEnd: sub?.cancelAtPeriodEnd,
       trialEndsAt: sub?.trialEndsAt,
-      snapSubscriptionId: sub?.snapSubscriptionId,
+      // Strip the SNAP subscription id for non-admins — it's an
+      // internal identifier viewers don't need to see. Review #28.
+      snapSubscriptionId: isAdmin ? sub?.snapSubscriptionId : undefined,
       hasSnapCustomer: Boolean(sub?.snapCustomerId),
       latestInvoiceUrl: sub?.latestInvoiceUrl,
-      isAdmin: membership.role === "admin",
+      isAdmin,
     };
   },
 });
@@ -182,7 +186,9 @@ export const teamPlans = query({
     }),
   ),
   handler: async (ctx) => {
-    const rows = await ctx.db.query("plans").collect();
+    // Bounded via take() per Convex guidelines even though `plans`
+    // is small. Review fix #27.
+    const rows = await ctx.db.query("plans").take(50);
     return rows
       .filter((r) => r.isTeamPlan === true)
       .map((r) => ({
@@ -287,10 +293,16 @@ export const patchCancelIntent = internalMutation({
 // ─── Public mutations ──────────────────────────────────────────────
 
 /**
- * Downgrade a workspace to the free tier without hitting SNAP. Only
- * works when no live SNAP subscription is attached — otherwise the
- * caller must go through `cancel` first, and the webhook then
- * demotes the row when SNAP acknowledges the cancellation.
+ * Downgrade a workspace to the free tier without hitting SNAP.
+ *
+ * Refuses (review fix #11) when a live SNAP subscription is attached:
+ * callers must run `cancel` first so SNAP is the source of truth.
+ * Silently no-op'ing here previously masked the failure behind a
+ * green toast on the client.
+ *
+ * Also refuses (review fix #12) when the current member count
+ * exceeds the free tier's seat cap — otherwise the admin would land
+ * on a permanently over-cap workspace they can't invite into.
  */
 export const switchToFree = mutation({
   args: { workspaceId: v.id("workspaces") },
@@ -298,13 +310,27 @@ export const switchToFree = mutation({
   handler: async (ctx, { workspaceId }) => {
     await requireWorkspaceRole(ctx, workspaceId, "admin");
     const existing = await getWorkspaceSubscription(ctx, workspaceId);
-    if (existing === null) return null;
-    if (existing.planKey !== "free" && existing.snapSubscriptionId === undefined) {
-      await ctx.db.patch(existing._id, {
-        planKey: "free",
-        seatCount: FREE_WORKSPACE_SEATS,
-      });
+    if (existing === null || existing.planKey === "free") return null;
+    if (existing.snapSubscriptionId !== undefined) {
+      throw new Error(
+        "Cancel the paid subscription first — the workspace drops to Free automatically when SNAP acknowledges the cancellation.",
+      );
     }
+    const freePlan = await ctx.db
+      .query("plans")
+      .withIndex("by_key", (q) => q.eq("key", "free"))
+      .unique();
+    const freeSeats = freePlan?.includedSeats ?? FREE_WORKSPACE_SEATS;
+    const inUse = await countWorkspaceMembers(ctx, workspaceId);
+    if (inUse > freeSeats) {
+      throw new Error(
+        `Free tier is capped at ${freeSeats} seats — remove ${inUse - freeSeats} member${inUse - freeSeats === 1 ? "" : "s"} before downgrading.`,
+      );
+    }
+    await ctx.db.patch(existing._id, {
+      planKey: "free",
+      seatCount: freeSeats,
+    });
     return null;
   },
 });
@@ -328,15 +354,24 @@ export const startCheckout = action({
     ctx,
     { workspaceId, planKey, interval, seats, successUrl, cancelUrl },
   ) => {
-    // requireWorkspaceRole runs inside the action's implicit query
-    // context — no need to re-fetch auth from getAuthUserId.
-    await ctx.runMutation(internal.workspaceBilling.assertAdmin, {
+    // assertAdmin is an internalQuery — actions can run queries
+    // directly (cheaper than a full mutation transaction just to
+    // check auth). Review fix #32.
+    await ctx.runQuery(internal.workspaceBilling.assertAdmin, {
       workspaceId,
     });
     if (planKey === "free") {
       throw new Error("Free plan does not require checkout");
     }
-    if (seats < 1) throw new Error("Seat count must be at least 1");
+    // Seat validation — reject non-integer / negative / huge counts
+    // rather than passing garbage to SNAP. Review fix #9.
+    if (
+      !Number.isInteger(seats) ||
+      seats < 1 ||
+      seats > 500
+    ) {
+      throw new Error("Seat count must be a whole number between 1 and 500");
+    }
     const plan = await ctx.runQuery(
       internal.workspaceBilling.getPlanForAction,
       { planKey },
@@ -353,22 +388,19 @@ export const startCheckout = action({
       interval === "month"
         ? plan.snapPriceIdMonthly
         : plan.snapPriceIdYearly;
-    if (basePrice === undefined || basePrice <= 0) {
-      throw new Error(
-        `Plan ${plan.displayName} has no ${interval}ly price configured.`,
-      );
-    }
     if (snapPriceId === undefined || snapPriceId.length === 0) {
       throw new Error(
         `Plan ${plan.displayName} has no SNAP ${interval}ly price id configured.`,
       );
     }
-    // Total = base + (extra seats × per-seat rate). Extra seats are
-    // any beyond the plan's included headcount. Refuse if the caller
-    // asked for more seats than the base covers AND there's no
-    // per-seat surcharge configured (avoids charging the base price
-    // and silently over-selling seats).
-    const included = plan.includedSeats ?? seats;
+    // Per-seat pricing math (review fix #7 + #8):
+    //   Total = basePrice + max(0, seats − includedSeats) × perSeat
+    // - Allow `basePrice === 0` when a per-seat rate exists (pure
+    //   per-seat plans are a legitimate model).
+    // - Default `includedSeats` to 0 (NOT `seats`) so a plan that
+    //   forgets to set includedSeats bills every seat as extra
+    //   instead of silently under-charging.
+    const included = plan.includedSeats ?? 0;
     const perSeat =
       interval === "month"
         ? plan.perSeatMonthlyCents
@@ -379,7 +411,12 @@ export const startCheckout = action({
       );
     }
     const extraSeats = Math.max(0, seats - included);
-    const total = basePrice + extraSeats * (perSeat ?? 0);
+    const total = (basePrice ?? 0) + extraSeats * (perSeat ?? 0);
+    if (total <= 0) {
+      throw new Error(
+        `Plan ${plan.displayName} has no ${interval}ly price configured for ${seats} seat${seats === 1 ? "" : "s"}.`,
+      );
+    }
     const session = await createCheckoutSession({
       amountCents: total,
       successUrl,
@@ -403,7 +440,7 @@ export const cancel = action({
   },
   returns: v.null(),
   handler: async (ctx, { workspaceId, immediate }) => {
-    await ctx.runMutation(internal.workspaceBilling.assertAdmin, {
+    await ctx.runQuery(internal.workspaceBilling.assertAdmin, {
       workspaceId,
     });
     const sub = await ctx.runQuery(
@@ -429,7 +466,7 @@ export const resume = action({
   args: { workspaceId: v.id("workspaces") },
   returns: v.null(),
   handler: async (ctx, { workspaceId }) => {
-    await ctx.runMutation(internal.workspaceBilling.assertAdmin, {
+    await ctx.runQuery(internal.workspaceBilling.assertAdmin, {
       workspaceId,
     });
     const sub = await ctx.runQuery(
@@ -457,7 +494,7 @@ export const openPortal = action({
   },
   returns: v.object({ portalUrl: v.string() }),
   handler: async (ctx, { workspaceId, returnUrl }) => {
-    await ctx.runMutation(internal.workspaceBilling.assertAdmin, {
+    await ctx.runQuery(internal.workspaceBilling.assertAdmin, {
       workspaceId,
     });
     const sub = await ctx.runQuery(
@@ -480,10 +517,11 @@ export const openPortal = action({
 
 // ─── Internal helpers callable from actions ────────────────────────
 
-/** Wraps `requireWorkspaceRole` in a mutation shell so actions can
- *  invoke it via `runMutation` (actions can't call query auth
- *  helpers directly). Returns void on success, throws on failure. */
-export const assertAdmin = internalMutation({
+/** Wraps `requireWorkspaceRole` in an internalQuery so actions can
+ *  invoke it via `runQuery` (cheaper than a full mutation
+ *  transaction just to check auth). Returns void on success, throws
+ *  on failure. Review fix #32. */
+export const assertAdmin = internalQuery({
   args: { workspaceId: v.id("workspaces") },
   returns: v.null(),
   handler: async (ctx, { workspaceId }) => {
@@ -519,16 +557,22 @@ export async function countWorkspaceMembers(
   return members.length;
 }
 
-/** Effective seat limit for a workspace. Free workspaces get the
- *  plan's `includedSeats` if the free plan row is configured,
- *  otherwise the hardcoded constant. Team-plan workspaces get
- *  whatever `seatCount` the subscription bought (falling back to
- *  `plan.includedSeats` if seatCount is somehow 0). */
+/** Effective seat limit for a workspace. Precedence:
+ *   1. No sub row → plan.includedSeats (or FREE_WORKSPACE_SEATS)
+ *   2. Sub row with status="canceled" → plan.includedSeats
+ *      (or FREE_WORKSPACE_SEATS). Prevents the paid seatCount from
+ *      lingering between SNAP cancel + the webhook fire, which
+ *      would otherwise let admins invite past the eventual cap
+ *      during the grace window. Review fix #47.
+ *   3. Positive seatCount → use it.
+ *   4. Fallback → plan.includedSeats. */
 export function computeSeatLimit(
   plan: Doc<"plans"> | null,
   sub: Doc<"workspaceSubscriptions"> | null,
 ): number {
   if (sub === null) return plan?.includedSeats ?? FREE_WORKSPACE_SEATS;
+  if (sub.status === "canceled")
+    return plan?.includedSeats ?? FREE_WORKSPACE_SEATS;
   if (sub.seatCount > 0) return sub.seatCount;
   return plan?.includedSeats ?? FREE_WORKSPACE_SEATS;
 }
@@ -539,6 +583,14 @@ export function computeSeatLimit(
  * `workspaceInvitations.accept`) so admins can't over-fill a team.
  * Personal workspaces skip the check — the owner is the only
  * member by definition and the check would just get in the way.
+ *
+ * Concurrent-invite race: Convex OCC serializes reads that overlap
+ * with writes. Two concurrent invites both read the current member
+ * set via `countWorkspaceMembers`; if one commits first, the other
+ * detects its read set is stale (the new member landed in-range)
+ * and Convex retries against the fresh snapshot, where the second
+ * caller sees the cap-exceeding state and refuses. No denormalized
+ * counter required.
  */
 export async function assertSeatAvailable(
   ctx: MutationCtx,

@@ -17,7 +17,6 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { useNow } from "@/hooks/use-now";
 import { useUIStore } from "@/stores/ui";
 
@@ -584,7 +583,3 @@ function MemberRow({
   );
 }
 
-// Silence "unused Label" warning in some setups if Label isn't otherwise
-// referenced — the import stays because Input uses Label associations
-// internally for accessibility.
-void Label;

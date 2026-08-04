@@ -114,7 +114,13 @@ export const myInvoices = query({
       .withIndex("by_user_and_updated", (q) => q.eq("userId", userId))
       .order("desc")
       .take(Math.min(100, limit ?? 25));
-    return rows.map((r) => ({
+    // Workspace-scoped invoices carry both a userId (owner) and a
+    // workspaceId — filter them out here so they don't leak into the
+    // personal invoice list. Phase 9.2 review fix #4 makes the
+    // workspace path leave userId unset, but historical rows created
+    // before that fix land here otherwise.
+    const personalOnly = rows.filter((r) => r.workspaceId === undefined);
+    return personalOnly.map((r) => ({
       _id: r._id,
       _creationTime: r._creationTime,
       amountCents: r.amountCents,

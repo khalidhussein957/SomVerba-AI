@@ -169,18 +169,17 @@ export default defineSchema({
   })
     .index("by_event", ["snapEventId"])
     .index("by_user_and_time", ["userId", "receivedAt"])
-    .index("by_workspace_and_time", ["workspaceId", "receivedAt"])
     .index("by_type", ["type"]),
 
   // Invoice snapshots pushed in by the webhook. Retained separately
   // from billingEvents so the "invoices" tab on /dashboard/subscription
   // is a plain query rather than a scan across event payloads.
   invoices: defineTable({
-    userId: v.id("users"),
-    // Set alongside `userId` when the invoice belongs to a workspace
-    // subscription — the webhook records both so a single invoice
-    // row can be listed on the personal dashboard OR the workspace
-    // billing page depending on which query is asking. Phase 9.2.
+    // Optional as of Phase 9.2 review: workspace-scoped invoices
+    // deliberately leave `userId` unset so they don't leak into the
+    // owner's personal /dashboard/subscription tab. Legacy per-user
+    // invoices continue to carry `userId` and are filtered on that.
+    userId: v.optional(v.id("users")),
     workspaceId: v.optional(v.id("workspaces")),
     snapInvoiceId: v.string(),
     snapSubscriptionId: v.optional(v.string()),

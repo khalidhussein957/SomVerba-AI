@@ -1,6 +1,8 @@
 "use client";
 
 import { api } from "@convex/_generated/api";
+import type { Id } from "@convex/_generated/dataModel";
+import type { FunctionReturnType } from "convex/server";
 import { useAction, useMutation, useQuery } from "convex/react";
 import {
   Building2,
@@ -16,7 +18,6 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { formatDate, formatUsdCents } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { useUIStore } from "@/stores/ui";
@@ -33,7 +34,16 @@ import { useUIStore } from "@/stores/ui";
  * just can't act on it.
  */
 
-type Interval = "month" | "year";
+type BillingInterval = "month" | "year";
+type WorkspaceSummary = NonNullable<
+  FunctionReturnType<typeof api.workspaceBilling.forWorkspace>
+>;
+type TeamPlan = FunctionReturnType<
+  typeof api.workspaceBilling.teamPlans
+>[number];
+type WorkspaceInvoice = FunctionReturnType<
+  typeof api.workspaceBilling.invoicesFor
+>[number];
 
 export default function WorkspaceBillingPage() {
   const activeId = useUIStore((s) => s.activeWorkspaceId);
@@ -109,10 +119,8 @@ function SummaryCard({
   summary,
   workspaceId,
 }: {
-  summary: NonNullable<
-    ReturnType<typeof useQuery<typeof api.workspaceBilling.forWorkspace>>
-  >;
-  workspaceId: string;
+  summary: WorkspaceSummary;
+  workspaceId: Id<"workspaces">;
 }) {
   const cancel = useAction(api.workspaceBilling.cancel);
   const resume = useAction(api.workspaceBilling.resume);
@@ -125,6 +133,9 @@ function SummaryCard({
     ? summary.seatsInUse / summary.seatLimit
     : 0;
   const overCap = summary.seatsInUse > summary.seatLimit;
+  const pendingCancel =
+    summary.snapSubscriptionId !== undefined &&
+    summary.cancelAtPeriodEnd === true;
 
   const returnUrl =
     typeof window !== "undefined"
@@ -140,10 +151,7 @@ function SummaryCard({
       return;
     setCancelling(true);
     try {
-      await cancel({
-        workspaceId: workspaceId as never,
-        immediate: false,
-      });
+      await cancel({ workspaceId, immediate: false });
       toast.success("Cancellation scheduled.");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Cancel failed.");
@@ -155,7 +163,7 @@ function SummaryCard({
   const onResume = async () => {
     setResuming(true);
     try {
-      await resume({ workspaceId: workspaceId as never });
+      await resume({ workspaceId });
       toast.success("Subscription resumed.");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Resume failed.");
@@ -167,13 +175,14 @@ function SummaryCard({
   const onPortal = async () => {
     setOpening(true);
     try {
-      const { portalUrl } = await openPortal({
-        workspaceId: workspaceId as never,
-        returnUrl,
-      });
+      const { portalUrl } = await openPortal({ workspaceId, returnUrl });
       window.location.assign(portalUrl);
+      // Redirect kicked off — but if the browser blocks it we still
+      // want the button back. Clearing here is fine because navigation
+      // will unmount us on success.
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Portal failed.");
+    } finally {
       setOpening(false);
     }
   };
@@ -192,7 +201,7 @@ function SummaryCard({
         </div>
         {summary.isAdmin && (
           <div className="flex flex-wrap items-center gap-2">
-            {summary.snapSubscriptionId && summary.cancelAtPeriodEnd && (
+            {pendingCancel && (
               <Button
                 variant="outline"
                 size="sm"
@@ -204,10 +213,10 @@ function SummaryCard({
                 ) : (
                   <RotateCcw className="size-4" />
                 )}
-                Resume
+                Undo cancellation
               </Button>
             )}
-            {summary.snapSubscriptionId && !summary.cancelAtPeriodEnd && (
+            {summary.snapSubscriptionId && !pendingCancel && (
               <Button
                 variant="outline"
                 size="sm"
@@ -223,7 +232,11 @@ function SummaryCard({
               </Button>
             )}
             {summary.hasSnapCustomer && (
-              <Button size="sm" onClick={() => void onPortal()} disabled={opening}>
+              <Button
+                size="sm"
+                onClick={() => void onPortal()}
+                disabled={opening}
+              >
                 {opening ? (
                   <Loader2 className="size-4 animate-spin" />
                 ) : (
@@ -283,19 +296,25 @@ function PlanPicker({
   plans,
 }: {
   currentPlanKey: string;
-  workspaceId: string;
+  workspaceId: Id<"workspaces">;
   seatsInUse: number;
-  plans: NonNullable<
-    ReturnType<typeof useQuery<typeof api.workspaceBilling.teamPlans>>
-  >;
+  plans: TeamPlan[];
 }) {
   const startCheckout = useAction(api.workspaceBilling.startCheckout);
   const switchToFree = useMutation(api.workspaceBilling.switchToFree);
-  const [interval, setInterval] = useState<Interval>("month");
-  // Seat count defaults to max(seatsInUse, cheapest-included). Users
-  // scale up before checkout so we don't lock them into an initial
-  // seat count that's already under their current membership.
-  const [seats, setSeats] = useState<number>(Math.max(seatsInUse, 1));
+  const [billingInterval, setBillingInterval] =
+    useState<BillingInterval>("month");
+  // Default seat count: at least the current membership, and if a
+  // team plan is present start at its included seat count so admins
+  // see the plan's headline pricing (not an under-bought total).
+  // Review fix #22.
+  const [seats, setSeats] = useState<number>(() => {
+    const largestIncluded = plans.reduce(
+      (max, p) => Math.max(max, p.includedSeats ?? 0),
+      0,
+    );
+    return Math.max(seatsInUse, largestIncluded, 1);
+  });
   const [busy, setBusy] = useState<string | null>(null);
 
   const returnUrl =
@@ -308,19 +327,22 @@ function PlanPicker({
     setBusy(planKey);
     try {
       if (planKey === "free") {
-        await switchToFree({ workspaceId: workspaceId as never });
+        await switchToFree({ workspaceId });
         toast.success("Downgraded to Free.");
+        setBusy(null);
         return;
       }
       const { checkoutUrl } = await startCheckout({
-        workspaceId: workspaceId as never,
+        workspaceId,
         planKey,
-        interval,
+        interval: billingInterval,
         seats,
         successUrl: `${returnUrl}?success=1`,
         cancelUrl: `${returnUrl}?cancelled=1`,
       });
       window.location.assign(checkoutUrl);
+      // If assign fails silently, clear the busy state on
+      // visibilitychange so a returning user isn't stuck spinning.
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Change failed.");
       setBusy(null);
@@ -340,15 +362,21 @@ function PlanPicker({
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <div className="inline-flex rounded-full border border-border p-1">
-            {(["month", "year"] as Interval[]).map((i) => (
+          <div
+            className="inline-flex rounded-full border border-border p-1"
+            role="tablist"
+            aria-label="Billing interval"
+          >
+            {(["month", "year"] as BillingInterval[]).map((i) => (
               <button
                 key={i}
                 type="button"
-                onClick={() => setInterval(i)}
+                role="tab"
+                aria-selected={billingInterval === i}
+                onClick={() => setBillingInterval(i)}
                 className={cn(
                   "rounded-full px-3 py-0.5 text-xs font-medium capitalize transition",
-                  interval === i
+                  billingInterval === i
                     ? "bg-primary text-primary-foreground"
                     : "text-muted-foreground hover:text-foreground",
                 )}
@@ -357,21 +385,40 @@ function PlanPicker({
               </button>
             ))}
           </div>
-          <Label className="flex items-center gap-2 text-xs">
-            Seats
+          <label className="flex items-center gap-2 text-xs">
+            <span>Seats</span>
             <Input
               type="number"
-              value={seats}
-              onChange={(e) => setSeats(Math.max(1, Number(e.target.value)))}
+              value={Number.isFinite(seats) ? seats : ""}
+              onChange={(e) => {
+                const parsed = Number(e.target.value);
+                // Sanitize NaN / negative / decimal input from the
+                // Number input (empty string → NaN, "1.5" → 1). Review
+                // fix #38.
+                if (!Number.isFinite(parsed)) {
+                  setSeats(1);
+                  return;
+                }
+                setSeats(Math.max(1, Math.min(500, Math.floor(parsed))));
+              }}
               min={1}
               max={500}
               className="h-8 w-20 text-sm"
+              aria-label="Seat count for checkout"
             />
-          </Label>
+          </label>
         </div>
       </div>
 
       <div className="mt-6 grid gap-3 sm:grid-cols-2">
+        {/* Explicit Free tier card — required for downgrade path.
+             `teamPlans` filters to isTeamPlan:true so Free never
+             appears in the query result. Review fix #25. */}
+        <FreePlanCard
+          isCurrent={currentPlanKey === "free"}
+          busy={busy === "free"}
+          onChoose={() => void onChoose("free")}
+        />
         {plans.length === 0 ? (
           <p className="col-span-full rounded-md border border-dashed border-border bg-background p-4 text-xs italic text-muted-foreground">
             No team plans configured. Ask an admin to flag a plan in{" "}
@@ -379,79 +426,145 @@ function PlanPicker({
             <code>isTeamPlan: true</code>.
           </p>
         ) : (
-          plans.map((p) => {
-            const base =
-              interval === "month" ? p.priceMonthlyCents : p.priceYearlyCents;
-            const perSeat =
-              interval === "month"
-                ? p.perSeatMonthlyCents
-                : p.perSeatYearlyCents;
-            const included = p.includedSeats ?? seats;
-            const extra = Math.max(0, seats - included);
-            const total = (base ?? 0) + extra * (perSeat ?? 0);
-            const isCurrent = currentPlanKey === p.key;
-            return (
-              <div
-                key={p._id}
-                className={cn(
-                  "rounded-xl border p-4",
-                  isCurrent
-                    ? "border-primary/50 bg-primary/5"
-                    : "border-border bg-background",
-                )}
-              >
-                <p className="text-sm font-semibold">{p.displayName}</p>
-                <p className="mt-1 text-xs text-muted-foreground">
-                  {p.includedSeats
-                    ? `Includes ${p.includedSeats} seat${p.includedSeats === 1 ? "" : "s"}`
-                    : "No included seats"}
-                  {perSeat
-                    ? ` · ${formatUsdCents(perSeat)} / extra seat`
-                    : ""}
-                </p>
-                <p className="mt-3 text-lg font-semibold tabular-nums">
-                  {base ? formatUsdCents(total) : "Free"}
-                  <span className="ml-1 text-xs font-normal text-muted-foreground">
-                    / {interval}
-                  </span>
-                </p>
-                <Button
-                  className="mt-4 w-full"
-                  variant={isCurrent ? "outline" : "default"}
-                  onClick={() => void onChoose(p.key)}
-                  disabled={
-                    isCurrent ||
-                    busy === p.key ||
-                    (!p.hasPaidCheckout && p.key !== "free")
-                  }
-                >
-                  {busy === p.key && (
-                    <Loader2 className="size-4 animate-spin" />
-                  )}
-                  {isCurrent ? (
-                    <>
-                      <Check className="size-4" /> Current plan
-                    </>
-                  ) : (
-                    <>Choose {p.displayName}</>
-                  )}
-                </Button>
-              </div>
-            );
-          })
+          plans.map((p) => (
+            <PaidPlanCard
+              key={p._id}
+              plan={p}
+              seats={seats}
+              billingInterval={billingInterval}
+              isCurrent={currentPlanKey === p.key}
+              busy={busy === p.key}
+              onChoose={() => void onChoose(p.key)}
+            />
+          ))
         )}
       </div>
     </section>
   );
 }
 
-function InvoicesTable({
-  invoices,
+function FreePlanCard({
+  isCurrent,
+  busy,
+  onChoose,
 }: {
-  invoices: NonNullable<
-    ReturnType<typeof useQuery<typeof api.workspaceBilling.invoicesFor>>
-  >;
+  isCurrent: boolean;
+  busy: boolean;
+  onChoose: () => void;
 }) {
+  return (
+    <div
+      className={cn(
+        "rounded-xl border p-4",
+        isCurrent
+          ? "border-primary/50 bg-primary/5"
+          : "border-border bg-background",
+      )}
+    >
+      <p className="text-sm font-semibold">Free</p>
+      <p className="mt-1 text-xs text-muted-foreground">
+        Default seat cap (5). No SNAP subscription.
+      </p>
+      <p className="mt-3 text-lg font-semibold tabular-nums">
+        $0
+        <span className="ml-1 text-xs font-normal text-muted-foreground">
+          / forever
+        </span>
+      </p>
+      <Button
+        className="mt-4 w-full"
+        variant={isCurrent ? "outline" : "default"}
+        onClick={onChoose}
+        disabled={isCurrent || busy}
+      >
+        {busy && <Loader2 className="size-4 animate-spin" />}
+        {isCurrent ? (
+          <>
+            <Check className="size-4" /> Current plan
+          </>
+        ) : (
+          <>Downgrade to Free</>
+        )}
+      </Button>
+    </div>
+  );
+}
+
+function PaidPlanCard({
+  plan,
+  seats,
+  billingInterval,
+  isCurrent,
+  busy,
+  onChoose,
+}: {
+  plan: TeamPlan;
+  seats: number;
+  billingInterval: BillingInterval;
+  isCurrent: boolean;
+  busy: boolean;
+  onChoose: () => void;
+}) {
+  const base =
+    billingInterval === "month"
+      ? plan.priceMonthlyCents
+      : plan.priceYearlyCents;
+  const perSeat =
+    billingInterval === "month"
+      ? plan.perSeatMonthlyCents
+      : plan.perSeatYearlyCents;
+  const included = plan.includedSeats ?? 0;
+  const extra = Math.max(0, seats - included);
+  const total = (base ?? 0) + extra * (perSeat ?? 0);
+  const disabled = isCurrent || busy || (!plan.hasPaidCheckout && total <= 0);
+  return (
+    <div
+      className={cn(
+        "rounded-xl border p-4",
+        isCurrent
+          ? "border-primary/50 bg-primary/5"
+          : "border-border bg-background",
+      )}
+    >
+      <p className="text-sm font-semibold">{plan.displayName}</p>
+      <p className="mt-1 text-xs text-muted-foreground">
+        {plan.includedSeats
+          ? `Includes ${plan.includedSeats} seat${plan.includedSeats === 1 ? "" : "s"}`
+          : "Per-seat pricing"}
+        {perSeat ? ` · ${formatUsdCents(perSeat)} / extra seat` : ""}
+      </p>
+      <p className="mt-3 text-lg font-semibold tabular-nums">
+        {total > 0 ? formatUsdCents(total) : "Free"}
+        <span className="ml-1 text-xs font-normal text-muted-foreground">
+          / {billingInterval}
+        </span>
+      </p>
+      {extra > 0 && (base ?? 0) > 0 && perSeat && (
+        <p className="mt-1 text-[11px] text-muted-foreground">
+          {formatUsdCents(base ?? 0)} base + {extra} extra ×{" "}
+          {formatUsdCents(perSeat)}
+        </p>
+      )}
+      <Button
+        className="mt-4 w-full"
+        variant={isCurrent ? "outline" : "default"}
+        onClick={onChoose}
+        disabled={disabled}
+      >
+        {busy && <Loader2 className="size-4 animate-spin" />}
+        {isCurrent ? (
+          <>
+            <Check className="size-4" /> Current plan
+          </>
+        ) : (
+          <>Choose {plan.displayName}</>
+        )}
+      </Button>
+    </div>
+  );
+}
+
+function InvoicesTable({ invoices }: { invoices: WorkspaceInvoice[] }) {
   return (
     <section className="mt-8 rounded-2xl border border-border bg-card">
       <div className="flex items-center gap-2 border-b border-border px-5 py-3">
@@ -473,29 +586,33 @@ function InvoicesTable({
             </tr>
           </thead>
           <tbody className="divide-y divide-border">
-            {invoices.map((inv) => (
-              <tr key={inv._id}>
-                <td className="px-4 py-2 tabular-nums text-muted-foreground">
-                  {formatDate(inv.paidAt ?? inv.updatedAt)}
-                </td>
-                <td className="px-4 py-2 capitalize">{inv.status}</td>
-                <td className="px-4 py-2 text-right tabular-nums">
-                  {formatUsdCents(inv.amountCents)}
-                </td>
-                <td className="px-4 py-2 text-right">
-                  {inv.hostedUrl ? (
-                    <a
-                      href={inv.hostedUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex items-center gap-1 text-xs text-primary hover:underline"
-                    >
-                      View <ExternalLink className="size-3" />
-                    </a>
-                  ) : null}
-                </td>
-              </tr>
-            ))}
+            {invoices.map((inv) => {
+              const date = inv.paidAt ?? inv.updatedAt;
+              return (
+                <tr key={inv._id}>
+                  <td className="px-4 py-2 tabular-nums text-muted-foreground">
+                    {formatDate(date)}
+                  </td>
+                  <td className="px-4 py-2 capitalize">{inv.status}</td>
+                  <td className="px-4 py-2 text-right tabular-nums">
+                    {formatUsdCents(inv.amountCents)}
+                  </td>
+                  <td className="px-4 py-2 text-right">
+                    {inv.hostedUrl ? (
+                      <a
+                        href={inv.hostedUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        aria-label={`View invoice from ${formatDate(date)}`}
+                        className="inline-flex items-center gap-1 text-xs text-primary hover:underline"
+                      >
+                        View <ExternalLink className="size-3" />
+                      </a>
+                    ) : null}
+                  </td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       )}
@@ -515,21 +632,18 @@ function EmptyState({ title, body }: { title: string; body: string }) {
 
 function Loading() {
   return (
-    <div className="mt-8 flex items-center gap-2 rounded-2xl border border-border bg-card p-6 text-sm text-muted-foreground">
+    <div
+      aria-busy
+      className="mt-8 flex items-center gap-2 rounded-2xl border border-border bg-card p-6 text-sm text-muted-foreground"
+    >
       <Loader2 className="size-4 animate-spin" /> Loading workspace billing…
     </div>
   );
 }
 
 function statusCopy(
-  status: NonNullable<
-    NonNullable<
-      ReturnType<typeof useQuery<typeof api.workspaceBilling.forWorkspace>>
-    >["status"]
-  >,
-  summary: NonNullable<
-    ReturnType<typeof useQuery<typeof api.workspaceBilling.forWorkspace>>
-  >,
+  status: NonNullable<WorkspaceSummary["status"]>,
+  summary: WorkspaceSummary,
 ): string {
   const end = summary.currentPeriodEnd
     ? formatDate(summary.currentPeriodEnd)
