@@ -558,11 +558,13 @@ resume / portal — is end-to-end functional.
       auto-deleting stale drafts is a follow-up. Users can still
       export + delete on demand.
 
-## Phase 7.5: Word-class editor (IN PROGRESS)
+## Phase 7.5: Word-class editor (COMPLETE)
 
 The editor should feel like a complete writing workspace on par with
-Grammarly / Google Docs / Word / Overleaf. This is the aspirational
-scope; items are being shipped in batches on top of Phase 7.
+Grammarly / Google Docs / Word / Overleaf. Shipped in nine
+sub-batches (7.5 → 7.13) — the two items that remain (real per-page
+pagination + track changes) are large enough to warrant their own
+top-level phases and are tracked below as Phase 10 and Phase 11.
 
 **Shipped in the current commit:**
 
@@ -780,20 +782,21 @@ scope; items are being shipped in batches on top of Phase 7.
       `mention` notification (intersected against workspace
       membership) to tagged users when a comment lands.
 
-**Still deferred (needs its own batch — order roughly by
-dependency):**
+**Escalated to their own top-level phases:**
 
-- [ ] Real per-page pagination with dynamic page-height estimation
-      + running headers with automatic `counter(page)` numbers.
-      Tiptap has no native pagination; needs a custom
-      `PaginationExtension` or hand-rolled layout.
-- [ ] Track changes (needs Yjs for real-time collab; the
-      `comment` mark + `mention` node are the two collab primitives
-      already in place).
-- [ ] Inline "Add comment" flow uses the MentionInput too (still a
-      `window.prompt` at the ribbon layer).
-- [ ] Rich comment bodies (bold / italic / code / links) — the
-      current body is plain text plus `@[…]` tokens.
+- Real per-page pagination → **Phase 10** (custom
+  `PaginationExtension` with dynamic page-height estimation +
+  running headers with automatic `counter(page)` numbers).
+- Track changes → **Phase 11** (needs Yjs collab foundation; the
+  `comment` mark + `mention` node from Phase 7.5 are the two collab
+  primitives already in place).
+
+**Small polish left for a future 7.5 addendum:**
+
+- [ ] Inline "Add comment" ribbon flow using the `MentionInput`
+      component (still a `window.prompt` at the ribbon layer).
+- [ ] Rich comment bodies (bold / italic / code / links) — current
+      body is plain text plus `@[…](userId)` tokens.
 
 ## Phase 8: Browser Extension and Cross-App Integrations (COMPLETE)
 
@@ -938,3 +941,33 @@ insertion inline (still routed through the citations page).
 - [] Citation completeness score
 - [] Argument strength score
 - [] Document consistency score
+
+## Phase 10: Per-page pagination (NOT STARTED)
+
+Escalated out of Phase 7.5 because it needs a dedicated
+`PaginationExtension` — Tiptap has no native pagination and every
+downstream feature (running headers with `counter(page)`, page-count
+Stats, print-accurate PDF export, drag-a-page reordering) depends
+on knowing where page breaks fall.
+
+- [ ] `PaginationExtension` — measures rendered block heights and
+      inserts virtual page-break decorations in the editor.
+- [ ] Running headers/footers keyed on page number.
+- [ ] "N of M" page counter in the status bar.
+- [ ] Print + PDF export honours the same page splits.
+- [ ] Header/footer per-section (odd/even, first-page-different).
+
+## Phase 11: Real-time collaboration (NOT STARTED)
+
+Escalated out of Phase 7.5 because track changes / concurrent
+editing needs a CRDT foundation. The `comment` mark + `mention`
+node are already primitives that a Yjs layer can adopt without
+rework.
+
+- [ ] Yjs document sync via Convex (WebSocket bridge or
+      convex-sync-yjs component).
+- [ ] Presence — remote caret + selection highlights.
+- [ ] Track changes — accept/reject per-suggestion overlay.
+- [ ] Concurrent comment threading (avoid the current single-writer
+      `messages: [...]` array pattern).
+- [ ] Offline queue + reconciliation.
