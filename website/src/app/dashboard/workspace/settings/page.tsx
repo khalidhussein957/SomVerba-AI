@@ -18,6 +18,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { useNow } from "@/hooks/use-now";
 import { useUIStore } from "@/stores/ui";
 
 type Role = "viewer" | "editor" | "admin";
@@ -147,6 +148,18 @@ function WorkspaceAdmin({
     workspaceId: workspace._id,
   });
   const invite = useMutation(api.workspaces.inviteByEmail);
+  const invitePending = useMutation(api.workspaceInvitations.invite);
+  const revokeInvitation = useMutation(api.workspaceInvitations.revoke);
+  // useNow ticks the wall clock on a schedule instead of during
+  // render, so the "expires in N days" copy stays honest without
+  // tripping the react-hooks/purity rule.
+  const now = useNow();
+  const pendingInvites = useQuery(
+    api.workspaceInvitations.listForWorkspace,
+    workspace.role === "admin"
+      ? { workspaceId: workspace._id, now }
+      : "skip",
+  );
   const setRole = useMutation(api.workspaces.setMemberRole);
   const removeMember = useMutation(api.workspaces.removeMember);
   const deleteWorkspace = useMutation(api.workspaces.deleteWorkspace);
@@ -188,17 +201,52 @@ function WorkspaceAdmin({
     }
     setInviting(true);
     try {
-      const res = await invite({
-        workspaceId: workspace._id,
-        email: trimmed,
-        role: inviteRole,
-      });
-      toast.success(res.updated ? "Role updated." : `Invited ${trimmed}.`);
+      // Try the direct-add path first (existing account). If the
+      // invitee doesn't have an account yet, fall back to the
+      // pending-invitation flow so they can accept after signing up.
+      try {
+        const res = await invite({
+          workspaceId: workspace._id,
+          email: trimmed,
+          role: inviteRole,
+        });
+        toast.success(res.updated ? "Role updated." : `Added ${trimmed}.`);
+      } catch (err) {
+        // Matches on the stable `ERR_NO_ACCOUNT:` prefix the server
+        // emits — human copy after the colon can be edited without
+        // breaking this fallback.
+        const msg = err instanceof Error ? err.message : String(err);
+        if (msg.includes("ERR_NO_ACCOUNT")) {
+          await invitePending({
+            workspaceId: workspace._id,
+            email: trimmed,
+            role: inviteRole,
+          });
+          toast.success(
+            `Invitation sent to ${trimmed} — they'll see it after signing up.`,
+          );
+        } else {
+          throw err;
+        }
+      }
       setInviteEmail("");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Invite failed.");
     } finally {
       setInviting(false);
+    }
+  };
+
+  const onRevokeInvite = async (
+    invitationId: Id<"workspaceInvitations">,
+    email: string,
+  ) => {
+    if (!window.confirm(`Revoke pending invitation to ${email}?`)) return;
+    try {
+      await revokeInvitation({ invitationId });
+      toast.success("Invitation revoked.");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Revoke failed.");
     }
   };
 
@@ -270,8 +318,9 @@ function WorkspaceAdmin({
             Invite by email
           </p>
           <p className="mt-1 text-xs text-muted-foreground">
-            The invitee must already have a SomVerba account with this
-            email address.
+            Members with a SomVerba account are added instantly.
+            New emails get a pending invitation they can accept after
+            signing up (valid for 30 days).
           </p>
           <div className="mt-4 grid gap-3 sm:grid-cols-[1fr_auto_auto]">
             <Input
@@ -297,6 +346,51 @@ function WorkspaceAdmin({
               Invite
             </Button>
           </div>
+        </div>
+      )}
+
+      {canManage && pendingInvites && pendingInvites.length > 0 && (
+        <div className="rounded-2xl border border-border bg-card p-5">
+          <p className="text-sm font-semibold text-foreground">
+            Pending invitations
+          </p>
+          <p className="mt-1 text-xs text-muted-foreground">
+            {pendingInvites.length} invitation
+            {pendingInvites.length === 1 ? "" : "s"} awaiting acceptance.
+          </p>
+          <ul className="mt-3 grid gap-2">
+            {pendingInvites.map((inv) => {
+              const expiresIn = Math.max(
+                0,
+                Math.round((inv.expiresAt - now) / (24 * 60 * 60 * 1000)),
+              );
+              return (
+                <li
+                  key={inv._id}
+                  className="flex items-center gap-3 rounded-md border border-border bg-background px-3 py-2"
+                >
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-medium">
+                      {inv.email}
+                    </p>
+                    <p className="text-[11px] text-muted-foreground">
+                      {inv.role} · expires in {expiresIn} day
+                      {expiresIn === 1 ? "" : "s"}
+                      {inv.invitedByName ? ` · from ${inv.invitedByName}` : ""}
+                    </p>
+                  </div>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => void onRevokeInvite(inv._id, inv.email)}
+                  >
+                    <Trash2 className="size-4" />
+                    Revoke
+                  </Button>
+                </li>
+              );
+            })}
+          </ul>
         </div>
       )}
 

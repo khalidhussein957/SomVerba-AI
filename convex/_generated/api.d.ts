@@ -40,6 +40,7 @@ import type * as citationFormatters from "../citationFormatters.js";
 import type * as citationImport from "../citationImport.js";
 import type * as citations from "../citations.js";
 import type * as comments from "../comments.js";
+import type * as crons from "../crons.js";
 import type * as documents from "../documents.js";
 import type * as editorImages from "../editorImages.js";
 import type * as evidence from "../evidence.js";
@@ -59,8 +60,10 @@ import type * as privacy from "../privacy.js";
 import type * as projectReviews from "../projectReviews.js";
 import type * as rateLimiter from "../rateLimiter.js";
 import type * as researchSources from "../researchSources.js";
+import type * as teamAnalytics from "../teamAnalytics.js";
 import type * as users from "../users.js";
 import type * as versions from "../versions.js";
+import type * as workspaceInvitations from "../workspaceInvitations.js";
 import type * as workspaces from "../workspaces.js";
 import type * as writingProfile from "../writingProfile.js";
 
@@ -103,6 +106,7 @@ declare const fullApi: ApiFromModules<{
   citationImport: typeof citationImport;
   citations: typeof citations;
   comments: typeof comments;
+  crons: typeof crons;
   documents: typeof documents;
   editorImages: typeof editorImages;
   evidence: typeof evidence;
@@ -122,8 +126,10 @@ declare const fullApi: ApiFromModules<{
   projectReviews: typeof projectReviews;
   rateLimiter: typeof rateLimiter;
   researchSources: typeof researchSources;
+  teamAnalytics: typeof teamAnalytics;
   users: typeof users;
   versions: typeof versions;
+  workspaceInvitations: typeof workspaceInvitations;
   workspaces: typeof workspaces;
   writingProfile: typeof writingProfile;
 }>;

@@ -208,6 +208,38 @@ export default defineSchema({
     .index("by_user", ["userId"])
     .index("by_workspace_and_user", ["workspaceId", "userId"]),
 
+  // Outstanding invitations to a workspace. Rows are consumed by
+  // `acceptInvitation` (moves to `workspaceMembers`) or discarded
+  // by `declineInvitation` / `revokeInvitation` / TTL expiry. Email
+  // is stored lowercased so lookups are case-insensitive.
+  //
+  // Uniqueness on (workspaceId, email): Convex has no unique-index
+  // primitive, so the `invite` mutation reads `.unique()` on
+  // `by_workspace_and_email` before inserting. Convex mutations
+  // execute serially per document set under OCC — two concurrent
+  // `invite` calls for the same pair conflict on the read-set and
+  // one retries against the freshly-inserted row, taking the patch
+  // branch instead of a second insert. The `expiresAt` index also
+  // powers the nightly TTL sweep.
+  workspaceInvitations: defineTable({
+    workspaceId: v.id("workspaces"),
+    email: v.string(),
+    role: v.union(
+      v.literal("viewer"),
+      v.literal("editor"),
+      v.literal("admin"),
+    ),
+    invitedBy: v.id("users"),
+    createdAt: v.number(),
+    /** UTC ms after which the invitation is invalid. Server checks
+     *  on accept; the UI hides expired rows. */
+    expiresAt: v.number(),
+  })
+    .index("by_workspace", ["workspaceId"])
+    .index("by_email", ["email"])
+    .index("by_workspace_and_email", ["workspaceId", "email"])
+    .index("by_expiresAt", ["expiresAt"]),
+
   // Per-user AI personalisation. Feeds every rewrite + chat request
   // with the user's role, academic level, preferred tone, document
   // type, and free-form custom instructions. Optional across the
@@ -321,7 +353,11 @@ export default defineSchema({
     ),
   })
     .index("by_document", ["documentId"])
-    .index("by_document_and_thread", ["documentId", "threadId"]),
+    .index("by_document_and_thread", ["documentId", "threadId"])
+    // Added Phase 9.1 for the team-analytics query: without this the
+    // rollup falls back to `by_document` with a post-scan workspace
+    // filter, which reads across the entire deployment.
+    .index("by_workspace_and_created", ["workspaceId", "createdAt"]),
 
   // Per-user notification feed. Rows are created by the comments /
   // mentions / assignment mutations; the notifications header

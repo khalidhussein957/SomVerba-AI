@@ -392,8 +392,11 @@ export const inviteByEmail = mutation({
     const users = await ctx.db.query("users").take(10_000);
     const target = users.find((u) => u.email?.toLowerCase() === normalized);
     if (!target) {
+      // Prefixed with `ERR_NO_ACCOUNT:` so the client can decide to
+      // fall back to the pending-invitation flow without matching on
+      // the human copy (which is a translator's problem to change).
       throw new Error(
-        "No account with that email. They need to sign up first.",
+        "ERR_NO_ACCOUNT: No account with that email. They need to sign up first.",
       );
     }
     // If they're already a member, patch their role instead of
@@ -496,6 +499,13 @@ export const deleteWorkspace = mutation({
       .withIndex("by_workspace", (q) => q.eq("workspaceId", workspaceId))
       .take(500);
     for (const m of memberships) await ctx.db.delete(m._id);
+    // Sweep any pending invitations so they don't linger in the
+    // invitee's inbox pointing at a dead workspace.
+    const invites = await ctx.db
+      .query("workspaceInvitations")
+      .withIndex("by_workspace", (q) => q.eq("workspaceId", workspaceId))
+      .take(500);
+    for (const inv of invites) await ctx.db.delete(inv._id);
     await ctx.db.delete(workspaceId);
     return null;
   },
