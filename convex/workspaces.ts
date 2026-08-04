@@ -63,24 +63,94 @@ export async function getMembership(
 }
 
 /**
+ * Resolve the caller's effective role on a workspace, composing:
+ *   1. Their direct `workspaceMembers` row (if any).
+ *   2. Their org membership on the workspace's `organizationId`
+ *      (Phase 9.3.2). Org roles map to effective workspace roles:
+ *          orgAdmin   → admin
+ *          supervisor → viewer  (read-only across the org)
+ *          faculty    → editor  (can create + edit under the org)
+ *          student    → (no implicit access — needs explicit member
+ *                         row or a `studentAssignments` link, which
+ *                         creates one via `assignments.addStudent`)
+ *
+ * Returns null if the caller has neither a direct row nor a role-
+ * granting org membership.
+ */
+export async function resolveEffectiveWorkspaceRole(
+  ctx: QueryCtx | MutationCtx,
+  workspaceId: Id<"workspaces">,
+  userId: Id<"users">,
+): Promise<{
+  role: Role;
+  membership: Doc<"workspaceMembers"> | null;
+  source: "member" | "org";
+} | null> {
+  const direct = await getMembership(ctx, workspaceId, userId);
+  if (direct !== null) {
+    return { role: direct.role, membership: direct, source: "member" };
+  }
+  const workspace = await ctx.db.get(workspaceId);
+  if (workspace === null || workspace.organizationId === undefined) {
+    return null;
+  }
+  const orgMembership = await ctx.db
+    .query("organizationMembers")
+    .withIndex("by_organization_and_user", (q) =>
+      q
+        .eq("organizationId", workspace.organizationId as Id<"organizations">)
+        .eq("userId", userId),
+    )
+    .unique();
+  if (orgMembership === null) return null;
+  const mapped = mapOrgRoleToWorkspaceRole(orgMembership.role);
+  if (mapped === null) return null;
+  return { role: mapped, membership: null, source: "org" };
+}
+
+function mapOrgRoleToWorkspaceRole(
+  orgRole: "student" | "faculty" | "supervisor" | "orgAdmin",
+): Role | null {
+  switch (orgRole) {
+    case "orgAdmin":
+      return "admin";
+    case "supervisor":
+      return "viewer";
+    case "faculty":
+      return "editor";
+    case "student":
+      return null;
+  }
+}
+
+/**
  * Authorize the caller for a specific workspace + minimum role.
- * Throws if the user isn't signed in, isn't a member, or lacks the
- * required role. Returns the caller's userId + membership row so the
- * caller doesn't need to re-fetch.
+ * Throws if the user isn't signed in, has no effective role, or the
+ * effective role is below the minimum. Returns the caller's userId
+ * + effective role + the direct `workspaceMembers` row when there
+ * is one (null when access is org-derived).
  */
 export async function requireWorkspaceRole(
   ctx: QueryCtx | MutationCtx,
   workspaceId: Id<"workspaces">,
   minimum: Role,
-): Promise<{ userId: Id<"users">; membership: Doc<"workspaceMembers"> }> {
+): Promise<{
+  userId: Id<"users">;
+  role: Role;
+  membership: Doc<"workspaceMembers"> | null;
+}> {
   const userId = await getAuthUserId(ctx);
   if (userId === null) throw new Error("Not authenticated");
-  const membership = await getMembership(ctx, workspaceId, userId);
-  if (membership === null) throw new Error("Not authorized");
-  if (!roleAtLeast(membership.role, minimum)) {
+  const effective = await resolveEffectiveWorkspaceRole(
+    ctx,
+    workspaceId,
+    userId,
+  );
+  if (effective === null) throw new Error("Not authorized");
+  if (!roleAtLeast(effective.role, minimum)) {
     throw new Error(`Requires ${minimum} role`);
   }
-  return { userId, membership };
+  return { userId, role: effective.role, membership: effective.membership };
 }
 
 /**

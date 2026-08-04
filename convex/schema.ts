@@ -314,6 +314,56 @@ export default defineSchema({
     .index("by_user", ["userId"])
     .index("by_organization_and_user", ["organizationId", "userId"]),
 
+  // Classroom-style assignment (Phase 9.3.2). One row per assignment
+  // a faculty member creates inside an org. Students get their own
+  // child workspace (recorded in `studentAssignments`) copied from
+  // the optional template document, so faculty can see per-student
+  // work without giving every student write access to a shared doc.
+  assignments: defineTable({
+    organizationId: v.id("organizations"),
+    ownerUserId: v.id("users"),
+    title: v.string(),
+    description: v.optional(v.string()),
+    /** Unix ms deadline; UI displays "due in N days". */
+    dueDate: v.optional(v.number()),
+    /** Optional template doc that gets cloned into each student's
+     *  workspace on `addStudent`. */
+    templateDocumentId: v.optional(v.id("documents")),
+    createdAt: v.number(),
+  })
+    .index("by_organization", ["organizationId"])
+    .index("by_owner", ["ownerUserId"])
+    .index("by_organization_and_created", ["organizationId", "createdAt"]),
+
+  // One row per (assignment × student), recording the child workspace
+  // that holds the student's work. Faculty read this row via the
+  // effective-role composition in `workspaces.requireWorkspaceRole`
+  // to grant them access to every student workspace under their
+  // assignments without needing per-workspace membership rows.
+  studentAssignments: defineTable({
+    assignmentId: v.id("assignments"),
+    organizationId: v.id("organizations"),
+    studentUserId: v.id("users"),
+    /** The child workspace auto-provisioned when the student was
+     *  added. Deleting the assignment does NOT delete these
+     *  workspaces — students keep their own copies. */
+    workspaceId: v.id("workspaces"),
+    /** The cloned template document (or a fresh empty one) inside
+     *  the child workspace. */
+    documentId: v.optional(v.id("documents")),
+    status: v.union(
+      v.literal("assigned"),
+      v.literal("in-progress"),
+      v.literal("submitted"),
+      v.literal("graded"),
+    ),
+    submittedAt: v.optional(v.number()),
+  })
+    .index("by_assignment", ["assignmentId"])
+    .index("by_student", ["studentUserId"])
+    .index("by_assignment_and_student", ["assignmentId", "studentUserId"])
+    .index("by_workspace", ["workspaceId"]),
+
   // Role each user has inside a workspace.
   //   viewer  → read documents + versions
   //   editor  → read + create/update documents + versions

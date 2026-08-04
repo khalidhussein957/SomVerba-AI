@@ -13,6 +13,7 @@ import {
   ensurePersonalWorkspace,
   getMembership,
   requireWorkspaceRole,
+  resolveEffectiveWorkspaceRole,
   roleAtLeast,
   type Role,
 } from "./workspaces";
@@ -170,8 +171,16 @@ export const get = query({
         role: "admin" as const,
       };
     }
-    const membership = await getMembership(ctx, doc.workspaceId, userId);
-    if (membership === null) return null;
+    // Phase 9.3.2: `resolveEffectiveWorkspaceRole` composes direct
+    // workspaceMembers with org-role fallback so faculty +
+    // supervisors + orgAdmins get read access to student workspaces
+    // attached to their org without a per-workspace membership row.
+    const effective = await resolveEffectiveWorkspaceRole(
+      ctx,
+      doc.workspaceId,
+      userId,
+    );
+    if (effective === null) return null;
     return {
       _id: doc._id,
       _creationTime: doc._creationTime,
@@ -179,7 +188,7 @@ export const get = query({
       contentJson: doc.contentJson,
       updatedAt: doc.updatedAt,
       workspaceId: doc.workspaceId,
-      role: membership.role,
+      role: effective.role,
     };
   },
 });
