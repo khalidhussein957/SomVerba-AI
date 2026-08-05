@@ -24,6 +24,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useNow } from "@/hooks/use-now";
 import { cn } from "@/lib/utils";
+import { useUIStore } from "@/stores/ui";
 
 /**
  * Organization admin surface (Phase 9.3.1). Lists the orgs the
@@ -63,21 +64,32 @@ export default function OrganizationPage() {
   const createOrganization = useMutation(
     api.organizations.createOrganization,
   );
-  const [selectedId, setSelectedId] = useState<Id<"organizations"> | null>(
-    null,
-  );
+  // Persisted active org id (Phase 9.3.4 review fix #16) — the
+  // invitations page sets this on accept so a freshly-joined org
+  // wins over whichever one was previously cached in localStorage.
+  const activeOrgIdFromStore = useUIStore((s) => s.activeOrganizationId);
+  const setActiveOrgId = useUIStore((s) => s.setActiveOrganizationId);
   const [showCreate, setShowCreate] = useState(false);
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState("");
   const [slug, setSlug] = useState("");
   const [emailDomain, setEmailDomain] = useState("");
 
-  // Default the selection to the first org once loaded so a
-  // returning admin lands on their org without an extra click.
-  const activeId =
-    selectedId ??
-    (organizations && organizations.length > 0 ? organizations[0]._id : null);
+  // Prefer the store selection when it still resolves to a real
+  // membership; fall back to the first org otherwise. Do NOT read
+  // Zustand as source of truth for `active` — the current session's
+  // active id may point at an org the user has since left.
+  const storedIsValid =
+    activeOrgIdFromStore !== null &&
+    organizations !== undefined &&
+    organizations.some((o) => o._id === activeOrgIdFromStore);
+  const activeId = storedIsValid
+    ? activeOrgIdFromStore
+    : organizations && organizations.length > 0
+      ? organizations[0]._id
+      : null;
   const active = organizations?.find((o) => o._id === activeId) ?? null;
+  const setSelectedId = (id: Id<"organizations">) => setActiveOrgId(id);
 
   const onCreate = async () => {
     const trimmed = name.trim();
@@ -459,6 +471,15 @@ function OrganizationDetail({ organization }: { organization: Organization }) {
         </div>
       )}
 
+      {isAdmin && pendingInvites === undefined && (
+        <div
+          aria-busy
+          className="flex items-center gap-2 rounded-2xl border border-border bg-card p-5 text-sm text-muted-foreground"
+        >
+          <Loader2 className="size-4 animate-spin" /> Loading pending
+          invitations…
+        </div>
+      )}
       {isAdmin && pendingInvites && pendingInvites.length > 0 && (
         <div className="rounded-2xl border border-border bg-card p-5">
           <p className="text-sm font-semibold">Pending invitations</p>

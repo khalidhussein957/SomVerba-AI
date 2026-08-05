@@ -2,6 +2,7 @@
 
 import { api } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
+import type { FunctionReturnType } from "convex/server";
 import { useMutation, useQuery } from "convex/react";
 import { Building2, Check, Loader2, MailQuestion, X } from "lucide-react";
 import { useRouter } from "next/navigation";
@@ -10,6 +11,13 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { useNow } from "@/hooks/use-now";
 import { useUIStore } from "@/stores/ui";
+
+type WorkspaceInvite = FunctionReturnType<
+  typeof api.workspaceInvitations.listMine
+>[number];
+type OrgInvite = FunctionReturnType<
+  typeof api.organizationInvitations.listMine
+>[number];
 
 /**
  * Invitee-facing landing page. Lists every pending invitation for
@@ -105,13 +113,7 @@ function WorkspaceInvitationsList({
   invites,
   now,
 }: {
-  invites: Array<{
-    _id: Id<"workspaceInvitations">;
-    workspaceName: string | null;
-    role: WorkspaceRole;
-    invitedByName: string | null;
-    expiresAt: number;
-  }>;
+  invites: WorkspaceInvite[];
   now: number;
 }) {
   const accept = useMutation(api.workspaceInvitations.accept);
@@ -213,17 +215,14 @@ function OrganizationInvitationsList({
   invites,
   now,
 }: {
-  invites: Array<{
-    _id: Id<"organizationInvitations">;
-    organizationName: string | null;
-    role: OrgRole;
-    invitedByName: string | null;
-    expiresAt: number;
-  }>;
+  invites: OrgInvite[];
   now: number;
 }) {
   const accept = useMutation(api.organizationInvitations.accept);
   const decline = useMutation(api.organizationInvitations.decline);
+  const setActiveOrganizationId = useUIStore(
+    (s) => s.setActiveOrganizationId,
+  );
   const router = useRouter();
   const [busyId, setBusyId] = useState<Id<"organizationInvitations"> | null>(
     null,
@@ -232,7 +231,11 @@ function OrganizationInvitationsList({
   const onAccept = async (id: Id<"organizationInvitations">) => {
     setBusyId(id);
     try {
-      await accept({ invitationId: id });
+      const organizationId = await accept({ invitationId: id });
+      // Flip the sidebar's active org so the destination page
+      // lands on the freshly-joined org, not whichever one was
+      // previously selected. Review fix #16.
+      setActiveOrganizationId(organizationId);
       toast.success("Joined organization.");
       router.push("/dashboard/organization");
     } catch (err) {

@@ -7,6 +7,7 @@ import {
   type MutationCtx,
   type QueryCtx,
 } from "./_generated/server";
+import { noAccountError } from "./shared/errors";
 
 /**
  * Institutional organizations — Phase 9.3.1 foundation for
@@ -318,6 +319,13 @@ export const createOrganization = mutation({
   },
 });
 
+/**
+ * Direct-add invitation for an existing SomVerba account. If the
+ * target email has no account yet, throws `noAccountError()` and
+ * the client is expected to fall back to
+ * `organizationInvitations.invite` for a pending row that the
+ * invitee accepts after signing up (Phase 9.3.4 flow).
+ */
 export const inviteMember = mutation({
   args: {
     organizationId: v.id("organizations"),
@@ -343,9 +351,10 @@ export const inviteMember = mutation({
       .withIndex("email", (q) => q.eq("email", normalized))
       .first();
     if (target === null) {
-      throw new Error(
-        "ERR_NO_ACCOUNT: No account with that email. They need to sign up first.",
-      );
+      // Clients that want pending-invite behaviour catch the
+      // ERR_NO_ACCOUNT: prefix (see `noAccountError`) and fall
+      // back to `organizationInvitations.invite`.
+      throw noAccountError();
     }
     const existing = await getOrgMembership(ctx, organizationId, target._id);
     if (existing !== null) {

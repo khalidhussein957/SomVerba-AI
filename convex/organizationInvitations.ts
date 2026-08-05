@@ -18,10 +18,16 @@ import { getOrgMembership, requireOrgRole } from "./organizations";
  *
  * Uniqueness on (organizationId, email) is enforced by the mutation
  * reading `.unique()` before inserting (Convex has no unique-index
- * primitive). OCC serializes concurrent invites for the same pair.
+ * primitive). Under OCC, two concurrent invites for the same pair
+ * conflict on the read-set and the loser retries.
  *
  * All queries accept a `now: number` arg per Convex guideline §11 —
  * queries can't read the wall clock without killing cache reuse.
+ *
+ * Orgs have no seat cap (yet) — memberCount is denormalized for
+ * display only, not enforcement. If a seat model lands later,
+ * accept + invite should both call an assertSeatAvailable helper
+ * (mirroring workspaceBilling.assertSeatAvailable).
  */
 
 const roleLiteral = v.union(
@@ -55,7 +61,7 @@ export const invite = mutation({
   },
   returns: v.id("organizationInvitations"),
   handler: async (ctx, { organizationId, email, role }) => {
-    const { userId, membership } = await requireOrgRole(
+    const { userId } = await requireOrgRole(
       ctx,
       organizationId,
       "orgAdmin",
@@ -64,24 +70,14 @@ export const invite = mutation({
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
       throw new Error("Enter a valid email address.");
     }
-    // Enforce org.emailDomain the same way `assignments.addStudent`
-    // does — non-orgAdmin can't invite out-of-domain (moot here
-    // since invite requires orgAdmin, but keeps the future-proof
-    // pattern consistent).
-    void membership;
-    const org = await ctx.db.get(organizationId);
-    if (
-      org?.emailDomain !== undefined &&
-      org.emailDomain.length > 0 &&
-      !normalizedEmail.endsWith(`@${org.emailDomain}`)
-    ) {
-      // orgAdmin CAN invite out-of-domain — but we surface a soft
-      // warning via the error code so the client can confirm.
-      // Otherwise it's a silent policy violation.
-      // NOTE: policy TBD; for now allow all orgAdmin invites.
-    }
-    // If the target already has an account AND is already a member,
-    // refuse — admin can change role via setMemberRole.
+    // Policy on `org.emailDomain` for org-level invites: orgAdmins
+    // are trusted to invite anyone (including out-of-domain
+    // contractors / adjunct faculty). The stricter domain check
+    // sits in `assignments.addStudent` for non-orgAdmin faculty
+    // adding students — that's the surface where over-invitation
+    // by lower-privileged accounts is a real risk. Review fix #1.
+    // If they're already a member, refuse — admin can change role
+    // via setMemberRole instead.
     const existingUser = await ctx.db
       .query("users")
       .withIndex("email", (q) => q.eq("email", normalizedEmail))
@@ -144,7 +140,10 @@ export const listMine = query({
     if (userId === null) return [];
     const me = await ctx.db.get(userId);
     if (me === null || !me.email) return [];
-    const email = me.email.toLowerCase();
+    // trim + lowercase to match the write-time normalization —
+    // some auth providers persist emails with trailing whitespace.
+    // Review fix #5.
+    const email = me.email.trim().toLowerCase();
     const rows = await ctx.db
       .query("organizationInvitations")
       .withIndex("by_email", (q) => q.eq("email", email))
@@ -189,16 +188,21 @@ export const accept = mutation({
     }
     const me = await ctx.db.get(userId);
     if (me === null || !me.email) throw new Error("Missing user record");
-    if (me.email.toLowerCase() !== inv.email) {
+    // trim + lowercase both sides — matches the write-time
+    // normalization in `invite`. Review fix #5.
+    if (me.email.trim().toLowerCase() !== inv.email) {
       throw new Error("Invitation was sent to a different email address.");
     }
-    // Confirm the org still exists.
+    // Confirm the org still exists. Throwing rolls back the whole
+    // mutation under Convex OCC, so a delete-then-throw pattern
+    // wouldn't achieve orphan cleanup — the `sweepExpired` cron
+    // is extended below to handle orphaned rows. Review fix #3/#8.
     const org = await ctx.db.get(inv.organizationId);
     if (org === null) {
-      await ctx.db.delete(invitationId);
       throw new Error("That organization no longer exists.");
     }
-    // Idempotent: if already a member, just drop the invitation.
+    // Idempotent: if already a member, just drop the invitation
+    // (do NOT re-bump memberCount). Review fix #6.
     const existing = await getOrgMembership(ctx, inv.organizationId, userId);
     if (existing === null) {
       await ctx.db.insert("organizationMembers", {
@@ -207,7 +211,6 @@ export const accept = mutation({
         role: inv.role,
         invitedBy: inv.invitedBy,
       });
-      // Bump denormalized memberCount.
       await ctx.db.patch(inv.organizationId, {
         memberCount: (org.memberCount ?? 0) + 1,
       });
@@ -229,7 +232,7 @@ export const decline = mutation({
     if (inv === null) return null;
     const me = await ctx.db.get(userId);
     if (me === null || !me.email) throw new Error("Missing user record");
-    if (me.email.toLowerCase() !== inv.email) {
+    if (me.email.trim().toLowerCase() !== inv.email) {
       // Silent no-op — declining someone else's invite shouldn't
       // leak its existence.
       return null;
@@ -239,19 +242,43 @@ export const decline = mutation({
   },
 });
 
-// ─── Internal: nightly sweep of expired invitations ───────────────
+// ─── Internal: nightly sweep of expired + orphaned invitations ────
 
 export const sweepExpired = internalMutation({
   args: {},
   returns: v.number(),
   handler: async (ctx) => {
     const now = Date.now();
-    const rows = await ctx.db
+    const expired = await ctx.db
       .query("organizationInvitations")
       .withIndex("by_expiresAt", (q) => q.lt("expiresAt", now))
       .take(500);
-    for (const r of rows) await ctx.db.delete(r._id);
-    return rows.length;
+    let deleted = 0;
+    for (const r of expired) {
+      await ctx.db.delete(r._id);
+      deleted++;
+    }
+    // Also sweep orphans — invitations pointing at organizations
+    // that no longer exist. `deleteOrganization` sweeps its own
+    // pending invites, but legacy data from before that cascade
+    // (or from partial deletions past the .take(500) cap) can
+    // still linger. Bounded so a large orphan backlog doesn't
+    // trip function limits. Review fix #8.
+    if (deleted < 500) {
+      const budget = 500 - deleted;
+      const recent = await ctx.db
+        .query("organizationInvitations")
+        .withIndex("by_expiresAt", (q) => q.gte("expiresAt", now))
+        .take(budget);
+      for (const r of recent) {
+        const org = await ctx.db.get(r.organizationId);
+        if (org === null) {
+          await ctx.db.delete(r._id);
+          deleted++;
+        }
+      }
+    }
+    return deleted;
   },
 });
 

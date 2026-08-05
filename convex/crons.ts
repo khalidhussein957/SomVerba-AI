@@ -15,17 +15,19 @@ const crons = cronJobs();
 // Purge expired workspace invitations once per day. Without the
 // sweep, `listMine` / `listForWorkspace` fill their `.take(N)`
 // caps with dead rows and the newest live invites fall off.
-crons.daily(
+// `crons.cron` is preferred over `crons.daily` per Convex
+// guideline §7 — the helper wrappers are being deprecated.
+crons.cron(
   "sweep expired workspace invitations",
-  { hourUTC: 3, minuteUTC: 0 },
+  "0 3 * * *",
   internal.workspaceInvitations.sweepExpired,
 );
 
 // Same sweep for organization invitations (Phase 9.3.4). Staggered
 // by 15 minutes so both crons don't share a wake window.
-crons.daily(
+crons.cron(
   "sweep expired organization invitations",
-  { hourUTC: 3, minuteUTC: 15 },
+  "15 3 * * *",
   internal.organizationInvitations.sweepExpired,
 );
 

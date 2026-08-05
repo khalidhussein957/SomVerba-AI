@@ -45,6 +45,7 @@ type UIState = {
   editorPanelTab: EditorRightTab;
   focusMode: boolean;
   activeWorkspaceId: Id<"workspaces"> | null;
+  activeOrganizationId: Id<"organizations"> | null;
   /**
    * Per-style overrides keyed by preset id (`normal`, `h1`, …).
    * Persisted across sessions so a user's picks stick.
@@ -67,6 +68,7 @@ type UIState = {
   toggleFocusMode: () => void;
   setFocusMode: (on: boolean) => void;
   setActiveWorkspaceId: (id: Id<"workspaces"> | null) => void;
+  setActiveOrganizationId: (id: Id<"organizations"> | null) => void;
   setStyleOverride: (key: string, patch: StyleOverride) => void;
   resetStyleOverride: (key: string) => void;
   setWordCountGoal: (docId: string, goal: number | null) => void;
@@ -82,6 +84,7 @@ export const useUIStore = create<UIState>()(
       editorPanelTab: "grammar",
       focusMode: false,
       activeWorkspaceId: null,
+      activeOrganizationId: null,
       styleOverrides: {},
       wordCountGoals: {},
       citationStyles: {},
@@ -93,6 +96,7 @@ export const useUIStore = create<UIState>()(
       toggleFocusMode: () => set((s) => ({ focusMode: !s.focusMode })),
       setFocusMode: (on) => set({ focusMode: on }),
       setActiveWorkspaceId: (id) => set({ activeWorkspaceId: id }),
+      setActiveOrganizationId: (id) => set({ activeOrganizationId: id }),
       setStyleOverride: (key, patch) =>
         set((s) => ({
           styleOverrides: {
@@ -128,6 +132,7 @@ export const useUIStore = create<UIState>()(
         editorPanelOpen: state.editorPanelOpen,
         editorPanelTab: state.editorPanelTab,
         activeWorkspaceId: state.activeWorkspaceId,
+        activeOrganizationId: state.activeOrganizationId,
         styleOverrides: state.styleOverrides,
         wordCountGoals: state.wordCountGoals,
         citationStyles: state.citationStyles,

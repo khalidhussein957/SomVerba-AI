@@ -203,3 +203,126 @@ describe("organizationInvitations", () => {
     expect(remaining[0].email).toBe("live@example.com");
   });
 });
+
+describe("organizationInvitations — review-fix hardening", () => {
+  test("non-orgAdmin can't invite (RBAC coverage)", async () => {
+    const t = setupTest();
+    const alice = await makeAdminOrg(t, "adm-rbac@example.com");
+    const bob = await makeUser(t, "fac-rbac@example.com");
+    await alice.as.mutation(api.organizations.inviteMember, {
+      organizationId: alice.orgId,
+      email: "fac-rbac@example.com",
+      role: "faculty",
+    });
+    await expect(
+      bob.as.mutation(api.organizationInvitations.invite, {
+        organizationId: alice.orgId,
+        email: "new@example.com",
+        role: "student",
+      }),
+    ).rejects.toThrow(/orgAdmin/i);
+  });
+
+  test("accept is idempotent + memberCount not double-bumped", async () => {
+    const t = setupTest();
+    const alice = await makeAdminOrg(t, "adm-idem@example.com");
+    const invitationId = await alice.as.mutation(
+      api.organizationInvitations.invite,
+      {
+        organizationId: alice.orgId,
+        email: "future-idem@example.com",
+        role: "student",
+      },
+    );
+    const bob = await makeUser(t, "future-idem@example.com");
+    await bob.as.mutation(api.organizationInvitations.accept, {
+      invitationId,
+    });
+    // Insert a second pending invitation directly (same person,
+    // same org) — accept must NOT double-bump memberCount.
+    const secondId = await t.run(async (ctx) =>
+      ctx.db.insert("organizationInvitations", {
+        organizationId: alice.orgId,
+        email: "future-idem@example.com",
+        role: "faculty",
+        invitedBy: alice.userId,
+        createdAt: Date.now(),
+        expiresAt: Date.now() + 30 * 24 * 3600_000,
+      }),
+    );
+    await bob.as.mutation(api.organizationInvitations.accept, {
+      invitationId: secondId,
+    });
+    const mine = await bob.as.query(api.organizations.listMine, {});
+    // 2 members: alice + bob.
+    expect(mine[0].memberCount).toBe(2);
+  });
+
+  test("decline on someone else's invite returns null silently", async () => {
+    const t = setupTest();
+    const alice = await makeAdminOrg(t, "adm-dec@example.com");
+    const invitationId = await alice.as.mutation(
+      api.organizationInvitations.invite,
+      {
+        organizationId: alice.orgId,
+        email: "intended-dec@example.com",
+        role: "student",
+      },
+    );
+    const other = await makeUser(t, "different-account@example.com");
+    // No throw + no delete — the invitation should still exist.
+    await other.as.mutation(api.organizationInvitations.decline, {
+      invitationId,
+    });
+    const stillThere = await t.run(async (ctx) => ctx.db.get(invitationId));
+    expect(stillThere).not.toBeNull();
+  });
+
+  test("revoke on a non-existent invitation returns null (idempotent)", async () => {
+    const t = setupTest();
+    const alice = await makeAdminOrg(t, "adm-rev@example.com");
+    // Insert then delete directly to get a stale id.
+    const invitationId = await t.run(async (ctx) =>
+      ctx.db.insert("organizationInvitations", {
+        organizationId: alice.orgId,
+        email: "gone@example.com",
+        role: "student",
+        invitedBy: alice.userId,
+        createdAt: Date.now(),
+        expiresAt: Date.now() + 30 * 24 * 3600_000,
+      }),
+    );
+    await t.run(async (ctx) => ctx.db.delete(invitationId));
+    // Second revoke on the now-missing id should not throw.
+    await alice.as.mutation(api.organizationInvitations.revoke, {
+      invitationId,
+    });
+  });
+
+  test("sweepExpired also nukes rows pointing at deleted orgs", async () => {
+    const t = setupTest();
+    const alice = await makeAdminOrg(t, "adm-orphan@example.com");
+    // Insert a live (unexpired) invite, then delete the org
+    // directly so the invitation is orphaned.
+    const orphanId = await t.run(async (ctx) =>
+      ctx.db.insert("organizationInvitations", {
+        organizationId: alice.orgId,
+        email: "orphan-target@example.com",
+        role: "student",
+        invitedBy: alice.userId,
+        createdAt: Date.now(),
+        expiresAt: Date.now() + 30 * 24 * 3600_000,
+      }),
+    );
+    // Bypass deleteOrganization's cascade so we can prove the
+    // sweeper cleans up orphans on its own.
+    await t.run(async (ctx) => ctx.db.delete(alice.orgId));
+    const deleted = await t.mutation(
+      internal.organizationInvitations.sweepExpired,
+      {},
+    );
+    expect(deleted).toBeGreaterThanOrEqual(1);
+    const stillThere = await t.run(async (ctx) => ctx.db.get(orphanId));
+    expect(stillThere).toBeNull();
+  });
+});

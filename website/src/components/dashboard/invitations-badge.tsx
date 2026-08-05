@@ -31,6 +31,12 @@ export function InvitationsBadge() {
     api.organizationInvitations.listMine,
     isAuthenticated ? { now } : "skip",
   );
+  // Wait until BOTH queries resolve before deciding the count.
+  // Otherwise the badge flickers "1 → 2" when the two queries
+  // arrive on separate frames. Review fix #20.
+  if (isAuthenticated && (workspaceInvites === undefined || orgInvites === undefined)) {
+    return null;
+  }
   const count = (workspaceInvites?.length ?? 0) + (orgInvites?.length ?? 0);
   if (count === 0) return null;
   const badgeLabel = count >= 99 ? "99+" : String(count);

@@ -7,6 +7,7 @@ import {
   type MutationCtx,
   type QueryCtx,
 } from "./_generated/server";
+import { noAccountError } from "./shared/errors";
 import { assertSeatAvailable } from "./workspaceBilling";
 
 /**
@@ -500,12 +501,10 @@ export const inviteByEmail = mutation({
     const users = await ctx.db.query("users").take(10_000);
     const target = users.find((u) => u.email?.toLowerCase() === normalized);
     if (!target) {
-      // Prefixed with `ERR_NO_ACCOUNT:` so the client can decide to
-      // fall back to the pending-invitation flow without matching on
-      // the human copy (which is a translator's problem to change).
-      throw new Error(
-        "ERR_NO_ACCOUNT: No account with that email. They need to sign up first.",
-      );
+      // Clients that want pending-invite behaviour catch the
+      // ERR_NO_ACCOUNT: prefix from `noAccountError` and fall back
+      // to `workspaceInvitations.invite`.
+      throw noAccountError();
     }
     // If they're already a member, patch their role instead of
     // inserting a duplicate — preserves the "no duplicate membership"
