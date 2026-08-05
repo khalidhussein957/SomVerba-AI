@@ -1006,15 +1006,35 @@ shipped and the remaining institutional-tier scope.
       stat cards + per-assignment progress table.
 - [x] 3 new tests: faculty+ gating, aggregate totals, overdue flag.
 
-### Still deferred (needs its own batch — order roughly by dependency)
+### Phase 9.3.4 — Pending org invitations (COMPLETE)
 
-- [ ] Real-time presence — remote caret + selection highlights. Blocked
-      on Phase 11 (Yjs sync layer).
+- [x] `organizationInvitations` schema mirroring Phase 9.1's
+      workspace version — same TTL, upsert-on-(orgId, email),
+      by_expiresAt sweep index.
+- [x] `convex/organizationInvitations.ts` — invite (upserts, org
+      admin only), revoke, listMine (invitee), listForOrganization
+      (admin), accept (validates email, checks org still exists,
+      bumps memberCount), decline (silent on mismatch),
+      sweepExpired internal mutation.
+- [x] `convex/crons.ts` wires the nightly sweep (staggered 15
+      minutes after the workspace sweep).
+- [x] `deleteOrganization` cascade-sweeps pending invitations so
+      invitees don't see dead-org invites in listMine.
+- [x] `/dashboard/organization` invite form falls back from
+      direct-add to pending-invite when `ERR_NO_ACCOUNT`, mirroring
+      the workspace settings flow. Pending Invitations panel shows
+      the queue with per-row revoke.
+- [x] `/dashboard/invitations` page + header MailPlus badge now
+      surface BOTH workspace and organization invitations.
+- [x] 7 new tests — 212/212 project-wide.
+
+### Still deferred (needs Phase 11 or a follow-on batch)
+
+- [ ] Real-time presence — remote caret + selection highlights.
+      Blocked on Phase 11 (Yjs sync layer).
 - [ ] Real-time collaboration — see Phase 11.
 - [ ] Cross-org anonymized benchmarks (opt-in). Nice-to-have on
       top of institutional analytics.
-- [ ] Pending-invite fallback for org / assignment invitations
-      (workspaceInvitations pattern applied to organizations).
 
 ## Phase 10: Advanced Intelligence
 

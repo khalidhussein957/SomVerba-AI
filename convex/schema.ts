@@ -314,6 +314,29 @@ export default defineSchema({
     .index("by_user", ["userId"])
     .index("by_organization_and_user", ["organizationId", "userId"]),
 
+  // Pending organization invitations (Phase 9.3.4) — mirrors the
+  // Phase 9.1 `workspaceInvitations` shape. Admins invite by email;
+  // if the email has no account yet, a pending row lands here and
+  // the invitee accepts it after signing up. Sweep on TTL via the
+  // daily cron in `convex/crons.ts`.
+  organizationInvitations: defineTable({
+    organizationId: v.id("organizations"),
+    email: v.string(),
+    role: v.union(
+      v.literal("student"),
+      v.literal("faculty"),
+      v.literal("supervisor"),
+      v.literal("orgAdmin"),
+    ),
+    invitedBy: v.id("users"),
+    createdAt: v.number(),
+    expiresAt: v.number(),
+  })
+    .index("by_organization", ["organizationId"])
+    .index("by_email", ["email"])
+    .index("by_organization_and_email", ["organizationId", "email"])
+    .index("by_expiresAt", ["expiresAt"]),
+
   // Classroom-style assignment (Phase 9.3.2). One row per assignment
   // a faculty member creates inside an org. Students get their own
   // child workspace (recorded in `studentAssignments`) copied from

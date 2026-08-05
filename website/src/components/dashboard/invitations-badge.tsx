@@ -23,11 +23,15 @@ import { cn } from "@/lib/utils";
 export function InvitationsBadge() {
   const { isAuthenticated } = useConvexAuth();
   const now = useNow();
-  const invites = useQuery(
+  const workspaceInvites = useQuery(
     api.workspaceInvitations.listMine,
     isAuthenticated ? { now } : "skip",
   );
-  const count = invites?.length ?? 0;
+  const orgInvites = useQuery(
+    api.organizationInvitations.listMine,
+    isAuthenticated ? { now } : "skip",
+  );
+  const count = (workspaceInvites?.length ?? 0) + (orgInvites?.length ?? 0);
   if (count === 0) return null;
   const badgeLabel = count >= 99 ? "99+" : String(count);
   return (

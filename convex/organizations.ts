@@ -585,6 +585,15 @@ export const deleteOrganization = mutation({
       )
       .take(500);
     for (const m of members) await ctx.db.delete(m._id);
+    // Sweep any pending invitations so they don't linger in
+    // invitees' inboxes pointing at a dead org (Phase 9.3.4).
+    const invites = await ctx.db
+      .query("organizationInvitations")
+      .withIndex("by_organization", (q) =>
+        q.eq("organizationId", organizationId),
+      )
+      .take(500);
+    for (const inv of invites) await ctx.db.delete(inv._id);
     await ctx.db.delete(organizationId);
     return null;
   },

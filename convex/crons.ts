@@ -21,4 +21,12 @@ crons.daily(
   internal.workspaceInvitations.sweepExpired,
 );
 
+// Same sweep for organization invitations (Phase 9.3.4). Staggered
+// by 15 minutes so both crons don't share a wake window.
+crons.daily(
+  "sweep expired organization invitations",
+  { hourUTC: 3, minuteUTC: 15 },
+  internal.organizationInvitations.sweepExpired,
+);
+
 export default crons;
