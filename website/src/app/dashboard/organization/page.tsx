@@ -24,6 +24,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useNow } from "@/hooks/use-now";
 import { cn } from "@/lib/utils";
+import { useUIStore } from "@/stores/ui";
 
 /**
  * Organization admin surface (Phase 9.3.1). Lists the orgs the
@@ -63,21 +64,32 @@ export default function OrganizationPage() {
   const createOrganization = useMutation(
     api.organizations.createOrganization,
   );
-  const [selectedId, setSelectedId] = useState<Id<"organizations"> | null>(
-    null,
-  );
+  // Persisted active org id (Phase 9.3.4 review fix #16) — the
+  // invitations page sets this on accept so a freshly-joined org
+  // wins over whichever one was previously cached in localStorage.
+  const activeOrgIdFromStore = useUIStore((s) => s.activeOrganizationId);
+  const setActiveOrgId = useUIStore((s) => s.setActiveOrganizationId);
   const [showCreate, setShowCreate] = useState(false);
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState("");
   const [slug, setSlug] = useState("");
   const [emailDomain, setEmailDomain] = useState("");
 
-  // Default the selection to the first org once loaded so a
-  // returning admin lands on their org without an extra click.
-  const activeId =
-    selectedId ??
-    (organizations && organizations.length > 0 ? organizations[0]._id : null);
+  // Prefer the store selection when it still resolves to a real
+  // membership; fall back to the first org otherwise. Do NOT read
+  // Zustand as source of truth for `active` — the current session's
+  // active id may point at an org the user has since left.
+  const storedIsValid =
+    activeOrgIdFromStore !== null &&
+    organizations !== undefined &&
+    organizations.some((o) => o._id === activeOrgIdFromStore);
+  const activeId = storedIsValid
+    ? activeOrgIdFromStore
+    : organizations && organizations.length > 0
+      ? organizations[0]._id
+      : null;
   const active = organizations?.find((o) => o._id === activeId) ?? null;
+  const setSelectedId = (id: Id<"organizations">) => setActiveOrgId(id);
 
   const onCreate = async () => {
     const trimmed = name.trim();
@@ -227,6 +239,15 @@ function OrganizationDetail({ organization }: { organization: Organization }) {
     canBrowseWorkspaces ? { organizationId: organization._id } : "skip",
   );
   const inviteMember = useMutation(api.organizations.inviteMember);
+  // Phase 9.3.4: pending-invitation fallback when the target email
+  // has no SomVerba account yet — mirrors the workspace flow.
+  const invitePending = useMutation(api.organizationInvitations.invite);
+  const revokeInvitation = useMutation(api.organizationInvitations.revoke);
+  const now = useNow();
+  const pendingInvites = useQuery(
+    api.organizationInvitations.listForOrganization,
+    isAdmin ? { organizationId: organization._id, now } : "skip",
+  );
   const setMemberRole = useMutation(api.organizations.setMemberRole);
   const removeMember = useMutation(api.organizations.removeMember);
   const updateOrganization = useMutation(
@@ -249,23 +270,51 @@ function OrganizationDetail({ organization }: { organization: Organization }) {
     }
     setInviting(true);
     try {
-      const res = await inviteMember({
-        organizationId: organization._id,
-        email: trimmed,
-        role: inviteRole,
-      });
-      toast.success(res.updated ? "Role updated." : `Invited ${trimmed}.`);
+      // Phase 9.3.4: try direct-add first (existing account). If the
+      // target has no account yet, fall back to a pending invitation
+      // they can accept after signing up — mirrors the workspace
+      // settings flow. Match on the stable ERR_NO_ACCOUNT: prefix so
+      // human copy changes can't break the fallback.
+      try {
+        const res = await inviteMember({
+          organizationId: organization._id,
+          email: trimmed,
+          role: inviteRole,
+        });
+        toast.success(res.updated ? "Role updated." : `Added ${trimmed}.`);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (msg.includes("ERR_NO_ACCOUNT")) {
+          await invitePending({
+            organizationId: organization._id,
+            email: trimmed,
+            role: inviteRole,
+          });
+          toast.success(
+            `Invitation sent to ${trimmed} — they'll see it after signing up.`,
+          );
+        } else {
+          throw err;
+        }
+      }
       setInviteEmail("");
     } catch (err) {
-      // Strip the ERR_NO_ACCOUNT: prefix the server emits so users
-      // don't see the raw error code in their toast. Review fix #21.
-      let msg = err instanceof Error ? err.message : "Invite failed.";
-      if (msg.startsWith("ERR_NO_ACCOUNT:")) {
-        msg = msg.slice("ERR_NO_ACCOUNT:".length).trim();
-      }
-      toast.error(msg);
+      toast.error(err instanceof Error ? err.message : "Invite failed.");
     } finally {
       setInviting(false);
+    }
+  };
+
+  const onRevokeInvite = async (
+    invitationId: Id<"organizationInvitations">,
+    email: string,
+  ) => {
+    if (!window.confirm(`Revoke pending invitation to ${email}?`)) return;
+    try {
+      await revokeInvitation({ invitationId });
+      toast.success("Invitation revoked.");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Revoke failed.");
     }
   };
 
@@ -386,9 +435,11 @@ function OrganizationDetail({ organization }: { organization: Organization }) {
         <div className="rounded-2xl border border-border bg-card p-5">
           <p className="text-sm font-semibold">Invite members</p>
           <p className="mt-1 text-xs text-muted-foreground">
-            The user must have a SomVerba account already. Roles: student
-            (owns workspaces), faculty (creates them), supervisor
-            (read-only across the org), org admin (full control).
+            Members with a SomVerba account are added instantly. New
+            emails get a pending invitation they can accept after
+            signing up (valid for 30 days). Roles: student (owns
+            workspaces), faculty (creates them), supervisor (read-only
+            across the org), org admin (full control).
           </p>
           <div className="mt-4 grid gap-3 sm:grid-cols-[1fr_auto_auto]">
             <Input
@@ -417,6 +468,61 @@ function OrganizationDetail({ organization }: { organization: Organization }) {
               Invite
             </Button>
           </div>
+        </div>
+      )}
+
+      {isAdmin && pendingInvites === undefined && (
+        <div
+          aria-busy
+          className="flex items-center gap-2 rounded-2xl border border-border bg-card p-5 text-sm text-muted-foreground"
+        >
+          <Loader2 className="size-4 animate-spin" /> Loading pending
+          invitations…
+        </div>
+      )}
+      {isAdmin && pendingInvites && pendingInvites.length > 0 && (
+        <div className="rounded-2xl border border-border bg-card p-5">
+          <p className="text-sm font-semibold">Pending invitations</p>
+          <p className="mt-1 text-xs text-muted-foreground">
+            {pendingInvites.length} invitation
+            {pendingInvites.length === 1 ? "" : "s"} awaiting the
+            invitee to sign up and accept.
+          </p>
+          <ul className="mt-3 grid gap-2">
+            {pendingInvites.map((inv) => {
+              const expiresIn = Math.max(
+                0,
+                Math.round(
+                  (inv.expiresAt - now) / (24 * 60 * 60 * 1000),
+                ),
+              );
+              return (
+                <li
+                  key={inv._id}
+                  className="flex items-center gap-3 rounded-md border border-border bg-background px-3 py-2"
+                >
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-medium">
+                      {inv.email}
+                    </p>
+                    <p className="text-[11px] text-muted-foreground">
+                      {ROLE_LABEL[inv.role]} · expires in {expiresIn} day
+                      {expiresIn === 1 ? "" : "s"}
+                      {inv.invitedByName ? ` · from ${inv.invitedByName}` : ""}
+                    </p>
+                  </div>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => void onRevokeInvite(inv._id, inv.email)}
+                    className="text-destructive hover:bg-destructive/10"
+                  >
+                    Revoke
+                  </Button>
+                </li>
+              );
+            })}
+          </ul>
         </div>
       )}
 

@@ -8,6 +8,7 @@ import {
   type QueryCtx,
 } from "./_generated/server";
 import { getOrgMembership, requireOrgRole } from "./organizations";
+import { noAccountError } from "./shared/errors";
 
 /**
  * Classroom assignments — Phase 9.3.2. A faculty member creates an
@@ -278,11 +279,7 @@ export const addStudent = mutation({
       .query("users")
       .withIndex("email", (q) => q.eq("email", normalized))
       .first();
-    if (student === null) {
-      throw new Error(
-        "ERR_NO_ACCOUNT: No account with that email. They need to sign up first.",
-      );
-    }
+    if (student === null) throw noAccountError();
     const existing = await ctx.db
       .query("studentAssignments")
       .withIndex("by_assignment_and_student", (q) =>
