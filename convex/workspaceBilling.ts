@@ -82,12 +82,10 @@ export const forWorkspace = query({
   handler: async (ctx, { workspaceId }) => {
     // Viewers + editors can see the plan + seat usage (drives the
     // seat-limit banner in Members). Only admins can act on it.
-    const { membership } = await requireWorkspaceRole(
-      ctx,
-      workspaceId,
-      "viewer",
-    );
-    const isAdmin = membership.role === "admin";
+    // Phase 9.3.2: `role` may be derived from org membership rather
+    // than a direct workspaceMembers row.
+    const { role } = await requireWorkspaceRole(ctx, workspaceId, "viewer");
+    const isAdmin = role === "admin";
     const sub = await getWorkspaceSubscription(ctx, workspaceId);
     const planKey = sub?.planKey ?? "free";
     const plan = await ctx.db
