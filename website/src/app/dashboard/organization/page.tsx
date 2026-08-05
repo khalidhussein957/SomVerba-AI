@@ -6,16 +6,23 @@ import type { FunctionReturnType } from "convex/server";
 import { useMutation, useQuery } from "convex/react";
 import {
   Building2,
+  Calendar,
+  ChartBar,
+  ClipboardList,
+  ExternalLink,
   Loader2,
   Plus,
   Save,
+  Trash2,
   UserMinus,
   UserPlus,
 } from "lucide-react";
+import Link from "next/link";
 import { useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { useNow } from "@/hooks/use-now";
 import { cn } from "@/lib/utils";
 
 /**
@@ -537,8 +544,617 @@ function OrganizationDetail({ organization }: { organization: Organization }) {
           )}
         </div>
       )}
+
+      {canBrowseWorkspaces && (
+        <AssignmentsSection organizationId={organization._id} />
+      )}
+
+      {canBrowseWorkspaces && (
+        <AnalyticsSection organizationId={organization._id} />
+      )}
+
+      <StudentAssignmentsPanel organizationId={organization._id} />
     </div>
   );
+}
+
+function AssignmentsSection({
+  organizationId,
+}: {
+  organizationId: Id<"organizations">;
+}) {
+  const assignments = useQuery(api.assignments.listForOrganization, {
+    organizationId,
+  });
+  const myDocs = useQuery(api.documents.list, {});
+  const createAssignment = useMutation(api.assignments.createAssignment);
+  const deleteAssignment = useMutation(api.assignments.deleteAssignment);
+  const [showCreate, setShowCreate] = useState(false);
+  const [title, setTitle] = useState("");
+  const [description, setDescription] = useState("");
+  const [dueDate, setDueDate] = useState("");
+  const [templateDocId, setTemplateDocId] = useState<string>("");
+  const [creating, setCreating] = useState(false);
+
+  const onCreate = async () => {
+    const trimmed = title.trim();
+    if (trimmed.length === 0) {
+      toast.error("Title required.");
+      return;
+    }
+    setCreating(true);
+    try {
+      const parsedDue =
+        dueDate.length > 0 ? new Date(dueDate).getTime() : undefined;
+      await createAssignment({
+        organizationId,
+        title: trimmed,
+        description:
+          description.trim().length > 0 ? description.trim() : undefined,
+        dueDate:
+          parsedDue !== undefined && Number.isFinite(parsedDue)
+            ? parsedDue
+            : undefined,
+        templateDocumentId:
+          templateDocId.length > 0
+            ? (templateDocId as Id<"documents">)
+            : undefined,
+      });
+      setTitle("");
+      setDescription("");
+      setDueDate("");
+      setTemplateDocId("");
+      setShowCreate(false);
+      toast.success("Assignment created.");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Create failed.");
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  const onDelete = async (
+    assignmentId: Id<"assignments">,
+    displayTitle: string,
+  ) => {
+    if (
+      !window.confirm(
+        `Delete “${displayTitle}”? Student workspaces will be preserved.`,
+      )
+    )
+      return;
+    try {
+      await deleteAssignment({ assignmentId });
+      toast.success("Assignment deleted.");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Delete failed.");
+    }
+  };
+
+  return (
+    <section className="rounded-2xl border border-border bg-card">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-5 py-3">
+        <div className="flex items-center gap-2">
+          <ClipboardList className="size-4 text-primary" />
+          <p className="text-sm font-semibold">Assignments</p>
+        </div>
+        <Button size="sm" onClick={() => setShowCreate((v) => !v)}>
+          <Plus className="size-4" />
+          {showCreate ? "Cancel" : "New assignment"}
+        </Button>
+      </div>
+      {showCreate && (
+        <div className="grid gap-3 border-b border-border p-5">
+          <Input
+            placeholder="Title (e.g. Essay 1)"
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+          />
+          <label className="grid gap-1 text-xs">
+            <span className="text-muted-foreground">
+              Description / instructions (optional, max 2000 chars)
+            </span>
+            <textarea
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              maxLength={2000}
+              rows={3}
+              placeholder="Prompt, rubric notes, etc."
+              className="rounded-md border border-input bg-background px-3 py-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/40"
+            />
+          </label>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="grid gap-1 text-xs">
+              <span className="text-muted-foreground">
+                Due date (optional, your local time)
+              </span>
+              <Input
+                type="datetime-local"
+                value={dueDate}
+                onChange={(e) => setDueDate(e.target.value)}
+              />
+            </label>
+            <label className="grid gap-1 text-xs">
+              <span className="text-muted-foreground">
+                Template document (optional)
+              </span>
+              <select
+                value={templateDocId}
+                onChange={(e) => setTemplateDocId(e.target.value)}
+                className="h-10 rounded-md border border-input bg-background px-3 text-sm"
+              >
+                <option value="">(none — start blank)</option>
+                {myDocs?.map((d) => (
+                  <option key={d._id} value={d._id}>
+                    {d.title || "Untitled"}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+          <div>
+            <Button onClick={() => void onCreate()} disabled={creating}>
+              {creating ? (
+                <Loader2 className="size-4 animate-spin" />
+              ) : (
+                <Plus className="size-4" />
+              )}
+              Create
+            </Button>
+          </div>
+        </div>
+      )}
+      {assignments === undefined ? (
+        <div
+          aria-busy
+          className="flex items-center gap-2 p-6 text-sm text-muted-foreground"
+        >
+          <Loader2 className="size-4 animate-spin" /> Loading assignments…
+        </div>
+      ) : assignments.length === 0 ? (
+        <p className="p-6 text-center text-xs italic text-muted-foreground">
+          No assignments yet. Create one to auto-provision student
+          workspaces from an optional template document.
+        </p>
+      ) : (
+        <ul className="divide-y divide-border">
+          {assignments.map((a) => (
+            <AssignmentRow
+              key={a._id}
+              assignment={a}
+              onDelete={() => void onDelete(a._id, a.title)}
+            />
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+function AssignmentRow({
+  assignment,
+  onDelete,
+}: {
+  assignment: {
+    _id: Id<"assignments">;
+    title: string;
+    ownerName: string | null;
+    dueDate?: number;
+    studentCount: number;
+  };
+  onDelete: () => void;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const addStudent = useMutation(api.assignments.addStudent);
+  const removeStudent = useMutation(api.assignments.removeStudent);
+  const students = useQuery(
+    api.assignments.listStudentsForAssignment,
+    expanded ? { assignmentId: assignment._id } : "skip",
+  );
+  const [studentEmail, setStudentEmail] = useState("");
+  const [adding, setAdding] = useState(false);
+  const now = useNow();
+
+  const onAdd = async () => {
+    const trimmed = studentEmail.trim();
+    if (trimmed.length === 0) return;
+    setAdding(true);
+    try {
+      await addStudent({ assignmentId: assignment._id, email: trimmed });
+      setStudentEmail("");
+      toast.success("Student added.");
+    } catch (err) {
+      let msg = err instanceof Error ? err.message : "Add failed.";
+      if (msg.startsWith("ERR_NO_ACCOUNT:")) {
+        msg = msg.slice("ERR_NO_ACCOUNT:".length).trim();
+      }
+      toast.error(msg);
+    } finally {
+      setAdding(false);
+    }
+  };
+
+  const overdue =
+    assignment.dueDate !== undefined && assignment.dueDate < now;
+
+  // Stable per-row remove handler — avoids a fresh async IIFE per
+  // render for every student in the roster (review fix P1 #21 /
+  // duplicate of the same anti-pattern flagged in 9.3.1).
+  const onRemoveStudent = async (
+    studentAssignmentId: Id<"studentAssignments">,
+    displayLabel: string,
+  ) => {
+    if (
+      !window.confirm(
+        `Remove ${displayLabel} from the assignment? Their workspace will be preserved.`,
+      )
+    )
+      return;
+    try {
+      await removeStudent({ studentAssignmentId });
+      toast.success("Removed.");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed.");
+    }
+  };
+
+  const rosterId = `assignment-${assignment._id}-roster`;
+  return (
+    <li className="px-5 py-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <button
+          type="button"
+          onClick={() => setExpanded((v) => !v)}
+          aria-expanded={expanded}
+          aria-controls={rosterId}
+          className="min-w-0 flex-1 text-left"
+        >
+          <p className="truncate text-sm font-medium">{assignment.title}</p>
+          <p className="mt-0.5 truncate text-xs text-muted-foreground">
+            {assignment.ownerName ? `by ${assignment.ownerName} · ` : ""}
+            {assignment.studentCount} student
+            {assignment.studentCount === 1 ? "" : "s"}
+            {assignment.dueDate !== undefined && (
+              <>
+                {" · "}
+                <span className={overdue ? "text-destructive" : ""}>
+                  <Calendar className="mr-1 inline size-3" />
+                  Due {formatDueDate(assignment.dueDate)}
+                </span>
+              </>
+            )}
+          </p>
+        </button>
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          aria-label="Delete assignment"
+          onClick={onDelete}
+          className="text-destructive hover:bg-destructive/10"
+        >
+          <Trash2 className="size-4" />
+        </Button>
+      </div>
+      {expanded && (
+        <div
+          id={rosterId}
+          className="mt-3 rounded-md border border-border bg-background p-3"
+        >
+          <div className="flex flex-wrap gap-2">
+            <Input
+              type="email"
+              placeholder="student@example.com"
+              value={studentEmail}
+              onChange={(e) => setStudentEmail(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") void onAdd();
+              }}
+              className="flex-1 min-w-0"
+            />
+            <Button
+              size="sm"
+              onClick={() => void onAdd()}
+              disabled={adding}
+            >
+              {adding && <Loader2 className="size-4 animate-spin" />}
+              <UserPlus className="size-4" />
+              Add student
+            </Button>
+          </div>
+          {students === undefined ? (
+            <p className="mt-3 text-xs text-muted-foreground">Loading…</p>
+          ) : students.length === 0 ? (
+            <p className="mt-3 text-xs italic text-muted-foreground">
+              No students on this assignment yet.
+            </p>
+          ) : (
+            <ul className="mt-3 divide-y divide-border">
+              {students.map((s) => (
+                <li
+                  key={s._id}
+                  className="flex items-center justify-between gap-3 py-2 text-sm"
+                >
+                  <div className="min-w-0">
+                    <p className="truncate font-medium">
+                      {s.studentName ?? s.studentEmail ?? "Unnamed"}
+                    </p>
+                    <p className="truncate text-[11px] text-muted-foreground">
+                      Status: {s.status}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-1">
+                    <Link
+                      href={
+                        s.documentId
+                          ? `/dashboard/documents/${s.documentId}`
+                          : `/dashboard/workspace`
+                      }
+                      className="inline-flex items-center gap-1 text-xs text-primary hover:underline"
+                    >
+                      Open <ExternalLink className="size-3" />
+                    </Link>
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      aria-label="Remove from assignment"
+                      onClick={() =>
+                        void onRemoveStudent(
+                          s._id,
+                          s.studentEmail ?? s.studentName ?? "this student",
+                        )
+                      }
+                      className="text-destructive hover:bg-destructive/10"
+                    >
+                      <UserMinus className="size-4" />
+                    </Button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+    </li>
+  );
+}
+
+function AnalyticsSection({
+  organizationId,
+}: {
+  organizationId: Id<"organizations">;
+}) {
+  // Widen the tick to 5 minutes: the query aggregates up to 100k
+  // rows per org so refetching every minute would sustain a lot of
+  // read load. Review fix P1 #30.
+  const now = useNow(5 * 60_000);
+  const data = useQuery(api.institutionalAnalytics.forOrganization, {
+    organizationId,
+    now,
+  });
+
+  return (
+    <section className="rounded-2xl border border-border bg-card">
+      <div className="flex items-center gap-2 border-b border-border px-5 py-3">
+        <ChartBar className="size-4 text-primary" />
+        <p className="text-sm font-semibold">
+          Institutional analytics
+          {data ? ` · ${data.monthKey}` : ""}
+        </p>
+      </div>
+      {data === undefined ? (
+        <div
+          aria-busy
+          className="flex items-center gap-2 p-6 text-sm text-muted-foreground"
+        >
+          <Loader2 className="size-4 animate-spin" /> Aggregating…
+        </div>
+      ) : (
+        <div className="grid gap-4 p-5">
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <StatCard label="Workspaces" value={data.workspaceCount} />
+            <StatCard label="Members" value={data.memberCount} />
+            <StatCard label="Docs (this month)" value={data.totals.docsAuthored} />
+            <StatCard label="AI reqs" value={data.totals.aiRequests} />
+          </div>
+          {data.assignments.length === 0 &&
+          data.perMember.length === 0 ? (
+            <p className="rounded-md border border-dashed border-border p-4 text-center text-xs italic text-muted-foreground">
+              No activity to summarize yet.
+            </p>
+          ) : (
+            <>
+              {data.assignments.length > 0 && (
+                <div className="overflow-x-auto rounded-md border border-border">
+                  <table className="w-full text-sm">
+                    <caption className="sr-only">
+                      Assignment progress
+                    </caption>
+                    <thead>
+                      <tr className="border-b border-border text-[11px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
+                        <th scope="col" className="px-3 py-2 text-left">
+                          Assignment
+                        </th>
+                        <th scope="col" className="px-3 py-2 text-right">
+                          Students
+                        </th>
+                        <th
+                          scope="col"
+                          className="px-3 py-2 text-right"
+                          title="Includes graded"
+                        >
+                          Submitted*
+                        </th>
+                        <th scope="col" className="px-3 py-2 text-right">
+                          Graded
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-border">
+                      {data.assignments.map((a) => (
+                        <tr key={a._id}>
+                          <td className="px-3 py-2">
+                            <p className="truncate font-medium">{a.title}</p>
+                            {a.ownerName && (
+                              <p className="truncate text-[11px] text-muted-foreground">
+                                by {a.ownerName}
+                                {a.overdue ? " · overdue" : ""}
+                              </p>
+                            )}
+                          </td>
+                          <td className="px-3 py-2 text-right tabular-nums">
+                            {a.studentCount}
+                          </td>
+                          <td className="px-3 py-2 text-right tabular-nums">
+                            {a.submittedCount}
+                          </td>
+                          <td className="px-3 py-2 text-right tabular-nums">
+                            {a.gradedCount}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                  <p className="px-3 pb-2 pt-1 text-[10px] text-muted-foreground">
+                    *Submitted count includes graded work.
+                  </p>
+                </div>
+              )}
+              {data.perMember.length > 0 && (
+                <div className="overflow-x-auto rounded-md border border-border">
+                  <table className="w-full text-sm">
+                    <caption className="sr-only">
+                      Activity by member this month
+                    </caption>
+                    <thead>
+                      <tr className="border-b border-border text-[11px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
+                        <th scope="col" className="px-3 py-2 text-left">
+                          Member
+                        </th>
+                        <th scope="col" className="px-3 py-2 text-right">
+                          Docs
+                        </th>
+                        <th scope="col" className="px-3 py-2 text-right">
+                          AI
+                        </th>
+                        <th scope="col" className="px-3 py-2 text-right">
+                          Comments
+                        </th>
+                        <th scope="col" className="px-3 py-2 text-right">
+                          Mentions
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-border">
+                      {data.perMember.map((m) => (
+                        <tr key={m.userId}>
+                          <td className="px-3 py-2">
+                            <p className="truncate font-medium">
+                              {m.name ?? m.email ?? "Unnamed"}
+                            </p>
+                          </td>
+                          <td className="px-3 py-2 text-right tabular-nums">
+                            {m.docsAuthored}
+                          </td>
+                          <td className="px-3 py-2 text-right tabular-nums">
+                            {m.aiRequests}
+                          </td>
+                          <td className="px-3 py-2 text-right tabular-nums">
+                            {m.commentsPosted}
+                          </td>
+                          <td className="px-3 py-2 text-right tabular-nums">
+                            {m.mentionsReceived}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
+
+/**
+ * Panel that shows the caller's own assigned work, scoped to the
+ * currently-selected organization so a student in multiple orgs
+ * doesn't see mixed assignments in one panel. Review fix P1 #22.
+ */
+function StudentAssignmentsPanel({
+  organizationId,
+}: {
+  organizationId: Id<"organizations">;
+}) {
+  const mine = useQuery(api.assignments.listMine, { organizationId });
+  const updateStatus = useMutation(api.assignments.updateStatus);
+  if (mine === undefined || mine.length === 0) return null;
+  const onSubmit = async (id: Id<"studentAssignments">) => {
+    try {
+      await updateStatus({ studentAssignmentId: id, status: "submitted" });
+      toast.success("Submitted.");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed.");
+    }
+  };
+  return (
+    <section className="rounded-2xl border border-border bg-card">
+      <div className="border-b border-border px-5 py-3">
+        <p className="text-sm font-semibold">Your assignments</p>
+        <p className="text-xs text-muted-foreground">
+          {mine.length}{" "}
+          {mine.length === 1 ? "assignment" : "assignments"} in flight
+        </p>
+      </div>
+      <ul className="divide-y divide-border">
+        {mine.map((a) => (
+          <li
+            key={a._id}
+            className="flex items-center justify-between gap-3 px-5 py-3"
+          >
+            <div className="min-w-0">
+              <p className="truncate text-sm font-medium">{a.title}</p>
+              <p className="truncate text-[11px] text-muted-foreground">
+                Status: {a.status}
+                {a.dueDate ? ` · due ${formatDueDate(a.dueDate)}` : ""}
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <Link
+                href={
+                  a.documentId
+                    ? `/dashboard/documents/${a.documentId}`
+                    : `/dashboard/workspace`
+                }
+                className="inline-flex items-center gap-1 text-xs text-primary hover:underline"
+              >
+                Open <ExternalLink className="size-3" />
+              </Link>
+              {a.status !== "submitted" && a.status !== "graded" && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => void onSubmit(a._id)}
+                >
+                  Submit
+                </Button>
+              )}
+            </div>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function formatDueDate(ts: number): string {
+  return new Date(ts).toLocaleDateString(undefined, {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  });
 }
 
 function StatCard({ label, value }: { label: string; value: string | number }) {

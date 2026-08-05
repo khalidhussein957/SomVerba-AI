@@ -966,30 +966,55 @@ shipped and the remaining institutional-tier scope.
 - [x] 11 new convex-test cases: create/last-admin/slug/invite
       flows + workspace attach/detach permissions.
 
-### Phase 9.3.2 (later) — Assignment workspaces
+### Phase 9.3.2 — Assignment workspaces (COMPLETE)
 
-- [ ] `assignments` table — one row per class assignment with a
-      template document + due date.
-- [ ] Auto-provision a child workspace per student roster row when
-      an assignment is opened.
-- [ ] Faculty read-only access to every student workspace under
-      an assignment they own.
-- [ ] `resolveEffectiveWorkspaceRole` — compose org-membership
-      with workspace-membership so a supervisor gains access to
-      every child workspace without an explicit row per workspace.
+- [x] `assignments` + `studentAssignments` schema tables with
+      by_organization / by_assignment / by_student / by_workspace
+      indexes for the roster + child-workspace joins.
+- [x] `convex/assignments.ts` — createAssignment, listForOrganization,
+      listMine (student view), listStudentsForAssignment, addStudent
+      (auto-provisions child workspace + clones template document,
+      auto-adds student to org if missing, idempotent per pair),
+      removeStudent, updateStatus (student flips assigned →
+      in-progress → submitted; owner grades), deleteAssignment
+      (sweeps linkages, preserves student workspaces).
+- [x] `resolveEffectiveWorkspaceRole` in workspaces.ts — composes
+      direct `workspaceMembers` with the org-role fallback.
+      Mapping: orgAdmin → admin, supervisor → viewer, faculty →
+      editor, student → no implicit access. `requireWorkspaceRole`
+      now returns `{ userId, role, membership: … | null }`.
+- [x] `documents.get` reads via the effective resolver so faculty
+      / supervisors / orgAdmins get access to student workspaces
+      attached to their org.
+- [x] UI: assignments section + expandable roster on
+      `/dashboard/organization`, plus a "Your assignments" panel
+      for students with submit-button and deep-link into the
+      cloned document.
+- [x] 10 new tests: create + validation, addStudent flow +
+      idempotency + template-copy, effective-role composition for
+      faculty / supervisor / student isolation, submit + grade
+      status guards.
 
-### Phase 9.3.3 (later) — Institutional analytics
+### Phase 9.3.3 — Institutional analytics (COMPLETE)
 
-- [ ] Aggregate rollup of `teamAnalytics` across every child
-      workspace of an org.
-- [ ] Faculty-facing dashboard with per-assignment progress.
-- [ ] Cross-org anonymized benchmarks (opt-in).
+- [x] `institutionalAnalytics.forOrganization` query — faculty+
+      scope, aggregates docs / AI requests / comments / mentions
+      across every workspace attached to the org, and returns a
+      per-assignment progress table (students, submitted, graded,
+      overdue). Client passes `now` per Convex guidelines.
+- [x] UI: "Institutional analytics" section on the org page with
+      stat cards + per-assignment progress table.
+- [x] 3 new tests: faculty+ gating, aggregate totals, overdue flag.
 
 ### Still deferred (needs its own batch — order roughly by dependency)
 
 - [ ] Real-time presence — remote caret + selection highlights. Blocked
       on Phase 11 (Yjs sync layer).
 - [ ] Real-time collaboration — see Phase 11.
+- [ ] Cross-org anonymized benchmarks (opt-in). Nice-to-have on
+      top of institutional analytics.
+- [ ] Pending-invite fallback for org / assignment invitations
+      (workspaceInvitations pattern applied to organizations).
 
 ## Phase 10: Advanced Intelligence
 
