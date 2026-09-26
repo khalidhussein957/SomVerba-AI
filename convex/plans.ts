@@ -165,6 +165,7 @@ const planShape = v.object({
   smallThresholdChars: v.number(),
   smallModel: v.string(),
   largeModel: v.string(),
+  featureModels: v.optional(v.record(v.string(), v.string())),
   allowedIntents: v.array(v.string()),
   maxDocuments: v.optional(v.number()),
   maxFileStorageMb: v.optional(v.number()),

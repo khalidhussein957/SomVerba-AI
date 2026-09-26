@@ -2,7 +2,7 @@
 import { convexTest } from "convex-test";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import rateLimiterSchema from "../node_modules/@convex-dev/rate-limiter/src/component/schema";
-import { api } from "./_generated/api";
+import { api, internal } from "./_generated/api";
 import schema from "./schema";
 
 const appModules = import.meta.glob("./**/*.ts");
@@ -101,5 +101,57 @@ describe("admin gate on privileged endpoints", () => {
         planKey: "pro",
       }),
     ).rejects.toThrow(/Not authorized/);
+  });
+});
+
+describe("per-feature models", () => {
+  async function bossWithFreePlan(t: ReturnType<typeof setupTest>) {
+    const boss = await t.run(async (ctx) =>
+      ctx.db.insert("users", { email: "boss@example.com" }),
+    );
+    const asBoss = t.withIdentity({ subject: boss, issuer: "test" });
+    await asBoss.mutation(api.admin.seedPlans, {});
+    const free = await t.run(async (ctx) =>
+      ctx.db
+        .query("plans")
+        .withIndex("by_key", (q) => q.eq("key", "free"))
+        .unique(),
+    );
+    return { boss, asBoss, free: free! };
+  }
+
+  test("the quota gate uses the feature's model, else the tier model", async () => {
+    const t = setupTest();
+    const { boss, asBoss, free } = await bossWithFreePlan(t);
+    await asBoss.mutation(api.admin.updatePlan, {
+      planId: free._id,
+      patch: { featureModels: { grammar: "gemini-2.5-flash-lite" } },
+    });
+    const gate = (feature: string) =>
+      t.mutation(internal.ai.quota.checkAndConsume, {
+        userId: boss,
+        textLength: 10,
+        intent: "fix",
+        feature,
+      });
+    expect((await gate("grammar")).model).toBe("gemini-2.5-flash-lite");
+    expect((await gate("fix")).model).toBe(free.smallModel);
+  });
+
+  test("updatePlan rejects unknown features and unroutable models", async () => {
+    const t = setupTest();
+    const { asBoss, free } = await bossWithFreePlan(t);
+    await expect(
+      asBoss.mutation(api.admin.updatePlan, {
+        planId: free._id,
+        patch: { featureModels: { grammer: "gemini-2.5-flash" } },
+      }),
+    ).rejects.toThrow(/Unknown feature "grammer"/);
+    await expect(
+      asBoss.mutation(api.admin.updatePlan, {
+        planId: free._id,
+        patch: { featureModels: { grammar: "gemni-2.5-flash" } },
+      }),
+    ).rejects.toThrow(/Unknown model "gemni-2.5-flash"/);
   });
 });

@@ -2,6 +2,7 @@
 
 import { api } from "@convex/_generated/api";
 import type { Doc } from "@convex/_generated/dataModel";
+import { AI_FEATURES, REWRITE_INTENTS } from "@convex/ai/intents";
 import { useMutation, useQuery } from "convex/react";
 import { Check, Loader2 } from "lucide-react";
 import { useMemo, useState } from "react";
@@ -11,18 +12,6 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { formatUsdCents } from "@/lib/format";
 import { errorMessage } from "@/lib/utils";
-
-const ALL_INTENTS = [
-  "improve",
-  "rewrite",
-  "fix",
-  "shorten",
-  "expand",
-  "tone",
-  "ask",
-  "continue",
-  "outline",
-] as const;
 
 export default function AdminSubscriptionsPage() {
   const plans = useQuery(api.admin.listPlans);
@@ -278,6 +267,22 @@ function parseNullableString(s: string): string | null {
   return trimmed.length === 0 ? null : trimmed;
 }
 
+// Per-feature model overrides, edited as one `feature = model` per line.
+function formatFeatureModels(m: Record<string, string> | undefined): string {
+  return Object.entries(m ?? {})
+    .map(([feature, model]) => `${feature} = ${model}`)
+    .join("\n");
+}
+
+function parseFeatureModels(s: string): Record<string, string> {
+  return Object.fromEntries(
+    s
+      .split("\n")
+      .map((line) => line.split("=").map((part) => part.trim()))
+      .filter(([feature, model]) => feature && model),
+  );
+}
+
 function PlanRow({ plan }: { plan: Doc<"plans"> }) {
   const update = useMutation(api.admin.updatePlan);
   const [saving, setSaving] = useState(false);
@@ -290,6 +295,9 @@ function PlanRow({ plan }: { plan: Doc<"plans"> }) {
   const [smallModel, setSmallModel] = useState(plan.smallModel);
   const [largeModel, setLargeModel] = useState(plan.largeModel);
   const [intents, setIntents] = useState<string[]>(plan.allowedIntents);
+  const [featureModels, setFeatureModels] = useState(
+    formatFeatureModels(plan.featureModels),
+  );
 
   // Phase 7 resource + billing knobs.
   const [maxDocs, setMaxDocs] = useState(optStr(plan.maxDocuments));
@@ -320,6 +328,7 @@ function PlanRow({ plan }: { plan: Doc<"plans"> }) {
       smallModel !== plan.smallModel ||
       largeModel !== plan.largeModel ||
       intents.join(",") !== plan.allowedIntents.join(",") ||
+      featureModels !== formatFeatureModels(plan.featureModels) ||
       maxDocs !== optStr(plan.maxDocuments) ||
       maxStorage !== optStr(plan.maxFileStorageMb) ||
       researchCap !== optStr(plan.monthlyResearchQueries) ||
@@ -337,6 +346,7 @@ function PlanRow({ plan }: { plan: Doc<"plans"> }) {
       smallModel,
       largeModel,
       intents,
+      featureModels,
       maxDocs,
       maxStorage,
       researchCap,
@@ -361,6 +371,7 @@ function PlanRow({ plan }: { plan: Doc<"plans"> }) {
           smallModel,
           largeModel,
           allowedIntents: intents,
+          featureModels: parseFeatureModels(featureModels),
           maxDocuments: parseNullableNumber(maxDocs),
           maxFileStorageMb: parseNullableNumber(maxStorage),
           monthlyResearchQueries: parseNullableNumber(researchCap),
@@ -493,7 +504,7 @@ function PlanRow({ plan }: { plan: Doc<"plans"> }) {
       <div className="mt-6">
         <Label>Allowed intents</Label>
         <div className="mt-3 flex flex-wrap gap-2">
-          {ALL_INTENTS.map((intent) => {
+          {REWRITE_INTENTS.map((intent) => {
             const on = intents.includes(intent);
             return (
               <button
@@ -518,6 +529,23 @@ function PlanRow({ plan }: { plan: Doc<"plans"> }) {
             );
           })}
         </div>
+      </div>
+
+      <div className="mt-6 grid gap-1.5">
+        <Label htmlFor={`feature-models-${plan._id}`}>Per-feature models</Label>
+        <textarea
+          id={`feature-models-${plan._id}`}
+          value={featureModels}
+          onChange={(e) => setFeatureModels(e.target.value)}
+          rows={4}
+          spellCheck={false}
+          placeholder={"grammar = gemini-2.5-flash-lite\nproject-review = gemini-2.5-pro"}
+          className="w-full rounded-md border border-input bg-background px-3 py-2 font-mono text-sm"
+        />
+        <p className="text-[11px] text-muted-foreground">
+          One <code>feature = model</code> per line. Unlisted features use
+          the small/large model by length. Features: {AI_FEATURES.join(", ")}.
+        </p>
       </div>
     </div>
   );

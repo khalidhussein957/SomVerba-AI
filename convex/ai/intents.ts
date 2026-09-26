@@ -52,3 +52,16 @@ export const intentLiteral = v.union(
 );
 
 export type Intent = Infer<typeof intentLiteral>;
+
+/** Every AI feature, as logged in aiRequests.feature and keyed in a
+ *  plan's `featureModels`. Rewrite intents are features themselves. */
+export const AI_FEATURES = [
+  ...REWRITE_INTENTS,
+  "grammar",
+  "chat",
+  "project-outline",
+  "project-section",
+  "project-evidence",
+  "project-review",
+] as const;
+export type AiFeature = (typeof AI_FEATURES)[number];

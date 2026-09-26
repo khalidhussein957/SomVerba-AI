@@ -14,6 +14,7 @@ import {
   PROVIDER_KEY_ENV,
   providerForModel,
   requireKey,
+  safeProviderForModel,
   type ChatMessage,
   type Provider,
 } from "./providerStreams";
@@ -95,14 +96,6 @@ function fallbackChain(
     out.push(c);
   }
   return out;
-}
-
-function safeProviderForModel(model: string): Provider | null {
-  try {
-    return providerForModel(model);
-  } catch {
-    return null;
-  }
 }
 
 /**

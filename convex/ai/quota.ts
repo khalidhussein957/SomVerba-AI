@@ -16,7 +16,7 @@ import { intentLiteral } from "./intents";
  *   - Resolve the user's plan (free unless the subscription is paid up)
  *   - Reject text longer than the plan's max
  *   - Reject intents the plan doesn't allow
- *   - Route to small vs large model by text length threshold
+ *   - Route to the plan's per-feature model, else small vs large by length
  *   - Increment the correct monthly usage counter (small vs large)
  *   - Throw when the plan's monthly quota is exhausted
  */
@@ -44,13 +44,14 @@ export const checkAndConsume = internalMutation({
     userId: v.id("users"),
     textLength: v.number(),
     intent: intentLiteral,
+    feature: v.string(),
   },
   returns: v.object({
     model: v.string(),
     tier: v.union(v.literal("small"), v.literal("large")),
     planKey: v.string(),
   }),
-  handler: async (ctx, { userId, textLength, intent }) => {
+  handler: async (ctx, { userId, textLength, intent, feature }) => {
     // Burst gate. Cheap sanity check against abuse loops.
     await rateLimiter.limit(ctx, "aiAction", { key: userId, throws: true });
 
@@ -135,7 +136,9 @@ export const checkAndConsume = internalMutation({
       });
     }
 
-    const model = tier === "small" ? plan.smallModel : plan.largeModel;
+    const model =
+      plan.featureModels?.[feature] ??
+      (tier === "small" ? plan.smallModel : plan.largeModel);
     return { model, tier, planKey: plan.key };
   },
 });

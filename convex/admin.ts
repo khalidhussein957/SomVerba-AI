@@ -7,6 +7,8 @@ import {
   type MutationCtx,
   type QueryCtx,
 } from "./_generated/server";
+import { AI_FEATURES } from "./ai/intents";
+import { safeProviderForModel } from "./ai/providerStreams";
 import { insertMissingPlans } from "./plans";
 
 /**
@@ -31,6 +33,7 @@ const planShape = v.object({
   smallThresholdChars: v.number(),
   smallModel: v.string(),
   largeModel: v.string(),
+  featureModels: v.optional(v.record(v.string(), v.string())),
   allowedIntents: v.array(v.string()),
 });
 
@@ -106,6 +109,7 @@ export const updatePlan = mutation({
       smallThresholdChars: v.optional(v.number()),
       smallModel: v.optional(v.string()),
       largeModel: v.optional(v.string()),
+      featureModels: v.optional(v.record(v.string(), v.string())),
       allowedIntents: v.optional(v.array(v.string())),
       // Phase 7 knobs. `null` clears the field; `undefined` skips it.
       maxDocuments: v.optional(v.union(v.number(), v.null())),
@@ -120,6 +124,23 @@ export const updatePlan = mutation({
   returns: v.null(),
   handler: async (ctx, { planId, patch }) => {
     await requireAdmin(ctx);
+    // Reject typos up front: an unknown feature key or unroutable
+    // model would otherwise fail silently or at request time.
+    for (const [feature, model] of Object.entries(patch.featureModels ?? {})) {
+      if (!(AI_FEATURES as readonly string[]).includes(feature)) {
+        throw new ConvexError(
+          `Unknown feature "${feature}". Use one of: ${AI_FEATURES.join(", ")}.`,
+        );
+      }
+      if (!safeProviderForModel(model)) {
+        throw new ConvexError(`Unknown model "${model}".`);
+      }
+    }
+    for (const model of [patch.smallModel, patch.largeModel]) {
+      if (model !== undefined && !safeProviderForModel(model)) {
+        throw new ConvexError(`Unknown model "${model}".`);
+      }
+    }
     const dbPatch: Record<string, unknown> = {};
     for (const [key, value] of Object.entries(patch)) {
       if (value === undefined) continue;

@@ -53,6 +53,15 @@ export function providerForModel(model: string): Provider {
   );
 }
 
+/** providerForModel, but null for an unroutable model name. */
+export function safeProviderForModel(model: string): Provider | null {
+  try {
+    return providerForModel(model);
+  } catch {
+    return null;
+  }
+}
+
 export const PROVIDER_KEY_ENV: Record<Provider, string> = {
   anthropic: "ANTHROPIC_API_KEY",
   openai: "OPENAI_API_KEY",
