@@ -96,8 +96,9 @@ describe("AI pipeline (via /ai/rewrite/stream)", () => {
       logs: await ctx.db.query("aiRequests").collect(),
       usage: await ctx.db.query("usage").collect(),
     }));
-    expect(logs).toHaveLength(1);
-    expect(logs[0]).toMatchObject({ status: "error", feature: "fix" });
+    // Primary and the free-plan fallback both failed; each is logged.
+    expect(logs).toHaveLength(2);
+    expect(logs.every((l) => l.status === "error" && l.feature === "fix")).toBe(true);
     expect(usage[0].smallCount).toBe(0);
   });
 
@@ -230,5 +231,37 @@ describe("document context follows the selection", () => {
     expect(sent).toContain("Paragraph before the selection.");
     expect(sent).toContain("Paragraph after the selection.");
     expect(sent).not.toContain("OPENING-PARAGRAPH-FAR-AWAY");
+  });
+});
+
+describe("streaming fallback", () => {
+  test("a provider down before the first chunk falls back to the next", async () => {
+    vi.stubEnv("OPENROUTER_API_KEY", "test-key");
+    vi.stubEnv("OPENAI_API_KEY", "test-key");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) =>
+        url.includes("openrouter.ai")
+          ? new Response("down", { status: 503 })
+          : sseReply(),
+      ),
+    );
+    const t = setupTest();
+    const alice = await newUser(t, "alice@example.com");
+
+    const res = await alice.as.fetch("/ai/rewrite/stream", rewrite({}));
+    const text = await res.text();
+    expect(text).toContain('"done":true');
+    expect(text).toContain('"model":"gpt-4o-mini"');
+
+    const { logs, usage } = await t.run(async (ctx) => ({
+      logs: await ctx.db.query("aiRequests").collect(),
+      usage: await ctx.db.query("usage").collect(),
+    }));
+    // Free plan: OpenRouter primary + OpenRouter :free fallback both
+    // fail and are logged, then OpenAI succeeds; the slot is kept.
+    expect(logs.filter((l) => l.status === "error")).toHaveLength(2);
+    expect(logs.find((l) => l.status === "success")?.model).toBe("gpt-4o-mini");
+    expect(usage[0].smallCount).toBe(1);
   });
 });
