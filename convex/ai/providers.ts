@@ -1,12 +1,9 @@
 "use node";
 
 import Anthropic from "@anthropic-ai/sdk";
-import { GoogleGenAI } from "@google/genai";
+import { type GenerateContentConfig, GoogleGenAI } from "@google/genai";
 import OpenAI from "openai";
-import {
-  classifyProviderError,
-  friendlyErrorMessage,
-} from "./providerErrors";
+import { classifyProviderError } from "./providerErrors";
 import type { AiRun, FallbackAttempt } from "./pipeline";
 import {
   geminiGenerationConfig,
@@ -101,13 +98,13 @@ export async function generateTextWithFallback(args: {
         });
       }
     }
-    // Exhausted fallbacks — throw a *friendly* error, with the original
-    // chain attached for the caller to log.
-    const wrapper = new Error(friendlyErrorMessage(kind)) as Error & {
-      attempts: FallbackAttempt[];
-    };
-    wrapper.attempts = attempts;
-    throw wrapper;
+    // Exhausted fallbacks: rethrow the primary's error (its status and
+    // text classify the failure for the user-facing message) with the
+    // whole chain attached for the caller to log.
+    throw Object.assign(
+      err instanceof Error ? err : new Error(message),
+      { attempts },
+    );
   }
 }
 
@@ -232,7 +229,9 @@ export async function generateText(args: {
     })),
     config: {
       systemInstruction: args.system,
-      ...geminiGenerationConfig(model, maxTokens),
+      // "LOW" is the SDK's ThinkingLevel.LOW enum value; the shared
+      // helper stays SDK-free so the REST streams can use it too.
+      ...(geminiGenerationConfig(model, maxTokens) as GenerateContentConfig),
     },
   });
   const text = (response.text ?? "").trim();

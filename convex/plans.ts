@@ -25,8 +25,8 @@ export const SEED_PLANS = [
     monthlyQuotaLarge: 0,
     maxInputChars: 1000,
     smallThresholdChars: 500,
-    smallModel: "openrouter/google/gemini-2.5-flash-lite",
-    largeModel: "openrouter/google/gemini-2.5-flash",
+    smallModel: "openrouter/google/gemma-4-26b-a4b-it:free",
+    largeModel: "openrouter/google/gemma-4-31b-it:free",
     allowedIntents: [
       "improve",
       "fix",
@@ -48,8 +48,8 @@ export const SEED_PLANS = [
     monthlyQuotaLarge: 200,
     maxInputChars: 4000,
     smallThresholdChars: 500,
-    smallModel: "gemini-2.5-flash",
-    largeModel: "gemini-2.5-pro",
+    smallModel: "gemini-3.1-flash-lite",
+    largeModel: "gemini-3.8-flash",
     allowedIntents: [
       "improve",
       "fix",
@@ -87,8 +87,8 @@ export const SEED_PLANS = [
     monthlyQuotaLarge: 800,
     maxInputChars: 8000,
     smallThresholdChars: 700,
-    smallModel: "gemini-2.5-flash",
-    largeModel: "gemini-2.5-pro",
+    smallModel: "gemini-3.1-flash-lite",
+    largeModel: "gemini-3.8-flash",
     allowedIntents: [
       "improve",
       "fix",
@@ -123,8 +123,8 @@ export const SEED_PLANS = [
     monthlyQuotaLarge: 2000,
     maxInputChars: 12000,
     smallThresholdChars: 1000,
-    smallModel: "gemini-2.5-flash",
-    largeModel: "gemini-2.5-pro",
+    smallModel: "gemini-3.1-flash-lite",
+    largeModel: "gemini-3.8-flash",
     allowedIntents: [
       "improve",
       "fix",

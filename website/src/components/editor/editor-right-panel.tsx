@@ -5,6 +5,7 @@ import type { Id } from "@convex/_generated/dataModel";
 import { useMutation, useQuery } from "convex/react";
 import type { EditorRightTab } from "@/stores/ui";
 import {
+  AlertTriangle,
   BarChart3,
   BookMarked,
   BookOpen,
@@ -109,6 +110,7 @@ type Props = {
   // Grammar tab
   grammarLoading: boolean;
   grammarIssues: GrammarIssue[] | null;
+  grammarError: string | null;
   onApplyIssue: (issue: GrammarIssue) => void;
   onDismissIssue: (issue: GrammarIssue) => void;
 
@@ -306,6 +308,7 @@ export function EditorRightPanel(props: Props) {
     onClose,
     grammarLoading,
     grammarIssues,
+    grammarError,
     onApplyIssue,
     onDismissIssue,
     hasSelection,
@@ -344,8 +347,10 @@ export function EditorRightPanel(props: Props) {
 
   return (
     <aside className="flex h-full flex-col overflow-hidden rounded-2xl border border-border bg-card">
-      <div className="flex items-center justify-between border-b border-border px-3 py-2">
-        <div className="flex items-center gap-1">
+      <div className="flex items-center gap-2 border-b border-border px-3 py-2">
+        {/* Ten tabs don't fit the 22rem panel: the row scrolls sideways
+            while the close button stays pinned. */}
+        <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto [scrollbar-width:thin]">
           <TabButton
             active={activeTab === "grammar"}
             onClick={() => onTabChange("grammar")}
@@ -421,6 +426,7 @@ export function EditorRightPanel(props: Props) {
           size="icon-sm"
           onClick={onClose}
           aria-label="Hide suggestions panel"
+          className="shrink-0"
         >
           <X className="size-4" />
         </Button>
@@ -431,6 +437,7 @@ export function EditorRightPanel(props: Props) {
           <GrammarTab
             loading={grammarLoading}
             issues={grammarIssues}
+            error={grammarError}
             onApply={onApplyIssue}
             onDismiss={onDismissIssue}
           />
@@ -1652,12 +1659,19 @@ function TabButton({
   label: string;
   badge?: number | string | null;
 }) {
+  // Keep the active tab visible in the scrolling tab row, including
+  // when it's switched from outside (e.g. a #thread= comment link).
+  const ref = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (active) ref.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [active]);
   return (
     <button
+      ref={ref}
       type="button"
       onClick={onClick}
       className={cn(
-        "inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition",
+        "inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-semibold transition",
         active
           ? "bg-primary/10 text-primary"
           : "text-muted-foreground hover:bg-muted hover:text-foreground",
@@ -1684,11 +1698,13 @@ function TabButton({
 function GrammarTab({
   loading,
   issues,
+  error,
   onApply,
   onDismiss,
 }: {
   loading: boolean;
   issues: GrammarIssue[] | null;
+  error: string | null;
   onApply: (i: GrammarIssue) => void;
   onDismiss: (i: GrammarIssue) => void;
 }) {
@@ -1708,6 +1724,16 @@ function GrammarTab({
       <div className="flex flex-col items-center justify-center gap-2 p-8 text-sm text-muted-foreground">
         <Loader2 className="size-4 animate-spin" />
         Scanning your writing…
+      </div>
+    );
+  }
+
+  if (error && (!issues || issues.length === 0)) {
+    return (
+      <div className="flex flex-col items-center gap-2 p-8 text-center text-sm text-muted-foreground">
+        <AlertTriangle className="size-5 text-destructive" />
+        <p className="font-medium text-foreground">Couldn&apos;t check your writing.</p>
+        <p className="text-xs">{error}</p>
       </div>
     );
   }

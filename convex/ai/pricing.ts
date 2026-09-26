@@ -33,6 +33,14 @@ const TABLE: Record<string, Pricing> = {
 
   // Google Gemini (direct)
   // Gemini output prices include thinking tokens.
+  // 3.8 / 3.7 flash: promotional rate through 2026-12-31, then
+  // $1.50 / $7.50 — update this row on 2027-01-01.
+  "gemini-3.8-flash": { inputPerMillion: 0.75, outputPerMillion: 3.75 },
+  "gemini-3.5-flash": { inputPerMillion: 1.5, outputPerMillion: 9.0 },
+  "gemini-3.5-flash-lite": { inputPerMillion: 0.3, outputPerMillion: 2.5 },
+  "gemini-3.1-flash-lite": { inputPerMillion: 0.25, outputPerMillion: 1.5 },
+  "gemini-3.1-pro-preview": { inputPerMillion: 2.0, outputPerMillion: 12.0 },
+  // 2.5: legacy, only available to accounts that used it before.
   "gemini-2.5-flash-lite": { inputPerMillion: 0.1, outputPerMillion: 0.4 },
   "gemini-2.5-flash": { inputPerMillion: 0.3, outputPerMillion: 2.5 },
   "gemini-2.5-pro": { inputPerMillion: 1.25, outputPerMillion: 10.0 },
@@ -49,10 +57,6 @@ const TABLE: Record<string, Pricing> = {
     inputPerMillion: 0.3,
     outputPerMillion: 2.5,
   },
-  "openrouter/meta-llama/llama-3.3-8b-instruct:free": {
-    inputPerMillion: 0,
-    outputPerMillion: 0,
-  },
 };
 
 /**
@@ -68,7 +72,7 @@ export function estimateCostMicroUsd(
   outputTokens: number,
 ): number {
   const p = TABLE[model];
-  if (!p) return 0;
+  if (!p) return 0; // unknown models and every OpenRouter `:free` model
   const dollars =
     (inputTokens / 1_000_000) * p.inputPerMillion +
     (outputTokens / 1_000_000) * p.outputPerMillion;

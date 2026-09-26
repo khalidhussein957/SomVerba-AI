@@ -308,6 +308,9 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
   > | null>(null);
   const [aiLoading, setAiLoading] = useState<RewriteIntent | null>(null);
   const [grammarLoading, setGrammarLoading] = useState(false);
+  // Last auto-check failure, shown in the Grammar tab instead of a
+  // misleading "Looks clean." (no toast: auto-checks run constantly).
+  const [grammarError, setGrammarError] = useState<string | null>(null);
   const [grammarIssues, setGrammarIssues] = useState<GrammarIssue[] | null>(
     null,
   );
@@ -605,8 +608,9 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
       const res = await checkGrammar({ text, documentId: docId });
       lastCheckedTextRef.current = text;
       setGrammarIssues(res.issues);
-    } catch {
-      /* auto-check errors stay silent to avoid toast spam. */
+      setGrammarError(null);
+    } catch (err) {
+      setGrammarError(errorMessage(err, "Grammar check failed."));
     } finally {
       grammarLoadingRef.current = false;
       setGrammarLoading(false);
@@ -1538,6 +1542,7 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
               onClose={() => setPanelOpen(false)}
               grammarLoading={grammarLoading}
               grammarIssues={grammarIssues}
+              grammarError={grammarError}
               onApplyIssue={applyIssue}
               onDismissIssue={dismissIssue}
               hasSelection={hasSelection}

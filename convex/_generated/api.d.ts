@@ -18,6 +18,7 @@ import type * as ai_fileProcess from "../ai/fileProcess.js";
 import type * as ai_grammar from "../ai/grammar.js";
 import type * as ai_intents from "../ai/intents.js";
 import type * as ai_log from "../ai/log.js";
+import type * as ai_pipeline from "../ai/pipeline.js";
 import type * as ai_pricing from "../ai/pricing.js";
 import type * as ai_projectActions from "../ai/projectActions.js";
 import type * as ai_projectActionsParse from "../ai/projectActionsParse.js";
@@ -88,6 +89,7 @@ declare const fullApi: ApiFromModules<{
   "ai/grammar": typeof ai_grammar;
   "ai/intents": typeof ai_intents;
   "ai/log": typeof ai_log;
+  "ai/pipeline": typeof ai_pipeline;
   "ai/pricing": typeof ai_pricing;
   "ai/projectActions": typeof ai_projectActions;
   "ai/projectActionsParse": typeof ai_projectActionsParse;

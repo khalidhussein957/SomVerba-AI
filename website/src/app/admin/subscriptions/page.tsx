@@ -423,14 +423,14 @@ function PlanRow({ plan }: { plan: Doc<"plans"> }) {
           value={smallModel}
           onChange={setSmallModel}
           type="text"
-          hint="e.g. gemini-2.5-flash, claude-haiku-4-5-20251001, gpt-4o-mini"
+          hint="e.g. gemini-3.1-flash-lite, claude-haiku-4-5-20251001, gpt-4o-mini"
         />
         <PlanField
           label="Large (premium) model"
           value={largeModel}
           onChange={setLargeModel}
           type="text"
-          hint="e.g. gemini-2.5-pro, claude-sonnet-4-5, gpt-4o"
+          hint="e.g. gemini-3.8-flash, claude-sonnet-5, gpt-4o"
         />
         <PlanField
           label="Small threshold (chars)"
@@ -539,7 +539,7 @@ function PlanRow({ plan }: { plan: Doc<"plans"> }) {
           onChange={(e) => setFeatureModels(e.target.value)}
           rows={4}
           spellCheck={false}
-          placeholder={"grammar = gemini-2.5-flash-lite\nproject-review = gemini-2.5-pro"}
+          placeholder={"grammar = gemini-3.1-flash-lite\nproject-review = gemini-3.8-flash"}
           className="w-full rounded-md border border-input bg-background px-3 py-2 font-mono text-sm"
         />
         <p className="text-[11px] text-muted-foreground">

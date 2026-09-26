@@ -204,7 +204,10 @@ export function EditorRibbon(props: RibbonProps) {
     <RibbonAnchorContext.Provider value={ribbonRef}>
     <div
       ref={ribbonRef}
-      className="sticky top-14 z-10 rounded-xl border border-border bg-card/95 backdrop-blur lg:top-0"
+      // min-w-0: a grid item defaults to min-width:auto, so the
+      // non-wrapping tool row would widen the ribbon past its column
+      // and (being sticky z-10) paint over the right panel.
+      className="sticky top-14 z-10 min-w-0 rounded-xl border border-border bg-card/95 backdrop-blur lg:top-0"
     >
       <RibbonTabBar
         active={tab}
@@ -219,7 +222,9 @@ export function EditorRibbon(props: RibbonProps) {
         onDelete={props.onDelete}
         canEdit={props.canEdit}
       />
-      <div className="border-t border-border px-2 py-2">
+      {/* Scrolls sideways when the tools outgrow the column; menus
+          open in portals, so nothing is clipped. */}
+      <div className="overflow-x-auto border-t border-border px-2 py-2">
         {tab === "home" && <HomeRibbon {...props} editor={editor} />}
         {tab === "insert" && <InsertRibbon {...props} editor={editor} />}
         {tab === "layout" && <LayoutRibbon {...props} editor={editor} />}

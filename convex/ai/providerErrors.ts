@@ -23,7 +23,7 @@ export function classifyProviderError(err: unknown): ProviderFailureKind {
   if (
     status === 402 ||
     msg.includes("insufficient") ||
-    msg.includes("more credits") ||
+    msg.includes("credits") ||
     msg.includes("payment required") ||
     msg.includes("balance")
   )
