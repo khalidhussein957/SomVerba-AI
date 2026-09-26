@@ -237,6 +237,131 @@ describe("SNAP webhook dispatch", () => {
     expect(sub?.snapSubscriptionId).toBe("sub_del");
   });
 
+  test("a late subscription.updated older than .deleted can't re-upgrade", async () => {
+    const t = setupTest();
+    const alice = await t.run(async (ctx) =>
+      ctx.db.insert("users", { email: "alice-order@example.com" }),
+    );
+    const send = (id: string, type: string, createdAt: number, obj: object) =>
+      t.mutation(internal.billing.webhook.dispatch, {
+        snapEventId: id,
+        type,
+        livemode: false,
+        payload: JSON.stringify({
+          id,
+          type,
+          created_at: createdAt,
+          data: { object: obj },
+        }),
+      });
+    const active = {
+      id: "sub_ord",
+      customer_id: "cus_ord",
+      status: "active",
+      metadata: { userId: alice, planKey: "pro" },
+    };
+    await send("evt_o1", "subscription.created", 100, active);
+    await send("evt_o3", "subscription.deleted", 300, { id: "sub_ord" });
+    // Delivered late: happened before the delete.
+    await send("evt_o2", "subscription.updated", 200, active);
+    // Same timestamp as the delete: deleted is terminal.
+    await send("evt_o4", "subscription.updated", 300, active);
+    const sub = await t.run(async (ctx) =>
+      ctx.db
+        .query("userSubscriptions")
+        .withIndex("by_user", (q) => q.eq("userId", alice))
+        .unique(),
+    );
+    expect(sub?.planKey).toBe("free");
+    expect(sub?.status).toBe("canceled");
+    expect(sub?.lastEventAt).toBe(300);
+  });
+
+  test("subscription events only set a paid planKey when active/trialing", async () => {
+    const t = setupTest();
+    const alice = await t.run(async (ctx) =>
+      ctx.db.insert("users", { email: "alice-incomplete@example.com" }),
+    );
+    const send = (id: string, createdAt: number, status: string) =>
+      t.mutation(internal.billing.webhook.dispatch, {
+        snapEventId: id,
+        type: "subscription.updated",
+        livemode: false,
+        payload: JSON.stringify({
+          id,
+          type: "subscription.updated",
+          created_at: createdAt,
+          data: {
+            object: {
+              id: "sub_inc",
+              customer_id: "cus_inc",
+              status,
+              metadata: { userId: alice, planKey: "pro" },
+            },
+          },
+        }),
+      });
+    const planKey = () =>
+      t.run(async (ctx) =>
+        (
+          await ctx.db
+            .query("userSubscriptions")
+            .withIndex("by_user", (q) => q.eq("userId", alice))
+            .unique()
+        )?.planKey,
+      );
+    await send("evt_i1", 1, "incomplete");
+    expect(await planKey()).toBe("free");
+    await send("evt_i2", 2, "active");
+    expect(await planKey()).toBe("pro");
+    await send("evt_i3", 3, "past_due");
+    expect(await planKey()).toBe("free");
+  });
+
+  test("an event recorded as failed is reprocessed on retry", async () => {
+    const t = setupTest();
+    const alice = await t.run(async (ctx) =>
+      ctx.db.insert("users", { email: "alice-retry@example.com" }),
+    );
+    const payload = JSON.stringify({
+      id: "evt_retry",
+      type: "subscription.created",
+      created_at: 1,
+      data: {
+        object: {
+          id: "sub_retry",
+          status: "active",
+          metadata: { userId: alice, planKey: "pro" },
+        },
+      },
+    });
+    const args = {
+      snapEventId: "evt_retry",
+      type: "subscription.created",
+      livemode: false,
+      payload,
+    };
+    // What `receive` does after dispatch throws.
+    await t.mutation(internal.billing.webhook.recordError, {
+      ...args,
+      errorMessage: "boom",
+    });
+    expect(await t.mutation(internal.billing.webhook.dispatch, args)).toBe(
+      "processed",
+    );
+    const events = await t.run(async (ctx) =>
+      ctx.db
+        .query("billingEvents")
+        .withIndex("by_event", (q) => q.eq("snapEventId", "evt_retry"))
+        .collect(),
+    );
+    expect(events).toHaveLength(1);
+    expect(events[0].errorMessage).toBeUndefined();
+    expect(await t.mutation(internal.billing.webhook.dispatch, args)).toBe(
+      "duplicate",
+    );
+  });
+
   test("invoice.paid persists an invoices row linked to the subscriber", async () => {
     const t = setupTest();
     const alice = await t.run(async (ctx) =>
@@ -344,6 +469,40 @@ describe("resource quotas", () => {
       await asAlice.mutation(api.documents.create, {});
     }
     // No throw = pass.
+  });
+
+  test("a paid planKey only counts while the subscription is active/trialing", async () => {
+    const t = setupTest();
+    const alice = await t.run(async (ctx) =>
+      ctx.db.insert("users", { email: "alice-unpaid@example.com" }),
+    );
+    await seedPlan(t, { key: "free", maxDocuments: 0 });
+    await seedPlan(t, { key: "pro" }); // unlimited
+    const subId = await t.run(async (ctx) =>
+      ctx.db.insert("userSubscriptions", {
+        userId: alice,
+        planKey: "pro",
+        since: Date.now(),
+        snapSubscriptionId: "sub_unpaid",
+        status: "incomplete",
+      }),
+    );
+    const asAlice = t.withIdentity({ subject: alice, issuer: "test" });
+    for (const status of ["incomplete", "past_due", "canceled"] as const) {
+      await t.run(async (ctx) => ctx.db.patch(subId, { status }));
+      await expect(
+        asAlice.mutation(api.documents.create, {}),
+      ).rejects.toThrow(/Document limit reached/);
+    }
+    for (const status of ["active", "trialing"] as const) {
+      await t.run(async (ctx) => ctx.db.patch(subId, { status }));
+      await asAlice.mutation(api.documents.create, {});
+    }
+    // Manual (admin) grant: no SNAP link, no status → honoured.
+    await t.run(async (ctx) =>
+      ctx.db.patch(subId, { status: undefined, snapSubscriptionId: undefined }),
+    );
+    await asAlice.mutation(api.documents.create, {});
   });
 });
 
@@ -703,7 +862,9 @@ describe("file storage quota", () => {
     const wsId = await asAlice.mutation(api.workspaces.createWorkspace, {
       name: "Files",
     });
-    // Seed a 900 KB file directly (skipping upload url dance).
+    // Seed a file that fills the whole 1 MB cap (skipping upload url
+    // dance). saveUpload reads the incoming size from `_storage`, so
+    // even a 1-byte blob must now tip it over.
     await t.run(async (ctx) => {
       const storageId = await ctx.storage.store(new Blob(["x".repeat(1)]));
       await ctx.db.insert("files", {
@@ -712,7 +873,7 @@ describe("file storage quota", () => {
         storageId,
         name: "existing.pdf",
         contentType: "application/pdf",
-        size: 900 * 1024,
+        size: 1024 * 1024,
         processingStatus: "done",
         updatedAt: Date.now(),
       });

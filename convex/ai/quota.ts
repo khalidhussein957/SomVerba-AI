@@ -1,6 +1,8 @@
 import { v } from "convex/values";
-import type { Doc, Id } from "../_generated/dataModel";
+import type { Doc } from "../_generated/dataModel";
 import { internalMutation } from "../_generated/server";
+import { loadEffectivePlanKey } from "../billing/resourceQuota";
+import { insertMissingPlans } from "../plans";
 import { rateLimiter } from "../rateLimiter";
 import { intentLiteral } from "./intents";
 
@@ -11,7 +13,7 @@ import { intentLiteral } from "./intents";
  *
  * Responsibilities:
  *   - Enforce burst rate limit (via @convex-dev/rate-limiter)
- *   - Resolve the user's plan (defaults to "free" if no subscription)
+ *   - Resolve the user's plan (free unless the subscription is paid up)
  *   - Reject text longer than the plan's max
  *   - Reject intents the plan doesn't allow
  *   - Route to small vs large model by text length threshold
@@ -37,126 +39,6 @@ async function loadPlan(
     .unique();
 }
 
-/**
- * Fallback plan defaults, mirrored from convex/plans.ts. Used only when
- * the plans table is completely empty on a fresh deployment (auto-seed
- * path). Editing values here has no effect if the plan already exists —
- * admins should edit rows via /admin.
- */
-const AUTO_SEED_PLANS = [
-  {
-    key: "free",
-    displayName: "Free",
-    monthlyQuotaSmall: 50,
-    monthlyQuotaLarge: 0,
-    maxInputChars: 1000,
-    smallThresholdChars: 500,
-    smallModel: "openrouter/google/gemini-2.5-flash-lite",
-    largeModel: "openrouter/google/gemini-2.5-flash",
-    // Free gets the basic rewrite intents + chat so the AI Assistant
-    // isn't gated behind a paywall. Continue/outline stay Pro-only.
-    allowedIntents: [
-      "improve",
-      "fix",
-      "shorten",
-      "tone",
-      "chat",
-      "simplify",
-    ],
-  },
-  {
-    key: "pro",
-    displayName: "Pro",
-    monthlyQuotaSmall: 500,
-    monthlyQuotaLarge: 200,
-    maxInputChars: 4000,
-    smallThresholdChars: 500,
-    smallModel: "gemini-2.5-flash",
-    largeModel: "gemini-2.5-pro",
-    allowedIntents: [
-      "improve",
-      "fix",
-      "shorten",
-      "expand",
-      "tone",
-      "rewrite",
-      "ask",
-      "continue",
-      "outline",
-      "chat",
-      "humanize",
-      "simplify",
-      "formalize",
-      "professional",
-      "creative",
-      "introduction",
-      "conclusion",
-      "title",
-      "abstract",
-    ],
-  },
-  {
-    key: "academic",
-    displayName: "Academic",
-    monthlyQuotaSmall: 2000,
-    monthlyQuotaLarge: 800,
-    maxInputChars: 8000,
-    smallThresholdChars: 700,
-    smallModel: "gemini-2.5-flash",
-    largeModel: "gemini-2.5-pro",
-    allowedIntents: [
-      "improve",
-      "fix",
-      "shorten",
-      "expand",
-      "tone",
-      "rewrite",
-      "ask",
-      "continue",
-      "outline",
-      "chat",
-      "humanize",
-      "simplify",
-      "formalize",
-      "professional",
-      "creative",
-      "introduction",
-      "conclusion",
-      "title",
-      "abstract",
-    ],
-  },
-];
-
-// The DatabaseWriter type is generated per-schema and pretty verbose; we
-// only need query + insert here, so accept a minimal-shape ctx and cast
-// at the insert site. Callers pass the real mutation ctx.
-type MinimalWriter = {
-  db: {
-    query: (t: "plans") => { take: (n: number) => Promise<Doc<"plans">[]> };
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    insert: (t: "plans", data: any) => Promise<unknown>;
-  };
-};
-async function seedPlansInline(ctx: MinimalWriter): Promise<void> {
-  const existing = await ctx.db.query("plans").take(1);
-  if (existing.length > 0) return;
-  for (const plan of AUTO_SEED_PLANS) {
-    await ctx.db.insert("plans", { ...plan });
-  }
-}
-
-async function loadUserPlanKey(
-  ctx: { db: { query: (t: "userSubscriptions") => any } },
-  userId: Id<"users">,
-): Promise<string> {
-  const row = await ctx.db
-    .query("userSubscriptions")
-    .withIndex("by_user", (q: any) => q.eq("userId", userId))
-    .unique();
-  return row?.planKey ?? FREE_PLAN_KEY;
-}
-
 export const checkAndConsume = internalMutation({
   args: {
     userId: v.id("users"),
@@ -175,13 +57,13 @@ export const checkAndConsume = internalMutation({
     // Resolve plan (or default to free). If plans have never been seeded,
     // seed them right here so the very first user's very first AI call
     // succeeds instead of throwing "not seeded".
-    const planKey = await loadUserPlanKey(ctx, userId);
+    const planKey = await loadEffectivePlanKey(ctx, userId);
     let plan = await loadPlan(ctx, planKey);
     if (plan === null && planKey !== FREE_PLAN_KEY) {
       plan = await loadPlan(ctx, FREE_PLAN_KEY);
     }
     if (plan === null) {
-      await seedPlansInline(ctx);
+      await insertMissingPlans(ctx);
       plan =
         (await loadPlan(ctx, planKey)) ??
         (await loadPlan(ctx, FREE_PLAN_KEY));

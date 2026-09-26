@@ -3,6 +3,7 @@ import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import { action, internalMutation, mutation } from "./_generated/server";
 import { loadDocumentWithRole } from "./documents";
+import { isStorageReferenced } from "./files";
 import { rateLimiter } from "./rateLimiter";
 
 /**
@@ -126,6 +127,13 @@ export const saveEditorImage = action({
   },
   returns: v.object({ url: v.string() }),
   handler: async (ctx, { documentId, storageId, contentType, size }) => {
+    // Auth + doc-editor + blob-ownership gate BEFORE any of the
+    // delete-on-reject paths below, so a caller can't delete someone
+    // else's blob by passing its storageId.
+    await ctx.runMutation(internal.editorImages.assertCanAttachUpload, {
+      documentId,
+      storageId,
+    });
     if (!ALLOWED_IMAGE_TYPES.has(contentType)) {
       await ctx.storage.delete(storageId).catch((err) => {
         console.error("editorImages: cleanup after bad content type failed", err);
@@ -179,6 +187,18 @@ export const saveEditorImage = action({
   },
 });
 
+export const assertCanAttachUpload = internalMutation({
+  args: { documentId: v.id("documents"), storageId: v.id("_storage") },
+  returns: v.null(),
+  handler: async (ctx, { documentId, storageId }) => {
+    await loadDocumentWithRole(ctx, documentId, "editor");
+    if (await isStorageReferenced(ctx, storageId)) {
+      throw new Error("This upload is already registered.");
+    }
+    return null;
+  },
+});
+
 /**
  * Internal-only sibling that writes the audit row. The action can't
  * hit the database directly — Convex actions have to funnel through
@@ -200,13 +220,15 @@ export const recordUploadedImage = internalMutation({
     const doc = await loadDocumentWithRole(ctx, args.documentId, "editor");
     const userId = await getAuthUserId(ctx);
     if (userId === null) throw new Error("Not authenticated");
+    const meta = await ctx.db.system.get(args.storageId);
+    if (meta === null) throw new Error("Image storage entry is missing.");
     await ctx.db.insert("editorImages", {
       documentId: args.documentId,
       workspaceId: doc.workspaceId,
       userId,
       storageId: args.storageId,
       contentType: args.contentType,
-      size: args.size,
+      size: meta.size,
     });
     return null;
   },

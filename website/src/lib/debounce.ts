@@ -31,9 +31,15 @@ export function useDebouncedCallback<Args extends unknown[]>(
     fnRef.current = fn;
   }, [fn]);
 
+  // On unmount, stop the timer but keep the pending args: callers that
+  // must not lose work (autosave) call `flush()` from their own unmount
+  // cleanup, which still sees them. Callers that don't simply drop them.
   useEffect(() => {
     return () => {
-      if (timerRef.current) clearTimeout(timerRef.current);
+      if (timerRef.current) {
+        clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
     };
   }, []);
 

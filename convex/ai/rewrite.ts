@@ -5,12 +5,17 @@ import { v } from "convex/values";
 import { internal } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
 import { action } from "../_generated/server";
-import { rewriteIntentLiteral as intentLiteral } from "./intents";
+import {
+  MAX_HINT_CHARS,
+  rewriteIntentLiteral as intentLiteral,
+} from "./intents";
 import { estimateCostMicroUsd } from "./pricing";
 import { getPrompt, promptIdForRewriteIntent } from "./prompts";
 import {
   classifyProviderError,
   friendlyErrorMessage,
+} from "./providerErrors";
+import {
   generateTextWithFallback,
   type FallbackAttempt,
 } from "./providers";
@@ -59,27 +64,16 @@ export const run = action({
     if (text.trim().length === 0) {
       throw new Error("Selected text is empty");
     }
-
-    // Quota check reserves a slot and picks a model in one transaction.
-    // Annotated to break a TS circularity through `internal.*`.
-    const gate: {
-      model: string;
-      tier: "small" | "large";
-      planKey: string;
-    } = await ctx.runMutation(internal.ai.quota.checkAndConsume, {
-      userId,
-      textLength: text.length,
-      intent: args.intent,
-    });
-    const { model, tier, planKey } = gate;
-
-    const prompt = getPrompt(promptIdForRewriteIntent(args.intent));
+    if (args.hint !== undefined && args.hint.length > MAX_HINT_CHARS) {
+      throw new Error(`Hint too long (${MAX_HINT_CHARS} char cap)`);
+    }
 
     // Assemble the context preamble server-side (writing profile +
     // workspace system prompt + surrounding doc text + research
     // sources). Empty string when nothing's configured, so the base
     // SYSTEM message stays the fast path. Skipped for extension
-    // callers since they have no document context anyway.
+    // callers since they have no document context anyway. Runs before
+    // the quota reservation so an access failure doesn't burn a slot.
     let contextPreamble = "";
     if (args.extensionToken === undefined) {
       contextPreamble = await ctx.runQuery(
@@ -98,15 +92,35 @@ export const run = action({
       );
     }
 
+    // Quota check reserves a slot and picks a model in one transaction.
+    // Annotated to break a TS circularity through `internal.*`.
+    const gate: {
+      model: string;
+      tier: "small" | "large";
+      planKey: string;
+    } = await ctx.runMutation(internal.ai.quota.checkAndConsume, {
+      userId,
+      textLength: text.length,
+      intent: args.intent,
+    });
+    const { model, tier, planKey } = gate;
+
+    const prompt = getPrompt(promptIdForRewriteIntent(args.intent));
+
     const start = Date.now();
+    // Set once the provider returned; later failures (log writes)
+    // must not refund the slot.
+    let completed = false;
     try {
       const result = await generateTextWithFallback({
         system: contextPreamble + prompt.system,
         prompt: prompt.user(text, args.hint),
         model,
+        planKey,
         maxTokens:
           args.intent === "expand" || args.intent === "outline" ? 2000 : 1024,
       });
+      completed = true;
       const latencyMs = Date.now() - start;
 
       // Log any failed primaries so admin sees the raw upstream error
@@ -114,6 +128,7 @@ export const run = action({
       for (const attempt of result.attempts) {
         await ctx.runMutation(internal.ai.log.logRequest, {
           userId,
+          workspaceId: args.workspaceId, documentId: args.documentId,
           feature: args.intent,
           model: attempt.model,
           tier,
@@ -129,6 +144,7 @@ export const run = action({
 
       await ctx.runMutation(internal.ai.log.logRequest, {
         userId,
+        workspaceId: args.workspaceId, documentId: args.documentId,
         feature: args.intent,
         model: result.model,
         tier,
@@ -155,6 +171,7 @@ export const run = action({
         latencyMs,
       };
     } catch (err) {
+      if (completed) throw err;
       const latencyMs = Date.now() - start;
       const attempts =
         (err as { attempts?: FallbackAttempt[] }).attempts ?? [];
@@ -165,6 +182,7 @@ export const run = action({
         for (const attempt of attempts) {
           await ctx.runMutation(internal.ai.log.logRequest, {
             userId,
+            workspaceId: args.workspaceId, documentId: args.documentId,
             feature: args.intent,
             model: attempt.model,
             tier,
@@ -181,6 +199,7 @@ export const run = action({
         const raw = err instanceof Error ? err.message : String(err);
         await ctx.runMutation(internal.ai.log.logRequest, {
           userId,
+          workspaceId: args.workspaceId, documentId: args.documentId,
           feature: args.intent,
           model,
           tier,

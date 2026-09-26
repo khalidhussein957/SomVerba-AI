@@ -28,7 +28,7 @@ export default function AdminSubscriptionsPage() {
   const subscribers = useQuery(api.admin.listSubscribers);
   const revenue = useQuery(api.admin.revenueSummary);
   const events = useQuery(api.admin.recentBillingEvents);
-  const seed = useMutation(api.plans.seedDefaults);
+  const seed = useMutation(api.admin.seedPlans);
 
   return (
     <div className="space-y-8">

@@ -15,13 +15,13 @@ export type ExtensionUser = {
 }
 
 const userForExtensionToken = makeFunctionReference<
-  "query",
-  { token: string; now: number },
+  "mutation",
+  { token: string },
   ExtensionUser | null
 >("extension:userForExtensionToken") as unknown as FunctionReference<
-  "query",
+  "mutation",
   "public",
-  { token: string; now: number },
+  { token: string },
   ExtensionUser | null
 >
 
@@ -77,7 +77,7 @@ const rewriteRef = makeFunctionReference<
 export async function fetchUserForToken(
   token: string
 ): Promise<ExtensionUser | null> {
-  return convex.query(userForExtensionToken, { token, now: Date.now() })
+  return convex.mutation(userForExtensionToken, { token })
 }
 
 export async function revokeExtensionToken(token: string): Promise<void> {

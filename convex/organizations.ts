@@ -1,12 +1,15 @@
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { v } from "convex/values";
+import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import {
+  internalMutation,
   mutation,
   query,
   type MutationCtx,
   type QueryCtx,
 } from "./_generated/server";
+import { enrollStudent } from "./assignments";
 
 /**
  * Institutional organizations — Phase 9.3.1 foundation for
@@ -126,7 +129,7 @@ export async function requireOrgRole(
  * `inviteMember`'s patch branch — otherwise a sole orgAdmin could
  * silently self-demote by re-inviting themselves at a lower role.
  */
-async function countOrgAdmins(
+export async function countOrgAdmins(
   ctx: QueryCtx | MutationCtx,
   organizationId: Id<"organizations">,
   excludeUserId?: Id<"users">,
@@ -324,8 +327,12 @@ export const inviteMember = mutation({
     email: v.string(),
     role: orgRoleLiteral,
   },
+  // Existing members get a role patch (`membershipId`); everyone else
+  // gets a pending invitation (`invitationId`) they must accept on
+  // /dashboard/invitations — nobody is added to an org without consent.
   returns: v.object({
-    membershipId: v.id("organizationMembers"),
+    membershipId: v.optional(v.id("organizationMembers")),
+    invitationId: v.optional(v.id("organizationInvitations")),
     updated: v.boolean(),
   }),
   handler: async (ctx, { organizationId, email, role }) => {
@@ -342,13 +349,11 @@ export const inviteMember = mutation({
       .query("users")
       .withIndex("email", (q) => q.eq("email", normalized))
       .first();
-    if (target === null) {
-      throw new Error(
-        "ERR_NO_ACCOUNT: No account with that email. They need to sign up first.",
-      );
-    }
-    const existing = await getOrgMembership(ctx, organizationId, target._id);
-    if (existing !== null) {
+    const existing =
+      target === null
+        ? null
+        : await getOrgMembership(ctx, organizationId, target._id);
+    if (target !== null && existing !== null) {
       // Review fix #1: patch branch was bypassing the last-admin
       // guard. Applying the same guard as `setMemberRole` here so
       // an orgAdmin can't re-invite themselves at a lower role and
@@ -366,14 +371,184 @@ export const inviteMember = mutation({
       await ctx.db.patch(existing._id, { role });
       return { membershipId: existing._id, updated: true };
     }
-    const membershipId = await ctx.db.insert("organizationMembers", {
+    const invitationId = await upsertOrgInvitation(ctx, {
       organizationId,
-      userId: target._id,
+      email: normalized,
       role,
       invitedBy: callerId,
     });
-    await incrementOrgMemberCount(ctx, organizationId, 1);
-    return { membershipId, updated: false };
+    return { invitationId, updated: false };
+  },
+});
+
+// ─── Invitations (invitee side) ────────────────────────────────────
+
+const ORG_INVITE_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
+
+/**
+ * Create or refresh a pending org invitation. Keyed on
+ * (org, email, assignmentId) so re-inviting bumps role + expiry
+ * instead of stacking rows. Shared with `assignments.addStudent`.
+ */
+export async function upsertOrgInvitation(
+  ctx: MutationCtx,
+  args: {
+    organizationId: Id<"organizations">;
+    email: string;
+    role: OrgRole;
+    assignmentId?: Id<"assignments">;
+    invitedBy: Id<"users">;
+  },
+): Promise<Id<"organizationInvitations">> {
+  const now = Date.now();
+  const prior = (
+    await ctx.db
+      .query("organizationInvitations")
+      .withIndex("by_organization_and_email", (q) =>
+        q.eq("organizationId", args.organizationId).eq("email", args.email),
+      )
+      .take(100)
+  ).find((r) => r.assignmentId === args.assignmentId);
+  const fields = {
+    role: args.role,
+    invitedBy: args.invitedBy,
+    createdAt: now,
+    expiresAt: now + ORG_INVITE_TTL_MS,
+  };
+  if (prior !== undefined) {
+    await ctx.db.patch(prior._id, fields);
+    return prior._id;
+  }
+  return await ctx.db.insert("organizationInvitations", {
+    organizationId: args.organizationId,
+    email: args.email,
+    assignmentId: args.assignmentId,
+    ...fields,
+  });
+}
+
+export const listMyInvitations = query({
+  args: { now: v.number() },
+  returns: v.array(
+    v.object({
+      _id: v.id("organizationInvitations"),
+      organizationId: v.id("organizations"),
+      organizationName: v.string(),
+      role: orgRoleLiteral,
+      assignmentTitle: v.union(v.string(), v.null()),
+      invitedByName: v.union(v.string(), v.null()),
+      expiresAt: v.number(),
+    }),
+  ),
+  handler: async (ctx, { now }) => {
+    const userId = await getAuthUserId(ctx);
+    if (userId === null) return [];
+    const me = await ctx.db.get(userId);
+    if (me === null || !me.email) return [];
+    const email = me.email.toLowerCase();
+    const rows = await ctx.db
+      .query("organizationInvitations")
+      .withIndex("by_email", (q) => q.eq("email", email))
+      .take(100);
+    const hydrated = await Promise.all(
+      rows
+        .filter((r) => r.expiresAt > now)
+        .map(async (r) => {
+          const org = await ctx.db.get(r.organizationId);
+          if (org === null) return null;
+          const assignment =
+            r.assignmentId === undefined
+              ? null
+              : await ctx.db.get(r.assignmentId);
+          const inviter = await ctx.db.get(r.invitedBy);
+          return {
+            _id: r._id,
+            organizationId: r.organizationId,
+            organizationName: org.name,
+            role: r.role,
+            assignmentTitle: assignment?.title ?? null,
+            invitedByName: inviter?.name ?? inviter?.email ?? null,
+            expiresAt: r.expiresAt,
+          };
+        }),
+    );
+    return hydrated.filter((r): r is NonNullable<typeof r> => r !== null);
+  },
+});
+
+/**
+ * Accept an org invitation: joins the org with the invited role and,
+ * for assignment invites, provisions the submission workspace (what
+ * `addStudent` used to do directly).
+ */
+export const acceptInvitation = mutation({
+  args: { invitationId: v.id("organizationInvitations") },
+  returns: v.object({
+    organizationId: v.id("organizations"),
+    workspaceId: v.optional(v.id("workspaces")),
+  }),
+  handler: async (ctx, { invitationId }) => {
+    const userId = await getAuthUserId(ctx);
+    if (userId === null) throw new Error("Not authenticated");
+    const inv = await ctx.db.get(invitationId);
+    if (inv === null) throw new Error("Invitation not found");
+    if (inv.expiresAt <= Date.now()) {
+      throw new Error("This invitation has expired.");
+    }
+    const me = await ctx.db.get(userId);
+    if (me === null || !me.email) throw new Error("Missing user record");
+    if (me.email.toLowerCase() !== inv.email) {
+      throw new Error("Invitation was sent to a different email address.");
+    }
+    const org = await ctx.db.get(inv.organizationId);
+    if (org === null) {
+      await ctx.db.delete(invitationId);
+      throw new Error("That organization no longer exists.");
+    }
+    // Idempotent: an existing member keeps their current role.
+    if ((await getOrgMembership(ctx, inv.organizationId, userId)) === null) {
+      await ctx.db.insert("organizationMembers", {
+        organizationId: inv.organizationId,
+        userId,
+        role: inv.role,
+        invitedBy: inv.invitedBy,
+      });
+      await incrementOrgMemberCount(ctx, inv.organizationId, 1);
+    }
+    let workspaceId: Id<"workspaces"> | undefined;
+    if (inv.assignmentId !== undefined) {
+      const assignment = await ctx.db.get(inv.assignmentId);
+      if (
+        assignment !== null &&
+        assignment.organizationId === inv.organizationId
+      ) {
+        const enrolled = await enrollStudent(
+          ctx,
+          assignment,
+          userId,
+          inv.invitedBy,
+        );
+        workspaceId = enrolled.workspaceId;
+      }
+    }
+    await ctx.db.delete(invitationId);
+    return { organizationId: inv.organizationId, workspaceId };
+  },
+});
+
+export const declineInvitation = mutation({
+  args: { invitationId: v.id("organizationInvitations") },
+  returns: v.null(),
+  handler: async (ctx, { invitationId }) => {
+    const userId = await getAuthUserId(ctx);
+    if (userId === null) throw new Error("Not authenticated");
+    const inv = await ctx.db.get(invitationId);
+    if (inv === null) return null;
+    const me = await ctx.db.get(userId);
+    // Silent no-op for someone else's invite — don't leak it exists.
+    if (me?.email?.toLowerCase() !== inv.email) return null;
+    await ctx.db.delete(invitationId);
+    return null;
   },
 });
 
@@ -558,37 +733,104 @@ export const detachWorkspace = mutation({
  * Workspaces are DETACHED (org link cleared) rather than deleted —
  * they may still be paid subscriptions with their own members
  * outside the org. Review fix #4.
+ *
+ * Runs the first batch inline; large orgs continue in scheduled
+ * `continueDeleteOrganization` transactions. Memberships go first
+ * (they're what grants access), the org row last.
  */
 export const deleteOrganization = mutation({
   args: { organizationId: v.id("organizations") },
   returns: v.null(),
   handler: async (ctx, { organizationId }) => {
     await requireOrgRole(ctx, organizationId, "orgAdmin");
-    const org = await ctx.db.get(organizationId);
-    if (org === null) return null;
-    // Detach every attached workspace (keeps the workspace + its
-    // subscription intact).
-    const workspaces = await ctx.db
-      .query("workspaces")
-      .withIndex("by_organization", (q) =>
-        q.eq("organizationId", organizationId),
-      )
-      .take(500);
-    for (const w of workspaces) {
-      await ctx.db.patch(w._id, { organizationId: undefined });
+    if (await deleteOrganizationBatch(ctx, organizationId)) {
+      await ctx.scheduler.runAfter(
+        0,
+        internal.organizations.continueDeleteOrganization,
+        { organizationId },
+      );
     }
-    // Sweep memberships.
-    const members = await ctx.db
-      .query("organizationMembers")
-      .withIndex("by_organization", (q) =>
-        q.eq("organizationId", organizationId),
-      )
-      .take(500);
-    for (const m of members) await ctx.db.delete(m._id);
-    await ctx.db.delete(organizationId);
     return null;
   },
 });
+
+export const continueDeleteOrganization = internalMutation({
+  args: { organizationId: v.id("organizations") },
+  returns: v.null(),
+  handler: async (ctx, { organizationId }) => {
+    if (await deleteOrganizationBatch(ctx, organizationId)) {
+      await ctx.scheduler.runAfter(
+        0,
+        internal.organizations.continueDeleteOrganization,
+        { organizationId },
+      );
+    }
+    return null;
+  },
+});
+
+const ORG_DELETE_BATCH = 200;
+
+/** Deletes up to ORG_DELETE_BATCH rows of org state. Returns true
+ *  while work remains (caller reschedules). */
+async function deleteOrganizationBatch(
+  ctx: MutationCtx,
+  organizationId: Id<"organizations">,
+): Promise<boolean> {
+  let budget = ORG_DELETE_BATCH;
+  const members = await ctx.db
+    .query("organizationMembers")
+    .withIndex("by_organization", (q) =>
+      q.eq("organizationId", organizationId),
+    )
+    .take(budget);
+  for (const m of members) await ctx.db.delete(m._id);
+  budget -= members.length;
+  if (budget <= 0) return true;
+  const invites = await ctx.db
+    .query("organizationInvitations")
+    .withIndex("by_organization", (q) =>
+      q.eq("organizationId", organizationId),
+    )
+    .take(budget);
+  for (const i of invites) await ctx.db.delete(i._id);
+  budget -= invites.length;
+  if (budget <= 0) return true;
+  // Assignments + their student links. The students' submission
+  // workspaces are kept (detached below with the rest).
+  const assignments = await ctx.db
+    .query("assignments")
+    .withIndex("by_organization", (q) =>
+      q.eq("organizationId", organizationId),
+    )
+    .take(budget);
+  for (const a of assignments) {
+    const links = await ctx.db
+      .query("studentAssignments")
+      .withIndex("by_assignment", (q) => q.eq("assignmentId", a._id))
+      .take(budget);
+    for (const l of links) await ctx.db.delete(l._id);
+    budget -= links.length;
+    if (budget <= 0) return true;
+    await ctx.db.delete(a._id);
+    if (--budget <= 0) return true;
+  }
+  const workspaces = await ctx.db
+    .query("workspaces")
+    .withIndex("by_organization", (q) =>
+      q.eq("organizationId", organizationId),
+    )
+    .take(budget);
+  for (const w of workspaces) {
+    await ctx.db.patch(w._id, { organizationId: undefined });
+  }
+  budget -= workspaces.length;
+  if (budget <= 0) return true;
+  if ((await ctx.db.get(organizationId)) !== null) {
+    await ctx.db.delete(organizationId);
+  }
+  return false;
+}
 
 // ─── Helpers (private) ─────────────────────────────────────────────
 
@@ -616,7 +858,7 @@ function normalizeEmailDomain(raw: string | undefined): string | undefined {
   return trimmed;
 }
 
-async function incrementOrgMemberCount(
+export async function incrementOrgMemberCount(
   ctx: MutationCtx,
   organizationId: Id<"organizations">,
   delta: number,
@@ -627,7 +869,7 @@ async function incrementOrgMemberCount(
   await ctx.db.patch(organizationId, { memberCount: next });
 }
 
-async function incrementOrgWorkspaceCount(
+export async function incrementOrgWorkspaceCount(
   ctx: MutationCtx,
   organizationId: Id<"organizations">,
   delta: number,

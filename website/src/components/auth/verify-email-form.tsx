@@ -11,7 +11,7 @@ import { toast } from "sonner";
 import { AuthField, authInputClass } from "@/components/auth/field";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { toastFirstError } from "@/lib/form";
+import { safeRedirect, toastFirstError } from "@/lib/form";
 import {
   verifyEmailSchema,
   type VerifyEmailValues,
@@ -46,11 +46,7 @@ export function VerifyEmailForm() {
       toast.success("Email verified. Signing you in.");
       setIsComplete(true);
       window.setTimeout(() => {
-        const safe =
-          redirectTo.startsWith("/") && !redirectTo.startsWith("//")
-            ? redirectTo
-            : "/dashboard";
-        router.replace(safe);
+        router.replace(safeRedirect(redirectTo));
       }, 1200);
     } catch (err) {
       console.error("verify email error:", err);

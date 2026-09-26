@@ -3,13 +3,18 @@
 import { api } from "@convex/_generated/api";
 import { useQuery } from "convex/react";
 import { Gauge } from "lucide-react";
+import { useNow } from "@/hooks/use-now";
 
 /**
  * Compact "this month" usage summary for the dashboard. Reads
  * users.myUsage which returns plan + limits + counters in one call.
  */
 export function UsageCard() {
-  const usage = useQuery(api.users.myUsage);
+  const usage = useQuery(api.users.myUsage, {
+    // Client clock (queries can't read it); hourly tick is plenty for
+    // the month key.
+    now: useNow(3_600_000),
+  });
 
   if (usage === undefined) {
     return (

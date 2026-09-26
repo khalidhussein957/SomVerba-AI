@@ -1,8 +1,9 @@
 /// <reference types="vite/client" />
 import { convexTest } from "convex-test";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import rateLimiterSchema from "../node_modules/@convex-dev/rate-limiter/src/component/schema";
 import { api } from "./_generated/api";
+import type { Id } from "./_generated/dataModel";
 import schema from "./schema";
 
 const appModules = import.meta.glob("./**/*.ts");
@@ -21,6 +22,35 @@ async function makeUser(t: ReturnType<typeof setupTest>, email: string) {
     ctx.db.insert("users", { email }),
   );
   return { userId, as: t.withIdentity({ subject: userId, issuer: "test" }) };
+}
+
+// Org invites need the invitee's consent: invite, then accept as them.
+async function acceptAs(t: ReturnType<typeof setupTest>, email: string) {
+  const user = await t.run(async (ctx) =>
+    ctx.db
+      .query("users")
+      .withIndex("email", (q) => q.eq("email", email))
+      .first(),
+  );
+  return t.withIdentity({ subject: user!._id, issuer: "test" });
+}
+
+async function joinOrg(
+  t: ReturnType<typeof setupTest>,
+  admin: { as: ReturnType<ReturnType<typeof setupTest>["withIdentity"]> },
+  organizationId: Id<"organizations">,
+  email: string,
+  role: "student" | "faculty" | "supervisor" | "orgAdmin",
+) {
+  const res = await admin.as.mutation(api.organizations.inviteMember, {
+    organizationId,
+    email,
+    role,
+  });
+  const invitee = await acceptAs(t, email);
+  await invitee.mutation(api.organizations.acceptInvitation, {
+    invitationId: res.invitationId!,
+  });
 }
 
 describe("organizations — create + membership", () => {
@@ -64,7 +94,7 @@ describe("organizations — create + membership", () => {
     ).rejects.toThrow(/lowercase/i);
   });
 
-  test("invite → member appears in listMembers", async () => {
+  test("invite needs consent: pending until the invitee accepts", async () => {
     const t = setupTest();
     const alice = await makeUser(t, "a-inv@example.com");
     const bob = await makeUser(t, "b-inv@example.com");
@@ -72,36 +102,81 @@ describe("organizations — create + membership", () => {
       api.organizations.createOrganization,
       { name: "Test Org" },
     );
-    void bob;
     const res = await alice.as.mutation(api.organizations.inviteMember, {
       organizationId: orgId,
       email: "b-inv@example.com",
       role: "faculty",
     });
     expect(res.updated).toBe(false);
-    const members = await alice.as.query(api.organizations.listMembers, {
+    expect(res.invitationId).toBeDefined();
+    // Not a member yet — no membership without consent.
+    let members = await alice.as.query(api.organizations.listMembers, {
+      organizationId: orgId,
+    });
+    expect(members).toHaveLength(1);
+    expect(await bob.as.query(api.organizations.listMine, {})).toHaveLength(0);
+    // Bob sees the invite and accepts.
+    const pending = await bob.as.query(api.organizations.listMyInvitations, {
+      now: Date.now(),
+    });
+    expect(pending).toHaveLength(1);
+    expect(pending[0].organizationName).toBe("Test Org");
+    await bob.as.mutation(api.organizations.acceptInvitation, {
+      invitationId: pending[0]._id,
+    });
+    members = await alice.as.query(api.organizations.listMembers, {
       organizationId: orgId,
     });
     expect(members).toHaveLength(2);
     expect(members.find((m) => m.email === "b-inv@example.com")?.role).toBe(
       "faculty",
     );
+    const mine = await alice.as.query(api.organizations.listMine, {});
+    expect(mine[0].memberCount).toBe(2);
   });
 
-  test("invite for missing account throws ERR_NO_ACCOUNT", async () => {
+  test("declined / someone else's invite never creates a membership", async () => {
+    const t = setupTest();
+    const alice = await makeUser(t, "a-dec@example.com");
+    const bob = await makeUser(t, "b-dec@example.com");
+    const eve = await makeUser(t, "e-dec@example.com");
+    const orgId = await alice.as.mutation(
+      api.organizations.createOrganization,
+      { name: "Org" },
+    );
+    const { invitationId } = await alice.as.mutation(
+      api.organizations.inviteMember,
+      { organizationId: orgId, email: "b-dec@example.com", role: "student" },
+    );
+    await expect(
+      eve.as.mutation(api.organizations.acceptInvitation, {
+        invitationId: invitationId!,
+      }),
+    ).rejects.toThrow(/different email/i);
+    await bob.as.mutation(api.organizations.declineInvitation, {
+      invitationId: invitationId!,
+    });
+    expect(await t.run(async (ctx) => ctx.db.get(invitationId!))).toBeNull();
+    const members = await alice.as.query(api.organizations.listMembers, {
+      organizationId: orgId,
+    });
+    expect(members).toHaveLength(1);
+  });
+
+  test("invite for a not-yet-registered email stays pending", async () => {
     const t = setupTest();
     const alice = await makeUser(t, "a-noacc@example.com");
     const orgId = await alice.as.mutation(
       api.organizations.createOrganization,
       { name: "Test Org" },
     );
-    await expect(
-      alice.as.mutation(api.organizations.inviteMember, {
-        organizationId: orgId,
-        email: "nobody@example.com",
-        role: "student",
-      }),
-    ).rejects.toThrow(/ERR_NO_ACCOUNT/);
+    const res = await alice.as.mutation(api.organizations.inviteMember, {
+      organizationId: orgId,
+      email: "Nobody@Example.com",
+      role: "student",
+    });
+    const inv = await t.run(async (ctx) => ctx.db.get(res.invitationId!));
+    expect(inv?.email).toBe("nobody@example.com");
   });
 
   test("re-invite patches role instead of duplicating", async () => {
@@ -112,11 +187,7 @@ describe("organizations — create + membership", () => {
       api.organizations.createOrganization,
       { name: "Test Org" },
     );
-    await alice.as.mutation(api.organizations.inviteMember, {
-      organizationId: orgId,
-      email: "b-re@example.com",
-      role: "student",
-    });
+    await joinOrg(t, alice, orgId, "b-re@example.com", "student");
     const res2 = await alice.as.mutation(api.organizations.inviteMember, {
       organizationId: orgId,
       email: "b-re@example.com",
@@ -141,11 +212,7 @@ describe("organizations — create + membership", () => {
       api.organizations.createOrganization,
       { name: "Org" },
     );
-    await alice.as.mutation(api.organizations.inviteMember, {
-      organizationId: orgId,
-      email: "student@example.com",
-      role: "student",
-    });
+    await joinOrg(t, alice, orgId, "student@example.com", "student");
     void carol;
     await expect(
       bob.as.mutation(api.organizations.inviteMember, {
@@ -381,11 +448,7 @@ describe("organizations — review-fix hardening", () => {
       api.organizations.createOrganization,
       { name: "Roster" },
     );
-    await alice.as.mutation(api.organizations.inviteMember, {
-      organizationId: orgId,
-      email: "roster-stu@example.com",
-      role: "student",
-    });
+    await joinOrg(t, alice, orgId, "roster-stu@example.com", "student");
     // Student sees the roster but not emails.
     const asStudent = await bob.as.query(api.organizations.listMembers, {
       organizationId: orgId,
@@ -414,11 +477,7 @@ describe("organizations — review-fix hardening", () => {
     expect(mine[0].workspaceCount).toBe(0);
     // Add a member.
     await makeUser(t, "counts-b@example.com");
-    await alice.as.mutation(api.organizations.inviteMember, {
-      organizationId: orgId,
-      email: "counts-b@example.com",
-      role: "student",
-    });
+    await joinOrg(t, alice, orgId, "counts-b@example.com", "student");
     mine = await alice.as.query(api.organizations.listMine, {});
     expect(mine[0].memberCount).toBe(2);
     // Attach a workspace.
@@ -471,5 +530,77 @@ describe("organizations — review-fix hardening", () => {
     const ws = await t.run(async (ctx) => ctx.db.get(wsId));
     expect(ws).not.toBeNull();
     expect(ws?.organizationId).toBeUndefined();
+  });
+
+  test("deleteOrganization batches past 200 members and drops assignments + links", async () => {
+    vi.useFakeTimers();
+    try {
+      const t = setupTest();
+      const alice = await makeUser(t, "big-org@example.com");
+      const orgId = await alice.as.mutation(
+        api.organizations.createOrganization,
+        { name: "Huge U" },
+      );
+      const assignmentId = await alice.as.mutation(
+        api.assignments.createAssignment,
+        { organizationId: orgId, title: "A" },
+      );
+      await t.run(async (ctx) => {
+        for (let i = 0; i < 250; i++) {
+          const userId = await ctx.db.insert("users", {
+            email: `m${i}@example.com`,
+          });
+          await ctx.db.insert("organizationMembers", {
+            organizationId: orgId,
+            userId,
+            role: "student",
+          });
+          if (i < 3) {
+            const workspaceId = await ctx.db.insert("workspaces", {
+              name: `ws${i}`,
+              ownerUserId: userId,
+              personal: false,
+              organizationId: orgId,
+            });
+            await ctx.db.insert("studentAssignments", {
+              assignmentId,
+              organizationId: orgId,
+              studentUserId: userId,
+              workspaceId,
+              status: "assigned",
+            });
+          }
+        }
+      });
+      await alice.as.mutation(api.organizations.deleteOrganization, {
+        organizationId: orgId,
+      });
+      await t.finishAllScheduledFunctions(vi.runAllTimers);
+      const left = await t.run(async (ctx) => ({
+        org: await ctx.db.get(orgId),
+        members: (await ctx.db.query("organizationMembers").collect()).length,
+        assignments: (await ctx.db.query("assignments").collect()).length,
+        links: (await ctx.db.query("studentAssignments").collect()).length,
+        attached: (
+          await ctx.db
+            .query("workspaces")
+            .withIndex("by_organization", (q) =>
+              q.eq("organizationId", orgId),
+            )
+            .collect()
+        ).length,
+        workspaces: (await ctx.db.query("workspaces").collect()).length,
+      }));
+      expect(left).toEqual({
+        org: null,
+        members: 0,
+        assignments: 0,
+        links: 0,
+        attached: 0,
+        workspaces: 3, // detached, not deleted
+      });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

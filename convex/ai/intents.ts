@@ -6,9 +6,8 @@ import { v } from "convex/values";
  * (the action itself) validate against this — keeping them in one
  * place means a new intent gets added everywhere or nowhere.
  *
- * The streaming httpAction in `ai/stream.ts` has its own copy of the
- * *rewrite* subset (no "chat") because it consumes a raw HTTP body,
- * not a Convex validator. Update both when adding a rewrite intent.
+ * The streaming httpAction in `ai/stream.ts` validates its raw HTTP
+ * body against `REWRITE_INTENTS`, derived from the validator below.
  */
 
 /**
@@ -35,6 +34,12 @@ export const rewriteIntentLiteral = v.union(
   v.literal("title"),
   v.literal("abstract"),
 );
+
+/** Plain-array form of `rewriteIntentLiteral` for raw-body checks. */
+export const REWRITE_INTENTS = rewriteIntentLiteral.members.map((m) => m.value);
+
+/** Max length of the free-form `hint` on rewrite requests. */
+export const MAX_HINT_CHARS = 500;
 
 /**
  * Rewrite intents plus the "chat" pseudo-intent that the AI

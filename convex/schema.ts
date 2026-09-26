@@ -11,7 +11,8 @@ export default defineSchema({
     expiresAt: v.number(),
   })
     .index("by_hash", ["tokenHash"])
-    .index("by_user", ["userId"]),
+    .index("by_user", ["userId"])
+    .index("by_expires", ["expiresAt"]),
 
   // Every AI action logs one row here so we can rebuild usage / cost /
   // latency dashboards later without instrumenting each call site.
@@ -33,7 +34,13 @@ export default defineSchema({
     // the per-model pricing table in convex/ai/pricing.ts. Zero when
     // the model isn't in the table; optional for legacy rows.
     costMicroUsd: v.optional(v.number()),
-  }).index("by_user", ["userId"]),
+    // Workspace the request ran in (team/institutional analytics).
+    // Optional: chat, research and legacy rows carry none.
+    workspaceId: v.optional(v.id("workspaces")),
+  })
+    .index("by_user", ["userId"])
+    // Monthly research-quota count (billing/resourceQuota.ts).
+    .index("by_user_and_feature", ["userId", "feature"]),
 
   // Admin-editable plan configuration. Nothing about pricing/quotas/models
   // is hard-coded in application source — seed defaults land in this
@@ -110,6 +117,9 @@ export default defineSchema({
     // is created in `incomplete` state and needs payment to activate.
     latestInvoiceId: v.optional(v.string()),
     latestInvoiceUrl: v.optional(v.string()),
+    // `created_at` of the newest SNAP subscription event applied to this
+    // row; older (out-of-order) events are ignored by the webhook.
+    lastEventAt: v.optional(v.number()),
   })
     .index("by_user", ["userId"])
     .index("by_snap_subscription", ["snapSubscriptionId"])
@@ -146,6 +156,7 @@ export default defineSchema({
     trialEndsAt: v.optional(v.number()),
     latestInvoiceId: v.optional(v.string()),
     latestInvoiceUrl: v.optional(v.string()),
+    lastEventAt: v.optional(v.number()),
   })
     .index("by_workspace", ["workspaceId"])
     .index("by_snap_subscription", ["snapSubscriptionId"])
@@ -423,6 +434,34 @@ export default defineSchema({
     .index("by_workspace_and_email", ["workspaceId", "email"])
     .index("by_expiresAt", ["expiresAt"]),
 
+  // Pending invitations into an organization — the org mirror of
+  // `workspaceInvitations`. Created by `organizations.inviteMember`
+  // and by `assignments.addStudent` (with `assignmentId` set) for
+  // anyone who isn't already an org member; the invitee must accept
+  // before any membership / submission workspace is created. Email
+  // stored lowercased.
+  organizationInvitations: defineTable({
+    organizationId: v.id("organizations"),
+    email: v.string(),
+    role: v.union(
+      v.literal("student"),
+      v.literal("faculty"),
+      v.literal("supervisor"),
+      v.literal("orgAdmin"),
+    ),
+    /** Set by addStudent: accepting also enrolls the invitee in
+     *  this assignment (provisions their submission workspace). */
+    assignmentId: v.optional(v.id("assignments")),
+    invitedBy: v.id("users"),
+    createdAt: v.number(),
+    expiresAt: v.number(),
+  })
+    .index("by_organization", ["organizationId"])
+    .index("by_email", ["email"])
+    .index("by_organization_and_email", ["organizationId", "email"])
+    .index("by_assignment", ["assignmentId"])
+    .index("by_expiresAt", ["expiresAt"]),
+
   // Per-user AI personalisation. Feeds every rewrite + chat request
   // with the user's role, academic level, preferred tone, document
   // type, and free-form custom instructions. Optional across the
@@ -631,7 +670,9 @@ export default defineSchema({
     .index("by_workspace", ["workspaceId"])
     .index("by_document", ["documentId"])
     .index("by_file", ["fileId"])
-    .index("by_doi", ["doi"])
+    // DOI dedup is per-workspace; a global by_doi read scanned every
+    // workspace's copy of a popular paper.
+    .index("by_workspace_and_doi", ["workspaceId", "doi"])
     // Used by the privacy delete-cascade to find manually-created
     // researchSources (fileId undefined) owned by a user without a
     // full-table scan.

@@ -2,7 +2,7 @@
 import { convexTest } from "convex-test";
 import { describe, expect, test } from "vitest";
 import rateLimiterSchema from "../node_modules/@convex-dev/rate-limiter/src/component/schema";
-import { api } from "./_generated/api";
+import { api, internal } from "./_generated/api";
 import schema from "./schema";
 
 const appModules = import.meta.glob("./**/*.ts");
@@ -19,9 +19,8 @@ function setupTest() {
 describe("extension.userForExtensionToken", () => {
   test("returns null for an unknown token", async () => {
     const t = setupTest();
-    const result = await t.query(api.extension.userForExtensionToken, {
+    const result = await t.mutation(api.extension.userForExtensionToken, {
       token: "does-not-exist",
-      now: Date.now(),
     });
     expect(result).toBeNull();
   });
@@ -38,12 +37,40 @@ describe("extension.userForExtensionToken", () => {
       {},
     );
 
-    const future = Date.now() + 1000 * 60 * 60 * 24 * 365;
-    const result = await t.query(api.extension.userForExtensionToken, {
+    await t.run(async (ctx) => {
+      const row = await ctx.db.query("extensionTokens").first();
+      await ctx.db.patch(row!._id, { expiresAt: Date.now() - 1 });
+    });
+    const result = await t.mutation(api.extension.userForExtensionToken, {
       token,
-      now: future,
     });
     expect(result).toBeNull();
+  });
+});
+
+describe("extension.purgeExpired", () => {
+  test("deletes expired tokens and keeps live ones", async () => {
+    const t = setupTest();
+    const userId = await t.run(async (ctx) => {
+      return await ctx.db.insert("users", { email: "purge@example.com" });
+    });
+    await t.run(async (ctx) => {
+      await ctx.db.insert("extensionTokens", {
+        userId,
+        tokenHash: "old",
+        expiresAt: Date.now() - 1000,
+      });
+      await ctx.db.insert("extensionTokens", {
+        userId,
+        tokenHash: "live",
+        expiresAt: Date.now() + 60_000,
+      });
+    });
+    await t.mutation(internal.extension.purgeExpired, {});
+    const rows = await t.run(async (ctx) =>
+      ctx.db.query("extensionTokens").collect(),
+    );
+    expect(rows.map((r) => r.tokenHash)).toEqual(["live"]);
   });
 });
 
@@ -72,9 +99,8 @@ describe("extension.mintForCurrentUser", () => {
     expect(token).toMatch(/^[a-f0-9]{64}$/);
     expect(expiresAt).toBeGreaterThan(Date.now());
 
-    const lookup = await t.query(api.extension.userForExtensionToken, {
+    const lookup = await t.mutation(api.extension.userForExtensionToken, {
       token,
-      now: Date.now(),
     });
     expect(lookup).toMatchObject({
       _id: userId,
@@ -117,9 +143,8 @@ describe("extension.revokeToken", () => {
 
     await t.mutation(api.extension.revokeToken, { token });
 
-    const result = await t.query(api.extension.userForExtensionToken, {
+    const result = await t.mutation(api.extension.userForExtensionToken, {
       token,
-      now: Date.now(),
     });
     expect(result).toBeNull();
   });
@@ -146,9 +171,8 @@ describe("extension.revokeAllForCurrentUser", () => {
     expect(revoked).toBe(3);
 
     for (const { token } of tokens) {
-      const result = await t.query(api.extension.userForExtensionToken, {
+      const result = await t.mutation(api.extension.userForExtensionToken, {
         token,
-        now: Date.now(),
       });
       expect(result).toBeNull();
     }

@@ -2,7 +2,7 @@
 
 import NumberFlow from "@number-flow/react";
 import confetti from "canvas-confetti";
-import { motion, useSpring } from "framer-motion";
+import { motion, useSpring } from "motion/react";
 import { Check, Star as LucideStar } from "lucide-react";
 import Link from "next/link";
 import {

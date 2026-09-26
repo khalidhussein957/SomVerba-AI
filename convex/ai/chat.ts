@@ -11,7 +11,13 @@ import { estimateCostMicroUsd } from "./pricing";
 import {
   classifyProviderError,
   friendlyErrorMessage,
-} from "./providers";
+} from "./providerErrors";
+import {
+  geminiGenerationConfig,
+  geminiOutputTokens,
+  providerForModel,
+  requireKey,
+} from "./providerStreams";
 
 /**
  * Chat action for the AI Assistant surface. Unlike `rewrite.run`,
@@ -27,18 +33,10 @@ import {
 
 const CHAT_SYSTEM = `You are SomVerba's writing assistant. Help the user think through, outline, and improve their writing. Prefer concise, actionable replies. When you propose a rewrite, present the option, not a lecture. Never fabricate citations or facts.`;
 
-const messageArg = v.object({
-  role: v.union(v.literal("user"), v.literal("assistant")),
-  content: v.string(),
-});
-
 export const send = action({
   args: {
     conversationId: v.id("conversations"),
     userMessage: v.string(),
-    // Optional passthrough of the current history if the client already
-    // has it — saves a round-trip. Otherwise we fetch server-side.
-    history: v.optional(v.array(messageArg)),
   },
   returns: v.object({
     reply: v.string(),
@@ -54,9 +52,18 @@ export const send = action({
     const trimmed = args.userMessage.trim();
     if (trimmed.length === 0) throw new Error("Message is empty");
 
-    // Reserve quota against the "ask" intent since chat is
-    // conversational instruction. checkAndConsume picks the small-tier
-    // model per plan config; chat doesn't need premium.
+    // Attach the caller's writing profile + workspace-level prompt to
+    // the chat system message so the assistant knows who it's talking
+    // to. Workspace context isn't tied to a specific doc here — chat
+    // is a global surface — so we only pass userId. Read before the
+    // quota reservation so a failure here can't burn a slot.
+    const contextPreamble = await ctx.runQuery(
+      internal.aiContext.buildPreambleForUser,
+      { userId },
+    );
+
+    // Reserve quota against the "chat" intent. checkAndConsume picks
+    // the small-tier model per plan config; chat doesn't need premium.
     const gate: {
       model: string;
       tier: "small" | "large";
@@ -68,50 +75,39 @@ export const send = action({
     });
 
     // Persist the user's turn immediately so it survives if the
-    // provider call fails or the client navigates away.
-    await ctx.runMutation(internal.chat.appendUserMessage, {
-      conversationId: args.conversationId,
-      userId,
-      content: trimmed,
-    });
-
-    // Assemble the chat history. Client passthrough beats a DB read.
-    // We cap at the last 20 turns to keep the prompt cost bounded.
+    // provider call fails or the client navigates away, then load the
+    // last 20 turns (including this one) from the DB — never from the
+    // client. Refund the slot if either step fails.
     let history: Array<{ role: "user" | "assistant"; content: string }>;
-    if (args.history !== undefined) {
-      history = args.history;
-    } else {
-      const messages: Array<{ role: "user" | "assistant"; content: string }> =
-        await ctx.runQuery(internal.chat.listMessagesForAction, {
-          conversationId: args.conversationId,
-          userId,
-        });
-      history = messages;
+    try {
+      await ctx.runMutation(internal.chat.appendUserMessage, {
+        conversationId: args.conversationId,
+        userId,
+        content: trimmed,
+      });
+      history = await ctx.runQuery(internal.chat.listMessagesForAction, {
+        conversationId: args.conversationId,
+        userId,
+      });
+    } catch (err) {
+      await ctx.runMutation(internal.ai.quota.refund, {
+        userId,
+        tier: gate.tier,
+      });
+      throw err;
     }
-    // Include the just-appended user message in case the client passed
-    // stale history.
-    if (history[history.length - 1]?.content !== trimmed) {
-      history = [...history, { role: "user" as const, content: trimmed }];
-    }
-    // Trim to last 20 to bound cost.
-    if (history.length > 20) history = history.slice(-20);
-
-    // Attach the caller's writing profile + workspace-level prompt to
-    // the chat system message so the assistant knows who it's talking
-    // to. Workspace context isn't tied to a specific doc here — chat
-    // is a global surface — so we only pass userId.
-    const contextPreamble = await ctx.runQuery(
-      internal.aiContext.buildPreambleForUser,
-      { userId },
-    );
 
     const start = Date.now();
+    // Set once the provider returned; later failures (DB / log writes)
+    // must not refund the slot.
+    let completed = false;
     try {
       const result = await chat({
         model: gate.model,
         system: contextPreamble + CHAT_SYSTEM,
         history,
       });
+      completed = true;
       const latencyMs = Date.now() - start;
 
       await ctx.runMutation(internal.chat.appendAssistantMessage, {
@@ -147,6 +143,7 @@ export const send = action({
         latencyMs,
       };
     } catch (err) {
+      if (completed) throw err;
       const latencyMs = Date.now() - start;
       const kind = classifyProviderError(err);
       await ctx.runMutation(internal.ai.quota.refund, {
@@ -256,47 +253,14 @@ async function chat(args: {
     contents,
     config: {
       systemInstruction: args.system,
-      maxOutputTokens: 1024,
+      ...geminiGenerationConfig(args.model, 1024),
     },
   });
   const text = (response.text ?? "").trim();
   return {
     text,
     inputTokens: response.usageMetadata?.promptTokenCount ?? 0,
-    outputTokens: response.usageMetadata?.candidatesTokenCount ?? 0,
+    outputTokens: geminiOutputTokens(response.usageMetadata) ?? 0,
     model: args.model,
   };
 }
-
-type Provider = "anthropic" | "openai" | "gemini" | "openrouter";
-
-function providerForModel(model: string): Provider {
-  if (model.startsWith("openrouter/")) return "openrouter";
-  const m = model.toLowerCase();
-  if (m.startsWith("claude")) return "anthropic";
-  if (m.startsWith("gemini")) return "gemini";
-  if (
-    m.startsWith("gpt") ||
-    m.startsWith("o1") ||
-    m.startsWith("o3") ||
-    m.startsWith("o4") ||
-    m.startsWith("chatgpt")
-  )
-    return "openai";
-  throw new Error(`Unknown model prefix: "${model}"`);
-}
-
-function requireKey(provider: Provider): string {
-  const envName =
-    provider === "anthropic"
-      ? "ANTHROPIC_API_KEY"
-      : provider === "openai"
-        ? "OPENAI_API_KEY"
-        : provider === "gemini"
-          ? "GEMINI_API_KEY"
-          : "OPENROUTER_API_KEY";
-  const value = process.env[envName];
-  if (!value) throw new Error(`${envName} is not set`);
-  return value;
-}
-

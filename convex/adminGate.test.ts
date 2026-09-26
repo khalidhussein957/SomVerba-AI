@@ -93,7 +93,7 @@ describe("admin gate on privileged endpoints", () => {
     );
     const asBoss = t.withIdentity({ subject: boss, issuer: "test" });
     // Seed a plan so the mutation body reaches the auth check first.
-    await asBoss.mutation(api.plans.seedDefaults, {});
+    await asBoss.mutation(api.admin.seedPlans, {});
     const asRandom = t.withIdentity({ subject: random, issuer: "test" });
     await expect(
       asRandom.mutation(api.admin.setUserPlan, {

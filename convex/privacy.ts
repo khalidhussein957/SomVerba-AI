@@ -1,25 +1,42 @@
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { v } from "convex/values";
-import type { Id } from "./_generated/dataModel";
-import { mutation, query } from "./_generated/server";
+import { internal } from "./_generated/api";
+import type { Id, TableNames } from "./_generated/dataModel";
+import {
+  internalMutation,
+  mutation,
+  query,
+  type MutationCtx,
+} from "./_generated/server";
+import { countOrgAdmins, incrementOrgMemberCount } from "./organizations";
+import {
+  CASCADE_BATCH,
+  getMembership,
+  startWorkspaceDeletion,
+} from "./workspaces";
 
 /**
  * Data export + account deletion. Both operations only touch the
- * caller's own data — never someone else's — and both cascade every
- * related row so a delete leaves no orphaned documents, files,
- * projects, invoices, or usage counters behind.
+ * caller's own data — never someone else's.
  *
  * Users with an active paid SNAP subscription must cancel first. This
  * mutation refuses to delete an account that still has a live
  * subscription so an orphaned SNAP customer doesn't keep billing.
  */
 
+// Per-section caps for the export. `truncated` tells the client when
+// any section hit its cap.
+const EXPORT_CAP = 500;
+const EXPORT_AI_CAP = 5000;
+
 export const exportMyData = query({
   args: {},
+  // No `exportedAt`: queries can't read the clock — the client stamps
+  // the download itself.
   returns: v.union(
     v.null(),
     v.object({
-      exportedAt: v.number(),
+      truncated: v.boolean(),
       user: v.object({
         email: v.union(v.string(), v.null()),
         name: v.union(v.string(), v.null()),
@@ -87,28 +104,31 @@ export const exportMyData = query({
     const sub = await ctx.db
       .query("userSubscriptions")
       .withIndex("by_user", (q) => q.eq("userId", userId))
-      .unique();
+      .first();
 
     const documents = await ctx.db
       .query("documents")
-      .withIndex("by_user", (q) => q.eq("userId", userId))
-      .collect();
+      .withIndex("by_user_and_updated", (q) => q.eq("userId", userId))
+      .order("desc")
+      .take(EXPORT_CAP);
     const files = await ctx.db
       .query("files")
       .withIndex("by_user", (q) => q.eq("userId", userId))
-      .collect();
+      .take(EXPORT_CAP);
     const academicProjects = await ctx.db
       .query("academicProjects")
       .withIndex("by_user", (q) => q.eq("userId", userId))
-      .collect();
+      .take(EXPORT_CAP);
     const invoices = await ctx.db
       .query("invoices")
       .withIndex("by_user_and_updated", (q) => q.eq("userId", userId))
-      .collect();
+      .order("desc")
+      .take(EXPORT_CAP);
     const aiRequests = await ctx.db
       .query("aiRequests")
       .withIndex("by_user", (q) => q.eq("userId", userId))
-      .collect();
+      .order("desc")
+      .take(EXPORT_AI_CAP);
 
     let totalInputTokens = 0;
     let totalOutputTokens = 0;
@@ -120,7 +140,12 @@ export const exportMyData = query({
     }
 
     return {
-      exportedAt: Date.now(),
+      truncated:
+        documents.length === EXPORT_CAP ||
+        files.length === EXPORT_CAP ||
+        academicProjects.length === EXPORT_CAP ||
+        invoices.length === EXPORT_CAP ||
+        aiRequests.length === EXPORT_AI_CAP,
       user: {
         email: user.email ?? null,
         name: user.name ?? null,
@@ -173,20 +198,25 @@ export const exportMyData = query({
 });
 
 /**
- * Delete the caller's account and every row they own. Refuses if the
- * caller still has an active SNAP subscription so an orphaned SNAP
- * customer doesn't continue to bill without a way to log in.
+ * Delete the caller's account. All refusals are checked up front
+ * (this transaction), then the actual deletion runs in bounded
+ * batches — the first inline, the rest via scheduled
+ * `deleteAccountBatch` transactions.
  *
- * Cascade order (child → parent):
- *   invoices, billingEvents (their own), userSubscriptions
- *   chatMessages, conversations
- *   projectReviews, claimEvidence, outlineSections, academicProjects
- *   versions, documents
- *   fileChunks, researchSources, files (storage blobs deleted separately)
- *   usage, aiRequests, writingProfiles
- *   workspaces (personal-only), workspaceMembers rows for this user
- *   extensionTokens
- *   users record (auth-table row)
+ * What goes:
+ *   - sign-in state (auth sessions / refresh tokens / accounts /
+ *     verification codes) — first, so the account is unusable at once
+ *   - personal workspaces, via the workspace cascade
+ *   - private rows: conversations + chatMessages, notifications,
+ *     usage, aiRequests, writingProfiles, extensionTokens, billing
+ *     rows, legacy documents with no workspace
+ *   - memberships (workspace + org), studentAssignments links,
+ *     pending invitations to the user's email
+ *   - the users row, last
+ * What stays: content the user created inside shared workspaces
+ * (documents, files, sources, projects, comments) — it belongs to
+ * the team. Assignment submission workspaces the student owns are
+ * handed to the assignment's owner.
  */
 export const deleteMyAccount = mutation({
   args: {
@@ -211,7 +241,7 @@ export const deleteMyAccount = mutation({
     const sub = await ctx.db
       .query("userSubscriptions")
       .withIndex("by_user", (q) => q.eq("userId", userId))
-      .unique();
+      .first();
     if (
       sub?.snapSubscriptionId !== undefined &&
       sub.status !== "canceled" &&
@@ -222,170 +252,278 @@ export const deleteMyAccount = mutation({
       );
     }
 
-    // ── Billing side ────────────────────────────────────────────
-    for (const inv of await ctx.db
-      .query("invoices")
-      .withIndex("by_user_and_updated", (q) => q.eq("userId", userId))
-      .collect()) {
-      await ctx.db.delete(inv._id);
-    }
-    for (const evt of await ctx.db
-      .query("billingEvents")
-      .withIndex("by_user_and_time", (q) => q.eq("userId", userId))
-      .collect()) {
-      await ctx.db.delete(evt._id);
-    }
-    if (sub) await ctx.db.delete(sub._id);
-
-    // ── AI conversations ─────────────────────────────────────────
-    const conversations = await ctx.db
-      .query("conversations")
+    // Don't orphan an organization.
+    for (const m of await ctx.db
+      .query("organizationMembers")
       .withIndex("by_user", (q) => q.eq("userId", userId))
-      .collect();
-    for (const conv of conversations) {
-      const msgs = await ctx.db
-        .query("chatMessages")
-        .withIndex("by_conversation", (q) =>
-          q.eq("conversationId", conv._id),
-        )
-        .collect();
-      for (const m of msgs) await ctx.db.delete(m._id);
-      await ctx.db.delete(conv._id);
-    }
-
-    // ── Academic projects (cascade) ──────────────────────────────
-    const projects = await ctx.db
-      .query("academicProjects")
-      .withIndex("by_user", (q) => q.eq("userId", userId))
-      .collect();
-    for (const p of projects) {
-      for (const rv of await ctx.db
-        .query("projectReviews")
-        .withIndex("by_project", (q) => q.eq("projectId", p._id))
-        .collect()) {
-        await ctx.db.delete(rv._id);
+      .take(100)) {
+      if (
+        m.role === "orgAdmin" &&
+        (await countOrgAdmins(ctx, m.organizationId, userId)) === 0
+      ) {
+        const org = await ctx.db.get(m.organizationId);
+        throw new Error(
+          `You're the last admin of "${org?.name ?? "an organization"}". Promote another admin or delete the organization first.`,
+        );
       }
-      for (const ev of await ctx.db
-        .query("claimEvidence")
-        .withIndex("by_project", (q) => q.eq("projectId", p._id))
-        .collect()) {
-        await ctx.db.delete(ev._id);
-      }
-      for (const sec of await ctx.db
-        .query("outlineSections")
-        .withIndex("by_project_and_order", (q) =>
-          q.eq("projectId", p._id),
-        )
-        .collect()) {
-        await ctx.db.delete(sec._id);
-      }
-      await ctx.db.delete(p._id);
     }
 
-    // ── Documents + versions ─────────────────────────────────────
-    const documents = await ctx.db
-      .query("documents")
-      .withIndex("by_user", (q) => q.eq("userId", userId))
-      .collect();
-    for (const doc of documents) {
-      const versions = await ctx.db
-        .query("versions")
-        .withIndex("by_document", (q) => q.eq("documentId", doc._id))
-        .collect();
-      for (const v of versions) await ctx.db.delete(v._id);
-      await ctx.db.delete(doc._id);
-    }
-
-    // ── Files, chunks, sources, storage blobs ────────────────────
-    const files = await ctx.db
-      .query("files")
-      .withIndex("by_user", (q) => q.eq("userId", userId))
-      .collect();
-    for (const f of files) {
-      const chunks = await ctx.db
-        .query("fileChunks")
-        .withIndex("by_file_and_chunk", (q) => q.eq("fileId", f._id))
-        .collect();
-      for (const c of chunks) await ctx.db.delete(c._id);
-      const sources = await ctx.db
-        .query("researchSources")
-        .withIndex("by_file", (q) => q.eq("fileId", f._id))
-        .collect();
-      for (const s of sources) await ctx.db.delete(s._id);
-      await ctx.storage.delete(f.storageId).catch(() => {
-        /* best effort */
-      });
-      await ctx.db.delete(f._id);
-    }
-
-    // Manually-created researchSources (not tied to a file) owned by
-    // this user. Uses the by_user index so the delete-cascade doesn't
-    // scan the whole table.
-    for (const src of await ctx.db
-      .query("researchSources")
-      .withIndex("by_user", (q) => q.eq("userId", userId))
-      .collect()) {
-      if (src.fileId === undefined) await ctx.db.delete(src._id);
-    }
-
-    // ── Usage + AI + writing profile ─────────────────────────────
-    for (const u of await ctx.db
-      .query("usage")
-      .withIndex("by_user_and_month", (q) => q.eq("userId", userId))
-      .collect()) {
-      await ctx.db.delete(u._id);
-    }
-    for (const r of await ctx.db
-      .query("aiRequests")
-      .withIndex("by_user", (q) => q.eq("userId", userId))
-      .collect()) {
-      await ctx.db.delete(r._id);
-    }
-    const profile = await ctx.db
-      .query("writingProfiles")
-      .withIndex("by_user", (q) => q.eq("userId", userId))
-      .unique();
-    if (profile !== null) await ctx.db.delete(profile._id);
-
-    // ── Workspaces owned + memberships ───────────────────────────
-    const ownedWorkspaces = await ctx.db
+    // Shared workspaces the user owns: assignment submission
+    // workspaces go to the assignment's owner; anything else needs
+    // a manual transfer/delete first.
+    for (const ws of await ctx.db
       .query("workspaces")
       .withIndex("by_owner", (q) => q.eq("ownerUserId", userId))
-      .collect();
-    for (const ws of ownedWorkspaces) {
-      // Only wipe personal workspaces cleanly. Shared workspaces
-      // need a member transfer first — refuse the delete otherwise.
-      if (!ws.personal) {
+      .filter((q) => q.eq(q.field("personal"), false))
+      .take(200)) {
+      const link = await ctx.db
+        .query("studentAssignments")
+        .withIndex("by_workspace", (q) => q.eq("workspaceId", ws._id))
+        .filter((q) => q.eq(q.field("studentUserId"), userId))
+        .first();
+      const assignment = link && (await ctx.db.get(link.assignmentId));
+      if (!assignment) {
         throw new Error(
           `You own a shared workspace ("${ws.name}"). Transfer ownership or delete the workspace before deleting your account.`,
         );
       }
-      const members = await ctx.db
-        .query("workspaceMembers")
-        .withIndex("by_workspace", (q) => q.eq("workspaceId", ws._id))
-        .collect();
-      for (const m of members) await ctx.db.delete(m._id);
-      await ctx.db.delete(ws._id);
-    }
-    // Membership rows in other people's workspaces.
-    for (const m of await ctx.db
-      .query("workspaceMembers")
-      .withIndex("by_user", (q) => q.eq("userId", userId))
-      .collect()) {
-      await ctx.db.delete(m._id);
-    }
-
-    // ── Extension tokens ─────────────────────────────────────────
-    for (const t of await ctx.db
-      .query("extensionTokens")
-      .withIndex("by_user", (q) => q.eq("userId", userId))
-      .collect()) {
-      await ctx.db.delete(t._id);
+      await ctx.db.patch(ws._id, {
+        ownerUserId: assignment.ownerUserId,
+        // Drop the student's name from the workspace title.
+        name: `${assignment.title} — former student`.slice(0, 80),
+      });
+      if (
+        (await getMembership(ctx, ws._id, assignment.ownerUserId)) === null
+      ) {
+        await ctx.db.insert("workspaceMembers", {
+          workspaceId: ws._id,
+          userId: assignment.ownerUserId,
+          role: "admin",
+        });
+      }
     }
 
-    // Finally: the user row itself. Auth flows will fail immediately
-    // after, forcing the client to redirect to sign-in.
-    await ctx.db.delete(userId as Id<"users">);
+    if (await deleteAccountRows(ctx, userId, user.email.toLowerCase())) {
+      await ctx.scheduler.runAfter(0, internal.privacy.deleteAccountBatch, {
+        userId,
+        email: user.email.toLowerCase(),
+      });
+    }
     return null;
   },
 });
+
+export const deleteAccountBatch = internalMutation({
+  args: { userId: v.id("users"), email: v.string() },
+  returns: v.null(),
+  handler: async (ctx, { userId, email }) => {
+    if (await deleteAccountRows(ctx, userId, email)) {
+      await ctx.scheduler.runAfter(0, internal.privacy.deleteAccountBatch, {
+        userId,
+        email,
+      });
+    }
+    return null;
+  },
+});
+
+// ponytail: fixed row budget per transaction; switch to
+// ctx.meta.getTransactionMetrics() if large rows hit byte limits.
+const ACCOUNT_DELETE_BATCH = 200;
+
+/** Deletes up to ACCOUNT_DELETE_BATCH of the user's rows, the users
+ *  row itself last. Returns true while work remains. */
+async function deleteAccountRows(
+  ctx: MutationCtx,
+  userId: Id<"users">,
+  email: string,
+): Promise<boolean> {
+  let budget = ACCOUNT_DELETE_BATCH;
+  // Returns true once the budget is spent (caller should stop).
+  const drain = async (rows: Array<{ _id: Id<TableNames> }>) => {
+    for (const r of rows) await ctx.db.delete(r._id);
+    budget -= rows.length;
+    return budget <= 0;
+  };
+
+  // ── Sign-in state first ──────────────────────────────────────
+  for (const s of await ctx.db
+    .query("authSessions")
+    .withIndex("userId", (q) => q.eq("userId", userId))
+    .take(budget)) {
+    if (
+      (await drain(
+        await ctx.db
+          .query("authRefreshTokens")
+          .withIndex("sessionId", (q) => q.eq("sessionId", s._id))
+          .take(budget),
+      )) ||
+      (await drain([s]))
+    )
+      return true;
+  }
+  for (const a of await ctx.db
+    .query("authAccounts")
+    .withIndex("userIdAndProvider", (q) => q.eq("userId", userId))
+    .take(budget)) {
+    if (
+      (await drain(
+        await ctx.db
+          .query("authVerificationCodes")
+          .withIndex("accountId", (q) => q.eq("accountId", a._id))
+          .take(budget),
+      )) ||
+      (await drain([a]))
+    )
+      return true;
+  }
+
+  // ── Personal workspaces (each runs its own batched cascade) ──
+  for (const ws of await ctx.db
+    .query("workspaces")
+    .withIndex("by_owner", (q) => q.eq("ownerUserId", userId))
+    .filter((q) => q.eq(q.field("personal"), true))
+    .take(5)) {
+    await startWorkspaceDeletion(ctx, ws);
+    // Its inline batch spent up to CASCADE_BATCH of our headroom.
+    budget -= CASCADE_BATCH;
+    if (budget <= 0) return true;
+  }
+
+  // ── Memberships, links, invitations ──────────────────────────
+  if (
+    await drain(
+      await ctx.db
+        .query("workspaceMembers")
+        .withIndex("by_user", (q) => q.eq("userId", userId))
+        .take(budget),
+    )
+  )
+    return true;
+  const orgMemberships = await ctx.db
+    .query("organizationMembers")
+    .withIndex("by_user", (q) => q.eq("userId", userId))
+    .take(budget);
+  for (const m of orgMemberships) {
+    await incrementOrgMemberCount(ctx, m.organizationId, -1);
+  }
+  if (await drain(orgMemberships)) return true;
+  const links = await ctx.db
+    .query("studentAssignments")
+    .withIndex("by_student", (q) => q.eq("studentUserId", userId))
+    .take(budget);
+  for (const link of links) {
+    const assignment = await ctx.db.get(link.assignmentId);
+    if (assignment !== null) {
+      await ctx.db.patch(assignment._id, {
+        studentCount: Math.max(0, (assignment.studentCount ?? 1) - 1),
+      });
+    }
+  }
+  if (await drain(links)) return true;
+  if (
+    (await drain(
+      await ctx.db
+        .query("workspaceInvitations")
+        .withIndex("by_email", (q) => q.eq("email", email))
+        .take(budget),
+    )) ||
+    (await drain(
+      await ctx.db
+        .query("organizationInvitations")
+        .withIndex("by_email", (q) => q.eq("email", email))
+        .take(budget),
+    ))
+  )
+    return true;
+
+  // ── Private rows ─────────────────────────────────────────────
+  for (const conv of await ctx.db
+    .query("conversations")
+    .withIndex("by_user", (q) => q.eq("userId", userId))
+    .take(budget)) {
+    if (
+      (await drain(
+        await ctx.db
+          .query("chatMessages")
+          .withIndex("by_conversation", (q) => q.eq("conversationId", conv._id))
+          .take(budget),
+      )) ||
+      (await drain([conv]))
+    )
+      return true;
+  }
+  // Legacy documents that never got a workspace (anything in a
+  // workspace was handled by the personal cascade or stays shared).
+  for (const doc of await ctx.db
+    .query("documents")
+    .withIndex("by_user", (q) => q.eq("userId", userId))
+    .filter((q) => q.eq(q.field("workspaceId"), undefined))
+    .take(budget)) {
+    if (
+      (await drain(
+        await ctx.db
+          .query("versions")
+          .withIndex("by_document", (q) => q.eq("documentId", doc._id))
+          .take(budget),
+      )) ||
+      (await drain([doc]))
+    )
+      return true;
+  }
+  if (
+    (await drain(
+      await ctx.db
+        .query("notifications")
+        .withIndex("by_user_and_created", (q) => q.eq("userId", userId))
+        .take(budget),
+    )) ||
+    (await drain(
+      await ctx.db
+        .query("usage")
+        .withIndex("by_user_and_month", (q) => q.eq("userId", userId))
+        .take(budget),
+    )) ||
+    (await drain(
+      await ctx.db
+        .query("aiRequests")
+        .withIndex("by_user", (q) => q.eq("userId", userId))
+        .take(budget),
+    )) ||
+    (await drain(
+      await ctx.db
+        .query("writingProfiles")
+        .withIndex("by_user", (q) => q.eq("userId", userId))
+        .take(budget),
+    )) ||
+    (await drain(
+      await ctx.db
+        .query("extensionTokens")
+        .withIndex("by_user", (q) => q.eq("userId", userId))
+        .take(budget),
+    )) ||
+    (await drain(
+      await ctx.db
+        .query("invoices")
+        .withIndex("by_user_and_updated", (q) => q.eq("userId", userId))
+        .take(budget),
+    )) ||
+    (await drain(
+      await ctx.db
+        .query("billingEvents")
+        .withIndex("by_user_and_time", (q) => q.eq("userId", userId))
+        .take(budget),
+    )) ||
+    (await drain(
+      await ctx.db
+        .query("userSubscriptions")
+        .withIndex("by_user", (q) => q.eq("userId", userId))
+        .take(budget),
+    ))
+  )
+    return true;
+
+  // Finally the user row itself.
+  if ((await ctx.db.get(userId)) !== null) await ctx.db.delete(userId);
+  return false;
+}

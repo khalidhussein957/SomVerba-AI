@@ -3,6 +3,7 @@ import { convexTest } from "convex-test";
 import { describe, expect, test } from "vitest";
 import rateLimiterSchema from "../node_modules/@convex-dev/rate-limiter/src/component/schema";
 import { api, internal } from "./_generated/api";
+import type { Id } from "./_generated/dataModel";
 import schema from "./schema";
 
 const appModules = import.meta.glob("./**/*.ts");
@@ -31,6 +32,23 @@ async function makeWorkspace(
   return { owner, asOwner, wsId };
 }
 
+// inviteByEmail now only creates a pending invitation for non-members,
+// so seat-filling inserts membership rows directly.
+async function addMember(
+  t: ReturnType<typeof setupTest>,
+  workspaceId: Id<"workspaces">,
+  email: string,
+) {
+  await t.run(async (ctx) => {
+    const userId = await ctx.db.insert("users", { email });
+    await ctx.db.insert("workspaceMembers", {
+      workspaceId,
+      userId,
+      role: "editor",
+    });
+  });
+}
+
 describe("workspaceBilling — seat enforcement", () => {
   test("forWorkspace returns free-tier default when no subscription row exists", async () => {
     const t = setupTest();
@@ -51,14 +69,7 @@ describe("workspaceBilling — seat enforcement", () => {
     // Fill the workspace to the free-tier limit (5 members total,
     // owner is already 1 so add 4 more).
     for (let i = 0; i < 4; i++) {
-      await t.run(async (ctx) =>
-        ctx.db.insert("users", { email: `seat${i}@example.com` }),
-      );
-      await asOwner.mutation(api.workspaces.inviteByEmail, {
-        workspaceId: wsId,
-        email: `seat${i}@example.com`,
-        role: "editor",
-      });
+      await addMember(t, wsId, `seat${i}@example.com`);
     }
     // The 6th member should be refused.
     await t.run(async (ctx) =>
@@ -78,14 +89,7 @@ describe("workspaceBilling — seat enforcement", () => {
     const { asOwner, wsId } = await makeWorkspace(t, "owner-patch@example.com");
     // Fill to the cap.
     for (let i = 0; i < 4; i++) {
-      await t.run(async (ctx) =>
-        ctx.db.insert("users", { email: `member${i}@example.com` }),
-      );
-      await asOwner.mutation(api.workspaces.inviteByEmail, {
-        workspaceId: wsId,
-        email: `member${i}@example.com`,
-        role: "editor",
-      });
+      await addMember(t, wsId, `member${i}@example.com`);
     }
     // Re-inviting an existing member with a different role should
     // succeed even at the cap — it's an update, not a new seat.
@@ -102,14 +106,7 @@ describe("workspaceBilling — seat enforcement", () => {
     const { asOwner, wsId } = await makeWorkspace(t, "owner-plan@example.com");
     // Fill to the free-tier cap of 5.
     for (let i = 0; i < 4; i++) {
-      await t.run(async (ctx) =>
-        ctx.db.insert("users", { email: `p${i}@example.com` }),
-      );
-      await asOwner.mutation(api.workspaces.inviteByEmail, {
-        workspaceId: wsId,
-        email: `p${i}@example.com`,
-        role: "editor",
-      });
+      await addMember(t, wsId, `p${i}@example.com`);
     }
     // Simulate a paid team plan by inserting a row directly.
     await t.run(async (ctx) =>
@@ -129,12 +126,14 @@ describe("workspaceBilling — seat enforcement", () => {
       email: "extra@example.com",
       role: "editor",
     });
+    // Past the free cap, but the seat check passes → invitation created.
     expect(result.updated).toBe(false);
+    expect(result.invitationId).toBeDefined();
     const summary = await asOwner.query(api.workspaceBilling.forWorkspace, {
       workspaceId: wsId,
     });
     expect(summary?.seatLimit).toBe(20);
-    expect(summary?.seatsInUse).toBe(6);
+    expect(summary?.seatsInUse).toBe(5);
   });
 
   test("accept refuses when the workspace is already at cap", async () => {
@@ -142,14 +141,7 @@ describe("workspaceBilling — seat enforcement", () => {
     const { asOwner, wsId } = await makeWorkspace(t, "owner-acc@example.com");
     // Fill to cap.
     for (let i = 0; i < 4; i++) {
-      await t.run(async (ctx) =>
-        ctx.db.insert("users", { email: `fill${i}@example.com` }),
-      );
-      await asOwner.mutation(api.workspaces.inviteByEmail, {
-        workspaceId: wsId,
-        email: `fill${i}@example.com`,
-        role: "editor",
-      });
+      await addMember(t, wsId, `fill${i}@example.com`);
     }
     // Pre-create a pending invite for a user who doesn't exist yet
     // (so it goes down the pending path, not the direct add).
@@ -237,14 +229,7 @@ describe("workspaceBilling — switchToFree guardrails", () => {
       }),
     );
     for (let i = 0; i < 6; i++) {
-      await t.run(async (ctx) =>
-        ctx.db.insert("users", { email: `over${i}@example.com` }),
-      );
-      await asOwner.mutation(api.workspaces.inviteByEmail, {
-        workspaceId: wsId,
-        email: `over${i}@example.com`,
-        role: "editor",
-      });
+      await addMember(t, wsId, `over${i}@example.com`);
     }
     // Owner + 6 = 7 members, > 5 free cap.
     await expect(

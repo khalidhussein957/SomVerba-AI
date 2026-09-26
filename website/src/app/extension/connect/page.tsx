@@ -5,7 +5,7 @@ import { useConvexAuth, useMutation } from "convex/react";
 import { CheckCircle2, Copy, LoaderCircle, Puzzle } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 
@@ -23,9 +23,18 @@ function getChromeRuntime(): ChromeRuntime | null {
   return anyWindow.chrome?.runtime ?? null;
 }
 
+// Only these extension IDs may receive a token. Anything else in ?ext=
+// could be a malicious extension trying to phish a session token.
+const ALLOWED_EXTENSION_IDS = (process.env.NEXT_PUBLIC_EXTENSION_IDS ?? "")
+  .split(",")
+  .map((id) => id.trim())
+  .filter(Boolean);
+
 export default function ExtensionConnectPage() {
   const searchParams = useSearchParams();
   const extensionId = searchParams.get("ext");
+  const extensionAllowed =
+    extensionId === null || ALLOWED_EXTENSION_IDS.includes(extensionId);
   const returnTo = searchParams.get("returnTo");
   const { isAuthenticated, isLoading } = useConvexAuth();
   const mintToken = useMutation(api.extension.mintForCurrentUser);
@@ -74,12 +83,19 @@ export default function ExtensionConnectPage() {
     }
   }, [extensionId, mintToken]);
 
-  const startedRef = useRef(false);
-  useEffect(() => {
-    if (!isAuthenticated || startedRef.current) return;
-    startedRef.current = true;
-    void startHandoff();
-  }, [isAuthenticated, startHandoff]);
+  if (!extensionAllowed) {
+    return (
+      <Shell>
+        <Puzzle className="mx-auto size-10 text-destructive" />
+        <h1 className="mt-6 text-2xl font-semibold">Unknown extension</h1>
+        <p className="mt-3 text-sm text-muted-foreground">
+          This link was opened by an extension that isn&apos;t the official
+          SomVerba extension, so we won&apos;t connect it to your account.
+          Install SomVerba from the official store and try again.
+        </p>
+      </Shell>
+    );
+  }
 
   if (isLoading) {
     return (
@@ -112,7 +128,24 @@ export default function ExtensionConnectPage() {
     );
   }
 
-  if (state.kind === "minting" || state.kind === "idle") {
+  if (state.kind === "idle") {
+    return (
+      <Shell>
+        <Puzzle className="mx-auto size-10 text-primary" />
+        <h1 className="mt-6 text-2xl font-semibold">
+          Connect the SomVerba extension
+        </h1>
+        <p className="mt-3 text-sm text-muted-foreground">
+          This will let the extension use SomVerba on your behalf.
+        </p>
+        <Button type="button" className="mt-6" onClick={() => void startHandoff()}>
+          Connect
+        </Button>
+      </Shell>
+    );
+  }
+
+  if (state.kind === "minting") {
     return (
       <Shell>
         <LoaderCircle className="mx-auto size-8 animate-spin text-primary" />

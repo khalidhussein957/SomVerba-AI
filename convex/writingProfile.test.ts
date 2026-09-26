@@ -147,6 +147,61 @@ describe("context preamble", () => {
     expect(preamble).toContain("Always cite sources when relevant.");
   });
 
+  test("previewMyPreamble won't leak another user's document", async () => {
+    const t = setupTest();
+    const alice = await t.run(async (ctx) =>
+      ctx.db.insert("users", { email: "alice-leak@example.com" }),
+    );
+    const bob = await t.run(async (ctx) =>
+      ctx.db.insert("users", { email: "bob-leak@example.com" }),
+    );
+    const asAlice = t.withIdentity({ subject: alice, issuer: "test" });
+    const asBob = t.withIdentity({ subject: bob, issuer: "test" });
+    const wsId = await asAlice.mutation(api.workspaces.createWorkspace, {
+      name: "Private",
+    });
+    const docId = await asAlice.mutation(api.documents.create, {
+      workspaceId: wsId,
+    });
+    await asAlice.mutation(api.documents.updateContent, {
+      id: docId,
+      contentJson: JSON.stringify({
+        type: "doc",
+        content: [
+          { type: "paragraph", content: [{ type: "text", text: "SECRET" }] },
+        ],
+      }),
+    });
+    // Alice sees her own text, fenced as untrusted data.
+    const own = await asAlice.query(api.writingProfile.previewMyPreamble, {
+      documentId: docId,
+    });
+    expect(own).toContain("<untrusted_context>");
+    expect(own).toContain("SECRET");
+    // Bob can't read it via documentId, workspaceId, or a mismatched pair.
+    const bobWs = await asBob.mutation(api.workspaces.createWorkspace, {
+      name: "Bob's",
+    });
+    const legacyDoc = await t.run(async (ctx) =>
+      ctx.db.insert("documents", {
+        userId: alice,
+        title: "Legacy",
+        contentJson: "{}",
+        updatedAt: 0,
+      }),
+    );
+    for (const args of [
+      { documentId: docId },
+      { workspaceId: wsId },
+      { workspaceId: bobWs, documentId: docId },
+      { documentId: legacyDoc },
+    ]) {
+      await expect(
+        asBob.query(api.writingProfile.previewMyPreamble, args),
+      ).rejects.toThrow(/Not found/);
+    }
+  });
+
   test("preamble stays bounded on a maxed-out configuration", async () => {
     // Regression test for the "preamble can approach 7KB" review item.
     const t = setupTest();

@@ -1,5 +1,6 @@
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { v } from "convex/values";
+import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { loadDocumentWithRole } from "./documents";
 import {
@@ -545,12 +546,9 @@ export async function notifyForCommentMention(
 
 /**
  * Internal cleanup — remove notifications older than 90 days.
- * Admin-triggered only (no cron yet), so the full-table scan
- * `q.lt(...)` is acceptable. If we ever schedule this on a cron,
- * add a `_creationTime` index and iterate by that instead.
- *
- * Runs at most 500 rows per invocation to stay well inside Convex's
- * write-per-txn ceiling; the caller can loop for a full purge.
+ * Scheduled daily from `crons.ts`. Walks the built-in
+ * `by_creation_time` index 500 rows at a time and reschedules itself
+ * until the backlog is gone, so each txn stays small.
  */
 export const purgeOld = internalMutation({
   args: {},
@@ -559,9 +557,12 @@ export const purgeOld = internalMutation({
     const cutoff = Date.now() - 90 * 24 * 60 * 60 * 1000;
     const stale = await ctx.db
       .query("notifications")
-      .filter((q) => q.lt(q.field("_creationTime"), cutoff))
+      .withIndex("by_creation_time", (q) => q.lt("_creationTime", cutoff))
       .take(500);
     for (const row of stale) await ctx.db.delete(row._id);
+    if (stale.length === 500) {
+      await ctx.scheduler.runAfter(0, internal.notifications.purgeOld, {});
+    }
     return stale.length;
   },
 });

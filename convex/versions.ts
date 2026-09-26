@@ -1,13 +1,19 @@
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
+import { internal } from "./_generated/api";
 import {
+  internalMutation,
   mutation,
   query,
   type MutationCtx,
   type QueryCtx,
 } from "./_generated/server";
-import { getMembership, roleAtLeast, type Role } from "./workspaces";
+import {
+  requireWorkspaceRoleFor,
+  resolveEffectiveWorkspaceRole,
+  type Role,
+} from "./workspaces";
 
 /**
  * Version history for a document. Every user-owned document has an
@@ -57,11 +63,7 @@ async function requireDocumentRole(
     if (doc.userId !== userId) throw new Error("Not authorized");
     return doc;
   }
-  const membership = await getMembership(ctx, doc.workspaceId, userId);
-  if (membership === null) throw new Error("Not authorized");
-  if (!roleAtLeast(membership.role, minimum)) {
-    throw new Error(`Requires ${minimum} role`);
-  }
+  await requireWorkspaceRoleFor(ctx, doc.workspaceId, userId, minimum);
   return doc;
 }
 
@@ -144,8 +146,12 @@ export const get = query({
     if (doc.workspaceId === undefined) {
       if (doc.userId !== userId) return null;
     } else {
-      const membership = await getMembership(ctx, doc.workspaceId, userId);
-      if (membership === null) return null;
+      const effective = await resolveEffectiveWorkspaceRole(
+        ctx,
+        doc.workspaceId,
+        userId,
+      );
+      if (effective === null) return null;
     }
     return {
       _id: version._id,
@@ -299,7 +305,13 @@ function firstText(node: unknown): string {
  * Keep at most MAX_VERSIONS_PER_DOC rows per document. When we
  * overflow, delete oldest `auto` snapshots first so manual saves and
  * restore checkpoints survive.
+ *
+ * Runs after every insert, so the overflow is normally one row. The
+ * read is bounded to the newest MAX + PRUNE_SLACK rows; an older
+ * backlog beyond that window is trimmed PRUNE_SLACK rows per call.
  */
+const PRUNE_SLACK = 10;
+
 async function pruneOldVersions(
   ctx: MutationCtx,
   documentId: Id<"documents">,
@@ -307,7 +319,8 @@ async function pruneOldVersions(
   const rows = await ctx.db
     .query("versions")
     .withIndex("by_document", (q) => q.eq("documentId", documentId))
-    .collect();
+    .order("desc")
+    .take(MAX_VERSIONS_PER_DOC + PRUNE_SLACK);
   if (rows.length <= MAX_VERSIONS_PER_DOC) return;
   const excess = rows.length - MAX_VERSIONS_PER_DOC;
   // Sort by (source-priority, creationTime asc) so autos die first.
@@ -327,8 +340,12 @@ async function pruneOldVersions(
   }
 }
 
+const DELETE_BATCH = 100;
+
 /**
- * Delete every version for a document. Called from `documents.remove`.
+ * Delete every version for a document. Called from `documents.remove`
+ * and the project delete cascade. Deletes one bounded batch inline and
+ * schedules `deleteVersionsBatch` to continue if more remain.
  */
 export async function deleteAllVersions(
   ctx: MutationCtx,
@@ -337,8 +354,22 @@ export async function deleteAllVersions(
   const rows = await ctx.db
     .query("versions")
     .withIndex("by_document", (q) => q.eq("documentId", documentId))
-    .collect();
+    .take(DELETE_BATCH);
   for (const row of rows) {
     await ctx.db.delete(row._id);
   }
+  if (rows.length === DELETE_BATCH) {
+    await ctx.scheduler.runAfter(0, internal.versions.deleteVersionsBatch, {
+      documentId,
+    });
+  }
 }
+
+export const deleteVersionsBatch = internalMutation({
+  args: { documentId: v.id("documents") },
+  returns: v.null(),
+  handler: async (ctx, { documentId }) => {
+    await deleteAllVersions(ctx, documentId);
+    return null;
+  },
+});

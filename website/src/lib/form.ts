@@ -30,3 +30,19 @@ export function toastFirstError<T extends FieldValues>(errors: FieldErrors<T>) {
     toast.error(messages[0]);
   }
 }
+
+/**
+ * Returns `value` only if it's a same-origin path ("/foo"), otherwise
+ * `fallback`. Rejects protocol-relative ("//evil.com"), backslash
+ * ("/\evil.com" — browsers treat "\" as "/"), and control characters
+ * (browsers strip tabs/newlines, so "/\t/evil.com" becomes "//evil.com").
+ */
+export function safeRedirect(
+  value: string | null | undefined,
+  fallback = "/dashboard",
+): string {
+  if (!value || !value.startsWith("/") || /^\/\/|[\\\x00-\x1f]/.test(value)) {
+    return fallback;
+  }
+  return value;
+}

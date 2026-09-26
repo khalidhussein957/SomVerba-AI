@@ -3,6 +3,7 @@ import { convexTest } from "convex-test";
 import { describe, expect, test } from "vitest";
 import rateLimiterSchema from "../node_modules/@convex-dev/rate-limiter/src/component/schema";
 import { api } from "./_generated/api";
+import type { Id } from "./_generated/dataModel";
 import schema from "./schema";
 
 const appModules = import.meta.glob("./**/*.ts");
@@ -21,6 +22,70 @@ async function makeUser(t: ReturnType<typeof setupTest>, email: string) {
     ctx.db.insert("users", { email }),
   );
   return { userId, as: t.withIdentity({ subject: userId, issuer: "test" }) };
+}
+
+// Org invites need the invitee's consent: invite, then accept as them.
+async function acceptAs(t: ReturnType<typeof setupTest>, email: string) {
+  const user = await t.run(async (ctx) =>
+    ctx.db
+      .query("users")
+      .withIndex("email", (q) => q.eq("email", email))
+      .first(),
+  );
+  return t.withIdentity({ subject: user!._id, issuer: "test" });
+}
+
+async function joinOrg(
+  t: ReturnType<typeof setupTest>,
+  admin: { as: ReturnType<ReturnType<typeof setupTest>["withIdentity"]> },
+  organizationId: Id<"organizations">,
+  email: string,
+  role: "student" | "faculty" | "supervisor" | "orgAdmin",
+) {
+  const res = await admin.as.mutation(api.organizations.inviteMember, {
+    organizationId,
+    email,
+    role,
+  });
+  const invitee = await acceptAs(t, email);
+  await invitee.mutation(api.organizations.acceptInvitation, {
+    invitationId: res.invitationId!,
+  });
+}
+
+// addStudent invites non-members; enrollment happens on accept.
+async function enroll(
+  t: ReturnType<typeof setupTest>,
+  faculty: { as: ReturnType<ReturnType<typeof setupTest>["withIdentity"]> },
+  assignmentId: Id<"assignments">,
+  email: string,
+) {
+  const res = await faculty.as.mutation(api.assignments.addStudent, {
+    assignmentId,
+    email,
+  });
+  if (res.invitationId === undefined) {
+    return { ...res, workspaceId: res.workspaceId!, documentId: res.documentId };
+  }
+  const student = await acceptAs(t, email);
+  const accepted = await student.mutation(
+    api.organizations.acceptInvitation,
+    { invitationId: res.invitationId },
+  );
+  const link = await t.run(async (ctx) =>
+    ctx.db
+      .query("studentAssignments")
+      .withIndex("by_workspace", (q) =>
+        q.eq("workspaceId", accepted.workspaceId!),
+      )
+      .unique(),
+  );
+  return {
+    studentAssignmentId: link!._id,
+    workspaceId: link!.workspaceId,
+    documentId: link!.documentId,
+    created: true,
+  };
 }
 
 async function makeFacultyOrg(
@@ -61,11 +126,7 @@ describe("assignments — create + list", () => {
     const t = setupTest();
     const alice = await makeFacultyOrg(t, "prof-b@example.com");
     const bob = await makeUser(t, "student-b@example.com");
-    await alice.as.mutation(api.organizations.inviteMember, {
-      organizationId: alice.orgId,
-      email: "student-b@example.com",
-      role: "student",
-    });
+    await joinOrg(t, alice, alice.orgId, "student-b@example.com", "student");
     await expect(
       bob.as.mutation(api.assignments.createAssignment, {
         organizationId: alice.orgId,
@@ -119,10 +180,7 @@ describe("assignments — addStudent flow", () => {
       },
     );
     const bob = await makeUser(t, "student-d@example.com");
-    const res = await alice.as.mutation(api.assignments.addStudent, {
-      assignmentId,
-      email: "student-d@example.com",
-    });
+    const res = await enroll(t, alice, assignmentId, "student-d@example.com");
     expect(res.created).toBe(true);
     // Bob is now an org member.
     const orgs = await bob.as.query(api.organizations.listMine, {});
@@ -142,6 +200,41 @@ describe("assignments — addStudent flow", () => {
     expect(childDoc?.contentJson).toContain("Prompt");
   });
 
+  test("addStudent needs the student's consent before provisioning anything", async () => {
+    const t = setupTest();
+    const alice = await makeFacultyOrg(t, "prof-consent@example.com");
+    const assignmentId = await alice.as.mutation(
+      api.assignments.createAssignment,
+      { organizationId: alice.orgId, title: "Consent" },
+    );
+    const bob = await makeUser(t, "s-consent@example.com");
+    const res = await alice.as.mutation(api.assignments.addStudent, {
+      assignmentId,
+      email: "s-consent@example.com",
+    });
+    expect(res.invitationId).toBeDefined();
+    expect(res.workspaceId).toBeUndefined();
+    // Nothing exists for Bob until he accepts.
+    expect(await bob.as.query(api.organizations.listMine, {})).toHaveLength(0);
+    expect(await bob.as.query(api.workspaces.listMine, {})).toHaveLength(0);
+    expect(await bob.as.query(api.assignments.listMine, {})).toHaveLength(0);
+    const pending = await bob.as.query(api.organizations.listMyInvitations, {
+      now: Date.now(),
+    });
+    expect(pending).toHaveLength(1);
+    expect(pending[0].assignmentTitle).toBe("Consent");
+    const accepted = await bob.as.mutation(
+      api.organizations.acceptInvitation,
+      { invitationId: pending[0]._id },
+    );
+    expect(accepted.workspaceId).toBeDefined();
+    const orgs = await bob.as.query(api.organizations.listMine, {});
+    expect(orgs[0].role).toBe("student");
+    const mine = await bob.as.query(api.assignments.listMine, {});
+    expect(mine).toHaveLength(1);
+    expect(mine[0].workspaceId).toBe(accepted.workspaceId);
+  });
+
   test("addStudent is idempotent per (assignment, student)", async () => {
     const t = setupTest();
     const alice = await makeFacultyOrg(t, "prof-idem@example.com");
@@ -150,14 +243,8 @@ describe("assignments — addStudent flow", () => {
       { organizationId: alice.orgId, title: "E" },
     );
     await makeUser(t, "s-idem@example.com");
-    const first = await alice.as.mutation(api.assignments.addStudent, {
-      assignmentId,
-      email: "s-idem@example.com",
-    });
-    const second = await alice.as.mutation(api.assignments.addStudent, {
-      assignmentId,
-      email: "s-idem@example.com",
-    });
+    const first = await enroll(t, alice, assignmentId, "s-idem@example.com");
+    const second = await enroll(t, alice, assignmentId, "s-idem@example.com");
     expect(second.created).toBe(false);
     expect(second.workspaceId).toBe(first.workspaceId);
     // Only one child workspace exists.
@@ -172,11 +259,7 @@ describe("assignments — addStudent flow", () => {
     const t = setupTest();
     const alice = await makeFacultyOrg(t, "owner-a@example.com");
     const carol = await makeUser(t, "other-faculty@example.com");
-    await alice.as.mutation(api.organizations.inviteMember, {
-      organizationId: alice.orgId,
-      email: "other-faculty@example.com",
-      role: "faculty",
-    });
+    await joinOrg(t, alice, alice.orgId, "other-faculty@example.com", "faculty");
     const assignmentId = await alice.as.mutation(
       api.assignments.createAssignment,
       { organizationId: alice.orgId, title: "A" },
@@ -200,10 +283,7 @@ describe("assignments — effective-role composition", () => {
       { organizationId: alice.orgId, title: "Ess" },
     );
     await makeUser(t, "s-comp@example.com");
-    const res = await alice.as.mutation(api.assignments.addStudent, {
-      assignmentId,
-      email: "s-comp@example.com",
-    });
+    const res = await enroll(t, alice, assignmentId, "s-comp@example.com");
     // Alice can read the student's document via effective-role
     // composition (org faculty → editor on any org-attached workspace).
     const doc = await alice.as.query(api.documents.get, {
@@ -222,14 +302,8 @@ describe("assignments — effective-role composition", () => {
     );
     await makeUser(t, "sa@example.com");
     const sB = await makeUser(t, "sb@example.com");
-    const resA = await alice.as.mutation(api.assignments.addStudent, {
-      assignmentId,
-      email: "sa@example.com",
-    });
-    await alice.as.mutation(api.assignments.addStudent, {
-      assignmentId,
-      email: "sb@example.com",
-    });
+    const resA = await enroll(t, alice, assignmentId, "sa@example.com");
+    await enroll(t, alice, assignmentId, "sb@example.com");
     // Student B can't read Student A's document — org role "student"
     // maps to no implicit workspace access. `documents.get` returns
     // null (not throws) for unauthorized reads so the editor page
@@ -244,20 +318,13 @@ describe("assignments — effective-role composition", () => {
     const t = setupTest();
     const alice = await makeFacultyOrg(t, "prof-sup@example.com");
     const sup = await makeUser(t, "sup@example.com");
-    await alice.as.mutation(api.organizations.inviteMember, {
-      organizationId: alice.orgId,
-      email: "sup@example.com",
-      role: "supervisor",
-    });
+    await joinOrg(t, alice, alice.orgId, "sup@example.com", "supervisor");
     const assignmentId = await alice.as.mutation(
       api.assignments.createAssignment,
       { organizationId: alice.orgId, title: "Sup" },
     );
     await makeUser(t, "s-sup@example.com");
-    const res = await alice.as.mutation(api.assignments.addStudent, {
-      assignmentId,
-      email: "s-sup@example.com",
-    });
+    const res = await enroll(t, alice, assignmentId, "s-sup@example.com");
     // Supervisor can read the student's doc (viewer role).
     const doc = await sup.as.query(api.documents.get, {
       id: res.documentId!,
@@ -275,10 +342,7 @@ describe("assignments — status updates", () => {
       { organizationId: alice.orgId, title: "Grade" },
     );
     const bob = await makeUser(t, "s-grade@example.com");
-    await alice.as.mutation(api.assignments.addStudent, {
-      assignmentId,
-      email: "s-grade@example.com",
-    });
+    await enroll(t, alice, assignmentId, "s-grade@example.com");
     const mine = await bob.as.query(api.assignments.listMine, {});
     expect(mine).toHaveLength(1);
     const linkId = mine[0]._id;
@@ -315,11 +379,7 @@ describe("assignments — review-fix hardening", () => {
     );
     // Promote a second faculty who is NOT orgAdmin.
     const carol = await makeUser(t, "prof-two@harvard.edu");
-    await alice.as.mutation(api.organizations.inviteMember, {
-      organizationId: orgId,
-      email: "prof-two@harvard.edu",
-      role: "faculty",
-    });
+    await joinOrg(t, alice, orgId, "prof-two@harvard.edu", "faculty");
     const assignmentId = await carol.as.mutation(
       api.assignments.createAssignment,
       { organizationId: orgId, title: "Dom" },
@@ -336,10 +396,7 @@ describe("assignments — review-fix hardening", () => {
       api.assignments.createAssignment,
       { organizationId: orgId, title: "Dom2" },
     );
-    const res = await alice.as.mutation(api.assignments.addStudent, {
-      assignmentId: carolAssignmentByAlice,
-      email: "outsider@mit.edu",
-    });
+    const res = await enroll(t, alice, carolAssignmentByAlice, "outsider@mit.edu");
     expect(res.created).toBe(true);
   });
 
@@ -351,10 +408,7 @@ describe("assignments — review-fix hardening", () => {
       { organizationId: alice.orgId, title: "G" },
     );
     const bob = await makeUser(t, "s-ungr@example.com");
-    await alice.as.mutation(api.assignments.addStudent, {
-      assignmentId,
-      email: "s-ungr@example.com",
-    });
+    await enroll(t, alice, assignmentId, "s-ungr@example.com");
     const mine = await bob.as.query(api.assignments.listMine, {});
     const linkId = mine[0]._id;
     await bob.as.mutation(api.assignments.updateStatus, {
@@ -387,10 +441,7 @@ describe("assignments — review-fix hardening", () => {
       { organizationId: alice.orgId, title: "S" },
     );
     const bob = await makeUser(t, "s-sub@example.com");
-    await alice.as.mutation(api.assignments.addStudent, {
-      assignmentId,
-      email: "s-sub@example.com",
-    });
+    await enroll(t, alice, assignmentId, "s-sub@example.com");
     const mine = await bob.as.query(api.assignments.listMine, {});
     const linkId = mine[0]._id;
     await bob.as.mutation(api.assignments.updateStatus, {
@@ -416,10 +467,7 @@ describe("assignments — review-fix hardening", () => {
     );
     for (let i = 0; i < 3; i++) {
       await makeUser(t, `s-cnt${i}@example.com`);
-      await alice.as.mutation(api.assignments.addStudent, {
-        assignmentId,
-        email: `s-cnt${i}@example.com`,
-      });
+      await enroll(t, alice, assignmentId, `s-cnt${i}@example.com`);
     }
     let list = await alice.as.query(api.assignments.listForOrganization, {
       organizationId: alice.orgId,
@@ -499,10 +547,7 @@ describe("assignments — review-fix hardening", () => {
       },
     );
     await makeUser(t, "s-img@example.com");
-    const res = await alice.as.mutation(api.assignments.addStudent, {
-      assignmentId,
-      email: "s-img@example.com",
-    });
+    const res = await enroll(t, alice, assignmentId, "s-img@example.com");
     // Child document should have its own editorImages rows if the
     // template had any (skip assertion when no real storage exists).
     if (storageId) {
@@ -526,10 +571,7 @@ describe("assignments — review-fix hardening", () => {
       { organizationId: alice.orgId, title: "C" },
     );
     await makeUser(t, "s-comp2@example.com");
-    const res = await alice.as.mutation(api.assignments.addStudent, {
-      assignmentId,
-      email: "s-comp2@example.com",
-    });
+    const res = await enroll(t, alice, assignmentId, "s-comp2@example.com");
     // Add alice explicitly as a viewer on the student workspace.
     await t.run(async (ctx) =>
       ctx.db.insert("workspaceMembers", {

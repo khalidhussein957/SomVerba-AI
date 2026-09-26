@@ -1,6 +1,7 @@
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { v } from "convex/values";
 import { mutation, query } from "./_generated/server";
+import { effectivePlanKey } from "./billing/resourceQuota";
 
 export const currentUser = query({
   args: {},
@@ -30,31 +31,13 @@ export const currentUser = query({
 });
 
 /**
- * Public check for whether a phone number is available before signup.
- * Returns `false` if any user already has that phone stored.
- *
- * There is a small TOCTOU window between this check and the actual insert
- * during signup. For a new/small product that is acceptable; a stricter
- * guarantee would require a component-level uniqueness helper.
- */
-export const isPhoneAvailable = query({
-  args: { phone: v.string() },
-  returns: v.boolean(),
-  handler: async (ctx, { phone }) => {
-    const existing = await ctx.db
-      .query("users")
-      .withIndex("phone", (q) => q.eq("phone", phone))
-      .unique();
-    return existing === null;
-  },
-});
-
-/**
  * Current user's plan + this month's AI usage counters + limits.
  * Powers the usage card on /dashboard.
  */
 export const myUsage = query({
-  args: {},
+  // Client-supplied clock: queries can't read Date.now() (stale month
+  // key + no cache reuse).
+  args: { now: v.number() },
   returns: v.union(
     v.null(),
     v.object({
@@ -69,7 +52,7 @@ export const myUsage = query({
       allowedIntents: v.array(v.string()),
     }),
   ),
-  handler: async (ctx) => {
+  handler: async (ctx, { now }) => {
     const userId = await getAuthUserId(ctx);
     if (userId === null) return null;
 
@@ -77,14 +60,15 @@ export const myUsage = query({
       .query("userSubscriptions")
       .withIndex("by_user", (q) => q.eq("userId", userId))
       .unique();
-    const planKey = sub?.planKey ?? "free";
+    // Unpaid (past_due / incomplete) subs fall back to free quotas.
+    const planKey = effectivePlanKey(sub);
     const plan = await ctx.db
       .query("plans")
       .withIndex("by_key", (q) => q.eq("key", planKey))
       .unique();
     if (plan === null) return null;
 
-    const d = new Date();
+    const d = new Date(now);
     const monthYear = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
     const usage = await ctx.db
       .query("usage")
@@ -106,6 +90,8 @@ export const myUsage = query({
     };
   },
 });
+
+const PROFILE_COUNT_CAP = 1000;
 
 /**
  * Profile page payload — everything /dashboard/profile needs in a
@@ -144,24 +130,27 @@ export const myProfile = query({
       .query("userSubscriptions")
       .withIndex("by_user", (q) => q.eq("userId", userId))
       .unique();
-    const planKey = sub?.planKey ?? "free";
+    // Unpaid (past_due / incomplete) subs fall back to free quotas.
+    const planKey = effectivePlanKey(sub);
     const plan = await ctx.db
       .query("plans")
       .withIndex("by_key", (q) => q.eq("key", planKey))
       .unique();
 
+    // Bounded counts: the profile shows "1000+" style caps rather
+    // than reading a heavy user's whole history on every render.
     const documents = await ctx.db
       .query("documents")
       .withIndex("by_user", (q) => q.eq("userId", userId))
-      .collect();
+      .take(PROFILE_COUNT_CAP);
     const workspaces = await ctx.db
       .query("workspaceMembers")
       .withIndex("by_user", (q) => q.eq("userId", userId))
-      .collect();
+      .take(PROFILE_COUNT_CAP);
     const aiRequests = await ctx.db
       .query("aiRequests")
       .withIndex("by_user", (q) => q.eq("userId", userId))
-      .collect();
+      .take(PROFILE_COUNT_CAP);
 
     return {
       _id: user._id,
@@ -221,12 +210,14 @@ export const updateProfile = mutation({
         if (!/^\+?[0-9\s\-()]{6,20}$/.test(trimmed)) {
           throw new Error("Phone must be a valid international number.");
         }
-        // Uniqueness check: bail if someone else already owns this phone.
-        const existing = await ctx.db
+        // Uniqueness check: bail if someone else already owns this
+        // phone. take(2), not unique(): a legacy duplicate must not
+        // crash the profile editor.
+        const holders = await ctx.db
           .query("users")
           .withIndex("phone", (q) => q.eq("phone", trimmed))
-          .unique();
-        if (existing !== null && existing._id !== userId) {
+          .take(2);
+        if (holders.some((u) => u._id !== userId)) {
           throw new Error("This phone number is already in use.");
         }
         patch.phone = trimmed;

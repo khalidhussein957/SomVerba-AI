@@ -2,7 +2,7 @@
 import { convexTest } from "convex-test";
 import { describe, expect, test } from "vitest";
 import rateLimiterSchema from "../node_modules/@convex-dev/rate-limiter/src/component/schema";
-import { api } from "./_generated/api";
+import { api, internal } from "./_generated/api";
 import schema from "./schema";
 
 const appModules = import.meta.glob("./**/*.ts");
@@ -96,4 +96,27 @@ describe("chat conversations", () => {
     );
     expect(remaining).toHaveLength(0);
   });
+});
+
+test("listMessagesForAction returns the newest 20 turns, oldest-first", async () => {
+  const t = setupTest();
+  const alice = await t.run(async (ctx) =>
+    ctx.db.insert("users", { email: "alice-hist@example.com" }),
+  );
+  const asAlice = t.withIdentity({ subject: alice, issuer: "test" });
+  const conversationId = await asAlice.mutation(api.chat.createConversation, {});
+  for (let i = 0; i < 25; i++) {
+    await t.mutation(internal.chat.appendUserMessage, {
+      conversationId,
+      userId: alice,
+      content: `m${i}`,
+    });
+  }
+  const history = await t.query(internal.chat.listMessagesForAction, {
+    conversationId,
+    userId: alice,
+  });
+  expect(history.map((m) => m.content)).toEqual(
+    Array.from({ length: 20 }, (_, i) => `m${i + 5}`),
+  );
 });

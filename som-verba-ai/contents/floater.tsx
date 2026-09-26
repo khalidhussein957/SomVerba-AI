@@ -20,6 +20,7 @@ import {
   type ActivationMode,
 } from "~lib/site-prefs"
 import { onSpaRouteChange } from "~lib/route-change"
+import { WEB_URL } from "~lib/config"
 
 /**
  * Universal SomVerba AI floater. Injected into every page (except
@@ -36,7 +37,7 @@ import { onSpaRouteChange } from "~lib/route-change"
  * Respects the site-prefs store: hosts explicitly disabled by the
  * user won't mount the floater. Activation mode (`auto` vs
  * `shortcut`) controls whether the bar appears on every selection
- * or only after `Ctrl+Shift+S`.
+ * or only after `Alt+Shift+S`.
  */
 
 export const config: PlasmoCSConfig = {
@@ -67,7 +68,15 @@ const ACTIONS: { intent: StreamIntent; label: string; hint: string }[] = [
 // clash while staying two-key + memorable. Documented in the popup.
 const KEYBOARD_SHORTCUT = { key: "s", alt: true, shift: true }
 
+// `exclude_matches` must be static, so it can't follow WEB_URL. Bail at
+// runtime too, so the floater never mounts inside the web app itself.
+const IS_WEB_APP = window.location.origin === new URL(WEB_URL).origin
+
 export default function Floater() {
+  return IS_WEB_APP ? null : <FloaterInner />
+}
+
+function FloaterInner() {
   const [token, setToken] = useState<string | null>(null)
   const [activation, setActivation] = useState<ActivationMode>("auto")
   const [hostEnabled, setHostEnabled] = useState<boolean>(true)

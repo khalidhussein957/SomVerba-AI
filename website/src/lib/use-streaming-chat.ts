@@ -3,6 +3,7 @@
 import type { Id } from "@convex/_generated/dataModel";
 import { useAuthToken } from "@convex-dev/auth/react";
 import { useCallback, useRef, useState } from "react";
+import { convexSiteUrl, readSse } from "./sse";
 
 /**
  * Client hook for the streaming chat endpoint at
@@ -47,15 +48,11 @@ export function useStreamingChat() {
         setStatus({ kind: "error", message: "Not signed in." });
         return;
       }
-      const convexUrl = process.env.NEXT_PUBLIC_CONVEX_URL;
-      if (!convexUrl) {
+      const siteOrigin = convexSiteUrl();
+      if (!siteOrigin) {
         setStatus({ kind: "error", message: "Convex URL not configured." });
         return;
       }
-      const siteOrigin = convexUrl.replace(
-        /\.convex\.cloud$/,
-        ".convex.site",
-      );
 
       abortRef.current?.abort();
       const controller = new AbortController();
@@ -99,57 +96,32 @@ export function useStreamingChat() {
         return;
       }
 
-      const reader = response.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = "";
       let accumulated = "";
-      let final: {
+      // `as` casts stop TS narrowing these to `null`: they're assigned
+      // inside the readSse callback, which control-flow analysis can't see.
+      let final = null as {
         model: string;
         inputTokens: number;
         outputTokens: number;
         latencyMs: number;
-      } | null = null;
-      let errored: string | null = null;
+      } | null;
+      let errored = null as string | null;
       try {
-        while (true) {
-          const { value, done } = await reader.read();
-          if (done) break;
-          buffer += decoder.decode(value, { stream: true });
-          const frames = buffer.split("\n\n");
-          buffer = frames.pop() ?? "";
-          for (const frame of frames) {
-            const line = frame.trim();
-            if (!line.startsWith("data:")) continue;
-            const payload = line.slice(5).trim();
-            if (!payload) continue;
-            try {
-              const parsed = JSON.parse(payload) as {
-                chunk?: string;
-                done?: boolean;
-                error?: string;
-                model?: string;
-                inputTokens?: number;
-                outputTokens?: number;
-                latencyMs?: number;
-              };
-              if (parsed.error) {
-                errored = parsed.error;
-              } else if (parsed.done) {
-                final = {
-                  model: parsed.model ?? "",
-                  inputTokens: parsed.inputTokens ?? 0,
-                  outputTokens: parsed.outputTokens ?? 0,
-                  latencyMs: parsed.latencyMs ?? 0,
-                };
-              } else if (typeof parsed.chunk === "string") {
-                accumulated += parsed.chunk;
-                setPartial(accumulated);
-              }
-            } catch {
-              /* skip malformed frame */
-            }
+        await readSse(response, (parsed) => {
+          if (parsed.error) {
+            errored = parsed.error;
+          } else if (parsed.done) {
+            final = {
+              model: parsed.model ?? "",
+              inputTokens: parsed.inputTokens ?? 0,
+              outputTokens: parsed.outputTokens ?? 0,
+              latencyMs: parsed.latencyMs ?? 0,
+            };
+          } else if (typeof parsed.chunk === "string") {
+            accumulated += parsed.chunk;
+            setPartial(accumulated);
           }
-        }
+        });
       } catch (err) {
         if ((err as { name?: string })?.name === "AbortError") {
           setStatus({ kind: "idle" });

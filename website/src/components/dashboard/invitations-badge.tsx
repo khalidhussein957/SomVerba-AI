@@ -9,7 +9,7 @@ import { cn } from "@/lib/utils";
 
 /**
  * Header badge that appears when the current user has one or more
- * pending workspace invitations. Deep-links to `/dashboard/invitations`
+ * pending workspace or organization invitations. Deep-links to `/dashboard/invitations`
  * so accept/decline lives on a dedicated page (single place to review
  * everything at once).
  *
@@ -27,7 +27,11 @@ export function InvitationsBadge() {
     api.workspaceInvitations.listMine,
     isAuthenticated ? { now } : "skip",
   );
-  const count = invites?.length ?? 0;
+  const orgInvites = useQuery(
+    api.organizations.listMyInvitations,
+    isAuthenticated ? { now } : "skip",
+  );
+  const count = (invites?.length ?? 0) + (orgInvites?.length ?? 0);
   if (count === 0) return null;
   const badgeLabel = count >= 99 ? "99+" : String(count);
   return (

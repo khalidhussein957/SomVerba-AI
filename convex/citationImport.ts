@@ -1,7 +1,6 @@
-import { getAuthUserId } from "@convex-dev/auth/server";
 import { v } from "convex/values";
 import { mutation } from "./_generated/server";
-import { getMembership, roleAtLeast } from "./workspaces";
+import { requireWorkspaceRole } from "./workspaces";
 
 /**
  * RIS + BibTeX import. Accepts a raw text blob and parses it in one
@@ -44,13 +43,7 @@ export const importRefs = mutation({
     format: v.union(v.literal("ris"), v.literal("bibtex"), v.literal("unknown")),
   }),
   handler: async (ctx, { workspaceId, text }) => {
-    const userId = await getAuthUserId(ctx);
-    if (userId === null) throw new Error("Not authenticated");
-    const membership = await getMembership(ctx, workspaceId, userId);
-    if (membership === null) throw new Error("Not authorized");
-    if (!roleAtLeast(membership.role, "editor")) {
-      throw new Error("Requires editor role");
-    }
+    const { userId } = await requireWorkspaceRole(ctx, workspaceId, "editor");
     if (text.length > 500_000) {
       throw new Error("Import payload too large (500 KB max).");
     }

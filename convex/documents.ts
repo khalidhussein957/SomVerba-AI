@@ -11,10 +11,9 @@ import { requireDocumentQuota } from "./billing/resourceQuota";
 import { deleteAllVersions, maybeAutoSnapshot } from "./versions";
 import {
   ensurePersonalWorkspace,
-  getMembership,
   requireWorkspaceRole,
+  requireWorkspaceRoleFor,
   resolveEffectiveWorkspaceRole,
-  roleAtLeast,
   type Role,
 } from "./workspaces";
 
@@ -65,11 +64,7 @@ export async function loadDocumentWithRole(
     if (doc.userId !== userId) throw new Error("Not authorized");
     return doc;
   }
-  const membership = await getMembership(ctx, doc.workspaceId, userId);
-  if (membership === null) throw new Error("Not authorized");
-  if (!roleAtLeast(membership.role, minimum)) {
-    throw new Error(`Requires ${minimum} role`);
-  }
+  await requireWorkspaceRoleFor(ctx, doc.workspaceId, userId, minimum);
   return doc;
 }
 
@@ -114,7 +109,7 @@ export const list = query({
     const memberships = await ctx.db
       .query("workspaceMembers")
       .withIndex("by_user", (q) => q.eq("userId", userId))
-      .collect();
+      .take(50);
     const byId = new Map<Id<"documents">, Doc<"documents">>();
     for (const m of memberships) {
       const docs = await ctx.db

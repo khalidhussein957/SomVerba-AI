@@ -7,6 +7,7 @@ import {
   type MutationCtx,
   type QueryCtx,
 } from "./_generated/server";
+import { insertMissingPlans } from "./plans";
 
 /**
  * Admin surface for plans, subscriptions, and per-user usage.
@@ -81,6 +82,16 @@ export const listPlans = query({
   handler: async (ctx) => {
     await requireAdmin(ctx);
     return await ctx.db.query("plans").collect();
+  },
+});
+
+/** "Seed defaults" button: inserts any missing seed plans. */
+export const seedPlans = mutation({
+  args: {},
+  returns: v.object({ inserted: v.number() }),
+  handler: async (ctx) => {
+    await requireAdmin(ctx);
+    return { inserted: await insertMissingPlans(ctx) };
   },
 });
 

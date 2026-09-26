@@ -2,6 +2,7 @@ import { v } from "convex/values";
 import type { Id } from "./_generated/dataModel";
 import { query } from "./_generated/server";
 import { requireOrgRole } from "./organizations";
+import { aiRequestWorkspaceId } from "./teamAnalytics";
 
 /**
  * Institution-wide analytics — Phase 9.3.3. Rolls up per-workspace
@@ -140,13 +141,20 @@ export const forOrganization = query({
 
     // Gather the full member set from workspaceMembers across the
     // org (union — the same user may be in multiple workspaces).
-    const memberIds = new Set<string>();
+    // Also track when each member first joined (earliest membership
+    // row) so usage from before they consented to joining is never
+    // counted.
+    const joinedAt = new Map<string, number>();
+    const noteMember = (userId: Id<"users">, since: number) => {
+      const key = String(userId);
+      joinedAt.set(key, Math.min(joinedAt.get(key) ?? Infinity, since));
+    };
     for (const w of workspaces) {
       const members = await ctx.db
         .query("workspaceMembers")
         .withIndex("by_workspace", (q) => q.eq("workspaceId", w._id))
         .take(200);
-      for (const m of members) memberIds.add(String(m.userId));
+      for (const m of members) noteMember(m.userId, m._creationTime);
     }
     // Plus explicit org members (they may not have workspace rows
     // yet but still count toward the roster).
@@ -156,7 +164,8 @@ export const forOrganization = query({
         q.eq("organizationId", organizationId),
       )
       .take(500);
-    for (const m of orgMembers) memberIds.add(String(m.userId));
+    for (const m of orgMembers) noteMember(m.userId, m._creationTime);
+    const memberIds = new Set(joinedAt.keys());
 
     // AI requests + mentions per member (scoped to org workspaces).
     // Use `_creationTime` ranges on the by_user indexes so we don't
@@ -169,11 +178,21 @@ export const forOrganization = query({
       const aiRows = await ctx.db
         .query("aiRequests")
         .withIndex("by_user", (q) =>
-          q.eq("userId", userId).gte("_creationTime", monthStart),
+          q
+            .eq("userId", userId)
+            .gte(
+              "_creationTime",
+              Math.max(monthStart, joinedAt.get(idStr) ?? monthStart),
+            ),
         )
         .take(5000);
-      if (aiRows.length > 0)
-        touch(userId, { aiRequests: aiRows.length });
+      // Only AI activity inside this org's workspaces — never a
+      // member's platform-wide usage.
+      const inOrg = aiRows.filter((r) => {
+        const ws = aiRequestWorkspaceId(r);
+        return ws !== undefined && workspaceIdSet.has(String(ws));
+      }).length;
+      if (inOrg > 0) touch(userId, { aiRequests: inOrg });
       const notifs = await ctx.db
         .query("notifications")
         .withIndex("by_user_and_created", (q) =>

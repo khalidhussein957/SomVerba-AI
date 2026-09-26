@@ -153,7 +153,6 @@ function WorkspaceAdmin({
     workspaceId: workspace._id,
   });
   const invite = useMutation(api.workspaces.inviteByEmail);
-  const invitePending = useMutation(api.workspaceInvitations.invite);
   const revokeInvitation = useMutation(api.workspaceInvitations.revoke);
   // useNow ticks the wall clock on a schedule instead of during
   // render, so the "expires in N days" copy stays honest without
@@ -206,34 +205,18 @@ function WorkspaceAdmin({
     }
     setInviting(true);
     try {
-      // Try the direct-add path first (existing account). If the
-      // invitee doesn't have an account yet, fall back to the
-      // pending-invitation flow so they can accept after signing up.
-      try {
-        const res = await invite({
-          workspaceId: workspace._id,
-          email: trimmed,
-          role: inviteRole,
-        });
-        toast.success(res.updated ? "Role updated." : `Added ${trimmed}.`);
-      } catch (err) {
-        // Matches on the stable `ERR_NO_ACCOUNT:` prefix the server
-        // emits — human copy after the colon can be edited without
-        // breaking this fallback.
-        const msg = err instanceof Error ? err.message : String(err);
-        if (msg.includes("ERR_NO_ACCOUNT")) {
-          await invitePending({
-            workspaceId: workspace._id,
-            email: trimmed,
-            role: inviteRole,
-          });
-          toast.success(
-            `Invitation sent to ${trimmed} — they'll see it after signing up.`,
-          );
-        } else {
-          throw err;
-        }
-      }
+      // Existing members get a role update; everyone else gets a
+      // pending invitation they accept from /dashboard/invitations.
+      const res = await invite({
+        workspaceId: workspace._id,
+        email: trimmed,
+        role: inviteRole,
+      });
+      toast.success(
+        res.updated
+          ? "Role updated."
+          : `Invitation sent to ${trimmed} — they'll join once they accept.`,
+      );
       setInviteEmail("");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Invite failed.");

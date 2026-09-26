@@ -45,6 +45,12 @@ export const chatStream = httpAction(async (ctx, request) => {
   const trimmed = userMessage.trim();
   if (trimmed.length === 0) return jsonError(400, "Message is empty");
 
+  // Read before reserving quota so a failure here can't burn a slot.
+  const contextPreamble: string = await ctx.runQuery(
+    internal.aiContext.buildPreambleForUser,
+    { userId },
+  );
+
   let gate: { model: string; tier: "small" | "large"; planKey: string };
   try {
     gate = await ctx.runMutation(internal.ai.quota.checkAndConsume, {
@@ -59,27 +65,25 @@ export const chatStream = httpAction(async (ctx, request) => {
     );
   }
 
+  // Persist the user turn, then load the last 20 turns (including it).
+  // Refund the reserved slot if either fails.
+  let history: Array<{ role: "user" | "assistant"; content: string }>;
   try {
     await ctx.runMutation(internal.chat.appendUserMessage, {
       conversationId,
       userId,
       content: trimmed,
     });
-  } catch (err) {
-    return jsonError(400, err instanceof Error ? err.message : "Failed");
-  }
-
-  const messages: Array<{ role: "user" | "assistant"; content: string }> =
-    await ctx.runQuery(internal.chat.listMessagesForAction, {
+    history = await ctx.runQuery(internal.chat.listMessagesForAction, {
       conversationId,
       userId,
     });
-  const trimmedHistory = messages.length > 20 ? messages.slice(-20) : messages;
-
-  const contextPreamble: string = await ctx.runQuery(
-    internal.aiContext.buildPreambleForUser,
-    { userId },
-  );
+  } catch (err) {
+    await ctx
+      .runMutation(internal.ai.quota.refund, { userId, tier: gate.tier })
+      .catch(() => {});
+    return jsonError(400, err instanceof Error ? err.message : "Failed");
+  }
   const start = Date.now();
 
   const encoder = new TextEncoder();
@@ -93,11 +97,14 @@ export const chatStream = httpAction(async (ctx, request) => {
       let accumulated = "";
       let inputTokens = 0;
       let outputTokens = 0;
+      // Set once the provider has delivered the full reply. Failures
+      // after that (client gone, DB write) must not refund quota.
+      let completed = false;
       try {
         const handle = streamChat({
           model: gate.model,
           system: contextPreamble + CHAT_SYSTEM,
-          history: trimmedHistory,
+          history,
           maxTokens: 1024,
         });
         for await (const chunk of handle.chunks) {
@@ -105,6 +112,7 @@ export const chatStream = httpAction(async (ctx, request) => {
           push({ chunk });
         }
         const final = await handle.finalize();
+        completed = true;
         inputTokens = final.inputTokens;
         outputTokens = final.outputTokens;
         const latencyMs = Date.now() - start;
@@ -140,6 +148,7 @@ export const chatStream = httpAction(async (ctx, request) => {
           latencyMs,
         });
       } catch (err) {
+        if (completed) return;
         const latencyMs = Date.now() - start;
         const kind = classifyProviderError(err);
         const raw = err instanceof Error ? err.message : String(err);

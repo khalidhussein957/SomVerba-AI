@@ -1,13 +1,22 @@
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
+import { internal } from "./_generated/api";
 import {
   mutation,
   query,
   type MutationCtx,
   type QueryCtx,
 } from "./_generated/server";
-import { getMembership, roleAtLeast } from "./workspaces";
+import { requireDocumentQuota } from "./billing/resourceQuota";
+import { deleteAllVersions } from "./versions";
+import {
+  requireWorkspaceRole,
+  resolveEffectiveWorkspaceRole,
+} from "./workspaces";
+
+/** Sections per project are small (~50); this caps every read of them. */
+export const MAX_SECTIONS_PER_PROJECT = 500;
 
 /**
  * Academic writing projects. Ownership follows workspace RBAC:
@@ -70,21 +79,6 @@ const projectShape = v.object({
   updatedAt: v.number(),
 });
 
-async function requireWorkspace(
-  ctx: QueryCtx | MutationCtx,
-  workspaceId: Id<"workspaces">,
-  minimum: "viewer" | "editor" | "admin",
-): Promise<Id<"users">> {
-  const userId = await getAuthUserId(ctx);
-  if (userId === null) throw new Error("Not authenticated");
-  const membership = await getMembership(ctx, workspaceId, userId);
-  if (membership === null) throw new Error("Not authorized");
-  if (!roleAtLeast(membership.role, minimum)) {
-    throw new Error(`Requires ${minimum} role`);
-  }
-  return userId;
-}
-
 async function requireProjectAccess(
   ctx: QueryCtx | MutationCtx,
   projectId: Id<"academicProjects">,
@@ -92,7 +86,11 @@ async function requireProjectAccess(
 ): Promise<{ project: Doc<"academicProjects">; userId: Id<"users"> }> {
   const project = await ctx.db.get(projectId);
   if (project === null) throw new Error("Project not found");
-  const userId = await requireWorkspace(ctx, project.workspaceId, minimum);
+  const { userId } = await requireWorkspaceRole(
+    ctx,
+    project.workspaceId,
+    minimum,
+  );
   return { project, userId };
 }
 
@@ -107,7 +105,7 @@ export const listForWorkspace = query({
   },
   returns: v.array(projectShape),
   handler: async (ctx, { workspaceId, includeArchived }) => {
-    await requireWorkspace(ctx, workspaceId, "viewer");
+    await requireWorkspaceRole(ctx, workspaceId, "viewer");
     const rows = await ctx.db
       .query("academicProjects")
       .withIndex("by_workspace_and_updated", (q) =>
@@ -130,12 +128,12 @@ export const get = query({
     if (project === null) return null;
     const userId = await getAuthUserId(ctx);
     if (userId === null) return null;
-    const membership = await getMembership(
+    const effective = await resolveEffectiveWorkspaceRole(
       ctx,
       project.workspaceId,
       userId,
     );
-    if (membership === null) return null;
+    if (effective === null) return null;
     return reshape(project);
   },
 });
@@ -188,7 +186,9 @@ export const create = mutation({
   },
   returns: v.id("academicProjects"),
   handler: async (ctx, { workspaceId, title }) => {
-    const userId = await requireWorkspace(ctx, workspaceId, "editor");
+    const { userId } = await requireWorkspaceRole(ctx, workspaceId, "editor");
+    // The companion document counts against the plan's document cap.
+    await requireDocumentQuota(ctx, userId);
     const trimmed = title.trim() || "Untitled project";
     // Create a companion document so the writer has somewhere to
     // draft immediately. The outline generator populates its
@@ -311,42 +311,59 @@ export const remove = mutation({
   returns: v.null(),
   handler: async (ctx, { projectId }) => {
     const { project } = await requireProjectAccess(ctx, projectId, "editor");
-    // Cascade: outline sections, evidence rows, review history.
     // Companion document goes too — it was created by this project.
-    const sections = await ctx.db
-      .query("outlineSections")
-      .withIndex("by_project_and_order", (q) =>
-        q.eq("projectId", project._id),
-      )
-      .collect();
-    for (const s of sections) await ctx.db.delete(s._id);
-    const evidence = await ctx.db
-      .query("claimEvidence")
-      .withIndex("by_project", (q) => q.eq("projectId", project._id))
-      .collect();
-    for (const e of evidence) await ctx.db.delete(e._id);
-    const reviews = await ctx.db
-      .query("projectReviews")
-      .withIndex("by_project", (q) => q.eq("projectId", project._id))
-      .collect();
-    for (const r of reviews) await ctx.db.delete(r._id);
     if (project.documentId) {
-      // documents.remove handles versions cascade; do it inline here
-      // instead of a runMutation to keep this transactional.
       const doc = await ctx.db.get(project.documentId);
       if (doc !== null) {
-        const versions = await ctx.db
-          .query("versions")
-          .withIndex("by_document", (q) => q.eq("documentId", doc._id))
-          .collect();
-        for (const v of versions) await ctx.db.delete(v._id);
+        await deleteAllVersions(ctx, doc._id);
         await ctx.db.delete(doc._id);
       }
     }
     await ctx.db.delete(project._id);
+    // Cascade: outline sections, evidence rows, review history. One
+    // bounded batch inline; the rest in scheduled continuations.
+    await deleteProjectChildren(ctx, project._id);
     return null;
   },
 });
+
+const CASCADE_BATCH = 500;
+
+/**
+ * Delete one bounded batch of a (deleted) project's child rows and
+ * schedule a continuation if any remain.
+ */
+export async function deleteProjectChildren(
+  ctx: MutationCtx,
+  projectId: Id<"academicProjects">,
+): Promise<void> {
+  let budget = CASCADE_BATCH;
+  const evidence = await ctx.db
+    .query("claimEvidence")
+    .withIndex("by_project", (q) => q.eq("projectId", projectId))
+    .take(budget);
+  for (const e of evidence) await ctx.db.delete(e._id);
+  budget -= evidence.length;
+  const sections = await ctx.db
+    .query("outlineSections")
+    .withIndex("by_project_and_order", (q) => q.eq("projectId", projectId))
+    .take(budget);
+  for (const s of sections) await ctx.db.delete(s._id);
+  budget -= sections.length;
+  const reviews = await ctx.db
+    .query("projectReviews")
+    .withIndex("by_project", (q) => q.eq("projectId", projectId))
+    .take(budget);
+  for (const r of reviews) await ctx.db.delete(r._id);
+  budget -= reviews.length;
+  if (budget === 0) {
+    await ctx.scheduler.runAfter(
+      0,
+      internal.academicProjectsInternal.deleteProjectChildrenBatch,
+      { projectId },
+    );
+  }
+}
 
 /**
  * Duplicate a project: copies every field except title (gets
@@ -363,6 +380,7 @@ export const duplicate = mutation({
       projectId,
       "editor",
     );
+    await requireDocumentQuota(ctx, userId);
     const newDocumentId = await ctx.db.insert("documents", {
       userId,
       workspaceId: project.workspaceId,
@@ -404,7 +422,7 @@ export const duplicate = mutation({
       .withIndex("by_project_and_order", (q) =>
         q.eq("projectId", project._id),
       )
-      .collect();
+      .take(MAX_SECTIONS_PER_PROJECT);
     const idMap = new Map<
       Id<"outlineSections">,
       Id<"outlineSections">
@@ -460,16 +478,16 @@ export const progress = query({
     if (project === null) return null;
     const userId = await getAuthUserId(ctx);
     if (userId === null) return null;
-    const membership = await getMembership(
+    const effective = await resolveEffectiveWorkspaceRole(
       ctx,
       project.workspaceId,
       userId,
     );
-    if (membership === null) return null;
+    if (effective === null) return null;
     const sections = await ctx.db
       .query("outlineSections")
       .withIndex("by_project_and_order", (q) => q.eq("projectId", projectId))
-      .collect();
+      .take(MAX_SECTIONS_PER_PROJECT);
     const drafted = sections.filter(
       (s) => s.status === "drafted" || s.status === "reviewed",
     ).length;

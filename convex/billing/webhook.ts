@@ -64,14 +64,28 @@ export const receive = httpAction(async (ctx, request) => {
 
   // Idempotency + audit are handled inside the internal mutation so
   // the check and the insert stay in the same transaction.
-  const result = await ctx.runMutation(internal.billing.webhook.dispatch, {
+  const args = {
     snapEventId: event.id,
     type: event.type,
     livemode: event.livemode ?? false,
     payload: rawBody,
-  });
-  if (result === "duplicate") return new Response("ok (duplicate)");
-  return new Response("ok");
+  };
+  try {
+    const result = await ctx.runMutation(
+      internal.billing.webhook.dispatch,
+      args,
+    );
+    if (result === "duplicate") return new Response("ok (duplicate)");
+    return new Response("ok");
+  } catch (err) {
+    // dispatch rolled back entirely; record the failure in its own
+    // transaction so it survives, then 500 so SNAP retries.
+    await ctx.runMutation(internal.billing.webhook.recordError, {
+      ...args,
+      errorMessage: err instanceof Error ? err.message : String(err),
+    });
+    return new Response("Processing failed", { status: 500 });
+  }
 });
 
 // ─── Dispatch mutation ─────────────────────────────────────────────
@@ -87,89 +101,129 @@ export const dispatch = internalMutation({
   args: eventPayload,
   returns: v.union(v.literal("processed"), v.literal("duplicate")),
   handler: async (ctx, args) => {
-    // Idempotency guard.
+    // Idempotency guard. A row carrying `errorMessage` is a failed
+    // earlier attempt (see recordError) — reprocess it on SNAP's retry.
     const existing = await ctx.db
       .query("billingEvents")
       .withIndex("by_event", (q) => q.eq("snapEventId", args.snapEventId))
       .unique();
-    if (existing !== null) return "duplicate";
-
-    const eventRowId = await ctx.db.insert("billingEvents", {
-      snapEventId: args.snapEventId,
-      type: args.type,
-      livemode: args.livemode,
-      payload: args.payload,
-      receivedAt: Date.now(),
-    });
-
-    try {
-      const event = JSON.parse(args.payload) as EventEnvelope;
-      const object = event.data?.object ?? {};
-      // Phase 9.2: workspace-scoped events (metadata.workspaceId
-      // present in checkout) route into `workspaceSubscriptions`
-      // rather than `userSubscriptions`. `handleWorkspaceScoped`
-      // returns the workspaceId it touched — falsy for a user-scoped
-      // event, in which case we fall through to the per-user path.
-      let userId: Id<"users"> | undefined;
-      let workspaceId: Id<"workspaces"> | undefined;
-      // normalizeId here (not on the raw string cast) so a forged
-      // metadata field with a malformed id no-ops instead of
-      // throwing an "Invalid ID" from `.get()` and turning the
-      // webhook into a 500-retry loop.
-      workspaceId = await maybeExtractWorkspaceId(ctx, object);
-      switch (args.type) {
-        case "subscription.created":
-        case "subscription.updated":
-        case "subscription.trial_will_end":
-          if (workspaceId) {
-            await handleWorkspaceSubscription(ctx, object, workspaceId);
-          } else {
-            userId = await handleSubscription(ctx, object);
-          }
-          break;
-        case "subscription.deleted":
-          if (workspaceId) {
-            await handleWorkspaceSubscriptionDeleted(ctx, object);
-          } else {
-            userId = await handleSubscriptionDeleted(ctx, object);
-          }
-          break;
-        case "checkout.session.completed":
-          if (workspaceId) {
-            await handleWorkspaceCheckoutCompleted(
-              ctx,
-              object,
-              workspaceId,
-            );
-          } else {
-            userId = await handleCheckoutCompleted(ctx, object);
-          }
-          break;
-        case "invoice.payment_failed":
-        case "invoice.paid": // some deployments emit this — treat like paid state
-          {
-            const invoice = await handleInvoice(ctx, object, args.type);
-            userId = invoice?.userId;
-            workspaceId = invoice?.workspaceId ?? workspaceId;
-          }
-          break;
-        default:
-          // Unknown event — audit only.
-          break;
-      }
-      await ctx.db.patch(eventRowId, {
-        processedAt: Date.now(),
-        userId,
-        workspaceId,
-      });
-    } catch (err) {
-      await ctx.db.patch(eventRowId, {
-        processedAt: Date.now(),
-        errorMessage: err instanceof Error ? err.message : String(err),
-      });
-      throw err;
+    if (existing !== null && existing.errorMessage === undefined) {
+      return "duplicate";
     }
+
+    const eventRowId =
+      existing?._id ??
+      (await ctx.db.insert("billingEvents", {
+        snapEventId: args.snapEventId,
+        type: args.type,
+        livemode: args.livemode,
+        payload: args.payload,
+        receivedAt: Date.now(),
+      }));
+
+    // Any throw below rolls back the whole mutation (including the
+    // insert above); `receive` then persists the error via recordError.
+    const event = JSON.parse(args.payload) as EventEnvelope;
+    const eventCreatedAt = event.created_at;
+    const object = event.data?.object ?? {};
+    // Phase 9.2: workspace-scoped events (metadata.workspaceId
+    // present in checkout) route into `workspaceSubscriptions`
+    // rather than `userSubscriptions`. `handleWorkspaceScoped`
+    // returns the workspaceId it touched — falsy for a user-scoped
+    // event, in which case we fall through to the per-user path.
+    let userId: Id<"users"> | undefined;
+    let workspaceId: Id<"workspaces"> | undefined;
+    // normalizeId here (not on the raw string cast) so a forged
+    // metadata field with a malformed id no-ops instead of
+    // throwing an "Invalid ID" from `.get()` and turning the
+    // webhook into a 500-retry loop.
+    workspaceId = await maybeExtractWorkspaceId(ctx, object);
+    switch (args.type) {
+      case "subscription.created":
+      case "subscription.updated":
+      case "subscription.trial_will_end":
+        if (workspaceId) {
+          await handleWorkspaceSubscription(
+            ctx,
+            object,
+            workspaceId,
+            eventCreatedAt,
+          );
+        } else {
+          userId = await handleSubscription(ctx, object, eventCreatedAt);
+        }
+        break;
+      case "subscription.deleted":
+        if (workspaceId) {
+          await handleWorkspaceSubscriptionDeleted(
+            ctx,
+            object,
+            eventCreatedAt,
+          );
+        } else {
+          userId = await handleSubscriptionDeleted(
+            ctx,
+            object,
+            eventCreatedAt,
+          );
+        }
+        break;
+      case "checkout.session.completed":
+        if (workspaceId) {
+          await handleWorkspaceCheckoutCompleted(
+            ctx,
+            object,
+            workspaceId,
+          );
+        } else {
+          userId = await handleCheckoutCompleted(ctx, object);
+        }
+        break;
+      case "invoice.payment_failed":
+      case "invoice.paid": // some deployments emit this — treat like paid state
+        {
+          const invoice = await handleInvoice(ctx, object, args.type);
+          userId = invoice?.userId;
+          workspaceId = invoice?.workspaceId ?? workspaceId;
+        }
+        break;
+      default:
+        // Unknown event — audit only.
+        break;
+    }
+    await ctx.db.patch(eventRowId, {
+      processedAt: Date.now(),
+      userId,
+      workspaceId,
+      errorMessage: undefined,
+    });
     return "processed";
+  },
+});
+
+/** Persists a dispatch failure (dispatch itself rolled back). */
+export const recordError = internalMutation({
+  args: eventPayload.extend({ errorMessage: v.string() }),
+  returns: v.null(),
+  handler: async (ctx, { errorMessage, ...event }) => {
+    const existing = await ctx.db
+      .query("billingEvents")
+      .withIndex("by_event", (q) => q.eq("snapEventId", event.snapEventId))
+      .unique();
+    if (existing === null) {
+      await ctx.db.insert("billingEvents", {
+        ...event,
+        receivedAt: Date.now(),
+        processedAt: Date.now(),
+        errorMessage,
+      });
+    } else {
+      await ctx.db.patch(existing._id, {
+        processedAt: Date.now(),
+        errorMessage,
+      });
+    }
+    return null;
   },
 });
 
@@ -178,6 +232,7 @@ export const dispatch = internalMutation({
 async function handleSubscription(
   ctx: MutationCtx,
   object: Record<string, unknown>,
+  eventCreatedAt: number | undefined,
 ): Promise<Id<"users"> | undefined> {
   const snapSubscriptionId = pickString(object, "id");
   const snapCustomerId = pickString(object, "customer_id");
@@ -224,16 +279,22 @@ async function handleSubscription(
       .withIndex("by_user", (q) => q.eq("userId", userId))
       .unique());
 
-  const planKey = planKeyFromMetadata ??
-    (priceId ? await resolvePlanKeyForPriceId(ctx, priceId) : undefined) ??
-    existing?.planKey ??
-    "free";
+  if (isStaleEvent(existing, eventCreatedAt)) return userId;
+
+  const planKey = paidOnlyIfEntitled(
+    status ?? existing?.status,
+    planKeyFromMetadata ??
+      (priceId ? await resolvePlanKeyForPriceId(ctx, priceId) : undefined) ??
+      existing?.planKey ??
+      "free",
+  );
 
   if (existing === null) {
     await ctx.db.insert("userSubscriptions", {
       userId,
       planKey,
       since: Date.now(),
+      lastEventAt: eventCreatedAt,
       snapSubscriptionId,
       snapCustomerId,
       status,
@@ -251,6 +312,7 @@ async function handleSubscription(
   // set by an earlier event. Review fix #13 (also applies to the
   // user path).
   const patch: Partial<Doc<"userSubscriptions">> = { planKey };
+  if (eventCreatedAt !== undefined) patch.lastEventAt = eventCreatedAt;
   if (snapSubscriptionId !== undefined)
     patch.snapSubscriptionId = snapSubscriptionId;
   if (snapCustomerId !== undefined) patch.snapCustomerId = snapCustomerId;
@@ -268,6 +330,7 @@ async function handleSubscription(
 async function handleSubscriptionDeleted(
   ctx: MutationCtx,
   object: Record<string, unknown>,
+  eventCreatedAt: number | undefined,
 ): Promise<Id<"users"> | undefined> {
   const snapSubscriptionId = pickString(object, "id");
   if (!snapSubscriptionId) return undefined;
@@ -286,6 +349,7 @@ async function handleSubscriptionDeleted(
     interval: undefined,
     currentPeriodEnd: undefined,
     trialEndsAt: undefined,
+    lastEventAt: newerOf(existing.lastEventAt, eventCreatedAt),
   });
   return existing.userId;
 }
@@ -439,6 +503,41 @@ async function handleInvoice(
 
 // ─── Helpers ───────────────────────────────────────────────────────
 
+/**
+ * SNAP doesn't guarantee delivery order. Skip a subscription event
+ * older than the newest one already applied to the row, so a late
+ * `subscription.updated` can't resurrect a row after `.deleted`. Ties
+ * against a canceled row are also skipped (deleted is terminal).
+ */
+function isStaleEvent(
+  existing: { lastEventAt?: number; status?: string } | null,
+  eventCreatedAt: number | undefined,
+): boolean {
+  if (existing === null || eventCreatedAt === undefined) return false;
+  if (existing.lastEventAt === undefined) return false;
+  return (
+    eventCreatedAt < existing.lastEventAt ||
+    (eventCreatedAt === existing.lastEventAt && existing.status === "canceled")
+  );
+}
+
+function newerOf(
+  a: number | undefined,
+  b: number | undefined,
+): number | undefined {
+  if (a === undefined) return b;
+  if (b === undefined) return a;
+  return Math.max(a, b);
+}
+
+/** Only a paid-up (active / trialing) subscription keeps a paid planKey. */
+function paidOnlyIfEntitled(
+  status: Doc<"userSubscriptions">["status"],
+  planKey: string,
+): string {
+  return status === "active" || status === "trialing" ? planKey : "free";
+}
+
 function pickString(
   obj: Record<string, unknown>,
   key: string,
@@ -552,6 +651,7 @@ async function handleWorkspaceSubscription(
   ctx: MutationCtx,
   object: Record<string, unknown>,
   workspaceId: Id<"workspaces">,
+  eventCreatedAt: number | undefined,
 ): Promise<void> {
   // `maybeExtractWorkspaceId` already verified the workspace exists
   // via normalizeId + get. No need to re-fetch here.
@@ -595,12 +695,15 @@ async function handleWorkspaceSubscription(
           .unique()
       : null;
   const existing = byWorkspace ?? bySubscription;
+  if (isStaleEvent(existing, eventCreatedAt)) return;
 
-  const resolvedPlanKey =
+  const resolvedPlanKey = paidOnlyIfEntitled(
+    status ?? existing?.status,
     planKeyFromMetadata ??
-    (priceId ? await resolvePlanKeyForPriceId(ctx, priceId) : undefined) ??
-    existing?.planKey ??
-    "free";
+      (priceId ? await resolvePlanKeyForPriceId(ctx, priceId) : undefined) ??
+      existing?.planKey ??
+      "free",
+  );
   // Seat count precedence: explicit metadata → existing row →
   // plan.includedSeats → 1. Prevents a webhook missing `seats`
   // metadata from silently downgrading a 20-seat sub to 1.
@@ -622,6 +725,7 @@ async function handleWorkspaceSubscription(
       workspaceId,
       planKey: resolvedPlanKey,
       since: Date.now(),
+      lastEventAt: eventCreatedAt,
       seatCount,
       snapSubscriptionId,
       snapCustomerId,
@@ -642,6 +746,7 @@ async function handleWorkspaceSubscription(
     planKey: resolvedPlanKey,
     seatCount,
   };
+  if (eventCreatedAt !== undefined) patch.lastEventAt = eventCreatedAt;
   if (snapSubscriptionId !== undefined)
     patch.snapSubscriptionId = snapSubscriptionId;
   if (snapCustomerId !== undefined) patch.snapCustomerId = snapCustomerId;
@@ -659,6 +764,7 @@ async function handleWorkspaceSubscription(
 async function handleWorkspaceSubscriptionDeleted(
   ctx: MutationCtx,
   object: Record<string, unknown>,
+  eventCreatedAt: number | undefined,
 ): Promise<void> {
   const snapSubscriptionId = pickString(object, "id");
   if (!snapSubscriptionId) return;
@@ -688,6 +794,7 @@ async function handleWorkspaceSubscriptionDeleted(
     interval: undefined,
     currentPeriodEnd: undefined,
     trialEndsAt: undefined,
+    lastEventAt: newerOf(existing.lastEventAt, eventCreatedAt),
   });
 }
 

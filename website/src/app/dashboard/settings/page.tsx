@@ -107,7 +107,9 @@ function PrivacySection() {
         toast.error("Not authenticated.");
         return;
       }
-      const blob = new Blob([JSON.stringify(data, null, 2)], {
+      // The server can't read the clock in a query — stamp it here.
+      const payload = { exportedAt: new Date().toISOString(), ...data };
+      const blob = new Blob([JSON.stringify(payload, null, 2)], {
         type: "application/json",
       });
       const url = URL.createObjectURL(blob);

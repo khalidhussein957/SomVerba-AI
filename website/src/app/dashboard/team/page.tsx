@@ -56,9 +56,13 @@ export default function TeamPage() {
   // themselves (kills their cache reuse). Tied to a slow tick so the
   // month key doesn't turn stale after midnight.
   const now = useNow(60_000);
+  // Admin-only on the server (rows include member emails), so don't
+  // subscribe as a viewer/editor.
+  const activeWorkspace = workspaces?.find((w) => w._id === activeId);
+  const isAdmin = activeWorkspace?.role === "admin";
   const analytics = useQuery(
     api.teamAnalytics.forWorkspace,
-    activeId ? { workspaceId: activeId, now } : "skip",
+    activeId && isAdmin ? { workspaceId: activeId, now } : "skip",
   );
   const [sortKey, setSortKey] = useState<SortKey>("aiRequests");
   const [sortDir, setSortDir] = useState<SortDir>("desc");
@@ -78,8 +82,7 @@ export default function TeamPage() {
     return rows;
   }, [analytics, sortKey, sortDir]);
 
-  const activeName =
-    workspaces?.find((w) => w._id === activeId)?.name ?? "…";
+  const activeName = activeWorkspace?.name ?? "…";
 
   const onSort = (key: SortKey) => {
     if (key === sortKey) {
@@ -104,9 +107,8 @@ export default function TeamPage() {
           <p className="mt-2 text-sm text-muted-foreground">
             Current calendar month
             {analytics ? ` (${analytics.monthKey})` : ""}. Documents,
-            comment threads, and mentions are scoped to this workspace;
-            AI request counts reflect each member&apos;s total usage
-            across all workspaces they belong to.
+            comment threads, mentions and AI requests are scoped to this
+            workspace.
           </p>
         </div>
         <Link
@@ -121,6 +123,11 @@ export default function TeamPage() {
         <EmptyState
           title="Pick a workspace"
           body="Use the sidebar switcher to choose which team to inspect."
+        />
+      ) : workspaces !== undefined && !isAdmin ? (
+        <EmptyState
+          title="Admins only"
+          body="Team activity is visible to workspace admins."
         />
       ) : analytics === undefined ? (
         <div className="mt-8 flex items-center gap-2 rounded-2xl border border-border bg-card p-6 text-sm text-muted-foreground">

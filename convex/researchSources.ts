@@ -1,14 +1,14 @@
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { v } from "convex/values";
 import type { Id } from "./_generated/dataModel";
+import { internal } from "./_generated/api";
 import {
   internalMutation,
   mutation,
   query,
   type MutationCtx,
-  type QueryCtx,
 } from "./_generated/server";
-import { getMembership, roleAtLeast } from "./workspaces";
+import { requireWorkspaceRole, requireWorkspaceRoleFor } from "./workspaces";
 
 /**
  * Research sources attached to a workspace or a specific document.
@@ -50,26 +50,52 @@ const sourceShape = v.object({
   updatedAt: v.number(),
 });
 
-async function requireWorkspaceAccess(
-  ctx: QueryCtx | MutationCtx,
-  workspaceId: Id<"workspaces">,
-  minimum: "viewer" | "editor" | "admin",
-) {
-  const userId = await getAuthUserId(ctx);
-  if (userId === null) throw new Error("Not authenticated");
-  const membership = await getMembership(ctx, workspaceId, userId);
-  if (membership === null) throw new Error("Not authorized");
-  if (!roleAtLeast(membership.role, minimum)) {
-    throw new Error(`Requires ${minimum} role`);
-  }
-  return userId;
+const EVIDENCE_DELETE_BATCH = 500;
+
+/**
+ * Delete a source plus everything pointing at it (claimEvidence,
+ * fileChunks) in one bounded batch. Returns false if rows remain —
+ * the caller must schedule a continuation; the source row itself is
+ * only deleted once nothing references it.
+ */
+export async function deleteSourceWithEvidence(
+  ctx: MutationCtx,
+  sourceId: Id<"researchSources">,
+): Promise<boolean> {
+  const evidence = await ctx.db
+    .query("claimEvidence")
+    .withIndex("by_source", (q) => q.eq("sourceId", sourceId))
+    .take(EVIDENCE_DELETE_BATCH);
+  for (const e of evidence) await ctx.db.delete(e._id);
+  if (evidence.length === EVIDENCE_DELETE_BATCH) return false;
+  const chunks = await ctx.db
+    .query("fileChunks")
+    .withIndex("by_source", (q) => q.eq("sourceId", sourceId))
+    .take(EVIDENCE_DELETE_BATCH);
+  for (const c of chunks) await ctx.db.delete(c._id);
+  if (chunks.length === EVIDENCE_DELETE_BATCH) return false;
+  if ((await ctx.db.get(sourceId)) !== null) await ctx.db.delete(sourceId);
+  return true;
 }
+
+export const removeCascade = internalMutation({
+  args: { sourceId: v.id("researchSources") },
+  returns: v.null(),
+  handler: async (ctx, { sourceId }) => {
+    if (!(await deleteSourceWithEvidence(ctx, sourceId))) {
+      await ctx.scheduler.runAfter(0, internal.researchSources.removeCascade, {
+        sourceId,
+      });
+    }
+    return null;
+  },
+});
 
 export const listForWorkspace = query({
   args: { workspaceId: v.id("workspaces") },
   returns: v.array(sourceShape),
   handler: async (ctx, { workspaceId }) => {
-    await requireWorkspaceAccess(ctx, workspaceId, "viewer");
+    await requireWorkspaceRole(ctx, workspaceId, "viewer");
     // Cap at 200 so a very research-heavy workspace can't blow up
     // the prompt-injection helper that consumes this list.
     const rows = await ctx.db
@@ -107,7 +133,7 @@ export const listForDocument = query({
         throw new Error("Not authorized");
       }
     } else {
-      await requireWorkspaceAccess(ctx, doc.workspaceId, "viewer");
+      await requireWorkspaceRole(ctx, doc.workspaceId, "viewer");
     }
     const rows = await ctx.db
       .query("researchSources")
@@ -147,7 +173,7 @@ export const create = mutation({
   },
   returns: v.id("researchSources"),
   handler: async (ctx, args) => {
-    const userId = await requireWorkspaceAccess(
+    const { userId } = await requireWorkspaceRole(
       ctx,
       args.workspaceId,
       "editor",
@@ -183,8 +209,14 @@ export const remove = mutation({
   handler: async (ctx, { id }) => {
     const row = await ctx.db.get(id);
     if (row === null) throw new Error("Source not found");
-    await requireWorkspaceAccess(ctx, row.workspaceId, "editor");
-    await ctx.db.delete(id);
+    await requireWorkspaceRole(ctx, row.workspaceId, "editor");
+    // Cascade claimEvidence + chunks so nothing dangles; oversized
+    // cascades finish in a scheduled continuation.
+    if (!(await deleteSourceWithEvidence(ctx, id))) {
+      await ctx.scheduler.runAfter(0, internal.researchSources.removeCascade, {
+        sourceId: id,
+      });
+    }
     return null;
   },
 });
@@ -224,7 +256,7 @@ export const saveSearchResult = mutation({
   },
   returns: v.id("researchSources"),
   handler: async (ctx, args) => {
-    const userId = await requireWorkspaceAccess(
+    const { userId } = await requireWorkspaceRole(
       ctx,
       args.workspaceId,
       "editor",
@@ -266,10 +298,7 @@ export const saveNormalized = internalMutation({
     // Internal caller has already vetted access, but re-check as a
     // belt-and-suspenders measure so a future bug in an action can't
     // bypass workspace ACL.
-    const membership = await getMembership(ctx, args.workspaceId, args.userId);
-    if (membership === null || !roleAtLeast(membership.role, "editor")) {
-      throw new Error("Not authorized");
-    }
+    await requireWorkspaceRoleFor(ctx, args.workspaceId, args.userId, "editor");
     return await saveNormalizedImpl(ctx, args);
   },
 });
@@ -301,23 +330,33 @@ async function saveNormalizedImpl(
       | "manual";
   },
 ): Promise<Id<"researchSources">> {
+  // A documentId must belong to the target workspace — otherwise a
+  // caller could attach sources to (and surface them in) a document
+  // in a workspace they can't access.
+  if (args.documentId !== undefined) {
+    const doc = await ctx.db.get(args.documentId);
+    if (doc === null || doc.workspaceId !== args.workspaceId) {
+      throw new Error("Document not in that workspace");
+    }
+  }
+  // Abstract-sized, never full text (see schema).
+  const content = args.content.slice(0, CONTENT_MAX_CHARS);
   // Dedupe by DOI within the same workspace so re-saving the same
   // paper from a different provider is a no-op that returns the
   // existing row instead of creating a duplicate.
   if (args.doi) {
-    const existing = await ctx.db
+    const sameWorkspace = await ctx.db
       .query("researchSources")
-      .withIndex("by_doi", (q) => q.eq("doi", args.doi))
-      .collect();
-    const sameWorkspace = existing.find(
-      (r) => r.workspaceId === args.workspaceId,
-    );
+      .withIndex("by_workspace_and_doi", (q) =>
+        q.eq("workspaceId", args.workspaceId).eq("doi", args.doi),
+      )
+      .first();
     if (sameWorkspace) {
       // Refresh the content in case the new provider has a better
       // abstract. Everything else stays put.
-      if (args.content.length > sameWorkspace.content.length) {
+      if (content.length > sameWorkspace.content.length) {
         await ctx.db.patch(sameWorkspace._id, {
-          content: args.content,
+          content,
           updatedAt: Date.now(),
         });
       }
@@ -330,7 +369,7 @@ async function saveNormalizedImpl(
     userId: args.userId,
     title: args.title.trim() || "(untitled)",
     url: args.url,
-    content: args.content,
+    content,
     authors: args.authors,
     year: args.year,
     doi: args.doi,

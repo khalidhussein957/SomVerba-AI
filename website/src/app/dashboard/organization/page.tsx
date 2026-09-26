@@ -254,7 +254,11 @@ function OrganizationDetail({ organization }: { organization: Organization }) {
         email: trimmed,
         role: inviteRole,
       });
-      toast.success(res.updated ? "Role updated." : `Invited ${trimmed}.`);
+      toast.success(
+        res.updated
+          ? "Role updated."
+          : `Invitation sent to ${trimmed} — they'll join once they accept.`,
+      );
       setInviteEmail("");
     } catch (err) {
       // Strip the ERR_NO_ACCOUNT: prefix the server emits so users
@@ -760,9 +764,16 @@ function AssignmentRow({
     if (trimmed.length === 0) return;
     setAdding(true);
     try {
-      await addStudent({ assignmentId: assignment._id, email: trimmed });
+      const res = await addStudent({
+        assignmentId: assignment._id,
+        email: trimmed,
+      });
       setStudentEmail("");
-      toast.success("Student added.");
+      toast.success(
+        res.invitationId
+          ? `Invitation sent — ${trimmed} is enrolled once they accept.`
+          : "Student added.",
+      );
     } catch (err) {
       let msg = err instanceof Error ? err.message : "Add failed.";
       if (msg.startsWith("ERR_NO_ACCOUNT:")) {

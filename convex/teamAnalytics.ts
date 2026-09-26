@@ -1,4 +1,5 @@
 import { v } from "convex/values";
+import type { Doc, Id } from "./_generated/dataModel";
 import { query } from "./_generated/server";
 import { requireWorkspaceRole } from "./workspaces";
 
@@ -12,15 +13,12 @@ import { requireWorkspaceRole } from "./workspaces";
  * members per workspace and 5000 aiRequests per user in the
  * window; anything larger warrants a materialized rollup table.
  *
- * Any workspace member (viewer+) can read — the numbers are
- * team-facing, not per-user private telemetry.
+ * Workspace admins only — rows include member emails.
  *
  * Notes on scope:
- *   - `aiRequests` has no `workspaceId` today, so the AI counters
- *     are global-per-user (the caller sees every rewrite / chat
- *     that member made across every workspace they belong to).
- *     Documented in the returned row's docstring; when the schema
- *     gains a `workspaceId` column we can tighten this.
+ *   - AI counters only include requests attributed to this
+ *     workspace (see `aiRequestWorkspaceId`), never a member's usage
+ *     in other workspaces.
  *   - Mentions are filtered to `workspaceId === args.workspaceId`
  *     so cross-workspace mention noise doesn't inflate the count.
  *
@@ -57,7 +55,8 @@ export const forWorkspace = query({
     }),
   }),
   handler: async (ctx, { workspaceId, now }) => {
-    await requireWorkspaceRole(ctx, workspaceId, "viewer");
+    // Admin-only: the rows carry member emails + per-member usage.
+    await requireWorkspaceRole(ctx, workspaceId, "admin");
 
     const nowDate = new Date(now);
     const monthKey = `${nowDate.getUTCFullYear()}-${String(nowDate.getUTCMonth() + 1).padStart(2, "0")}`;
@@ -104,35 +103,37 @@ export const forWorkspace = query({
     // count toward workspace A's rollup.
     const mentionCounts = new Map<string, number>();
     for (const member of members) {
+      // Indexed range on the implicit `_creationTime` suffix — reads
+      // only this month's rows instead of the oldest 500.
       const rows = await ctx.db
         .query("notifications")
         .withIndex("by_user_and_created", (q) =>
-          q.eq("userId", member.userId),
+          q.eq("userId", member.userId).gte("_creationTime", monthStart),
         )
         .take(500);
       const inMonth = rows.filter(
-        (r) =>
-          r._creationTime >= monthStart &&
-          r.kind === "mention" &&
-          r.workspaceId === workspaceId,
+        (r) => r.kind === "mention" && r.workspaceId === workspaceId,
       ).length;
       mentionCounts.set(String(member.userId), inMonth);
     }
 
-    // AI usage per member — one indexed scan per user (bounded).
-    // NOTE: aiRequests carries no `workspaceId`, so this is global
-    // per-user, not scoped. Callers should treat the AI columns as
-    // "user's total AI usage this month" rather than a workspace
-    // attribution.
+    // AI usage per member — one indexed range scan per user, from the
+    // later of month start / when they joined this workspace, counting
+    // only requests attributed to THIS workspace (never a member's
+    // activity elsewhere).
     const rows = await Promise.all(
       members.map(async (m) => {
         const user = await ctx.db.get(m.userId);
         const requests = await ctx.db
           .query("aiRequests")
-          .withIndex("by_user", (q) => q.eq("userId", m.userId))
+          .withIndex("by_user", (q) =>
+            q
+              .eq("userId", m.userId)
+              .gte("_creationTime", Math.max(monthStart, m._creationTime)),
+          )
           .take(5000);
         const thisMonth = requests.filter(
-          (r) => r._creationTime >= monthStart,
+          (r) => aiRequestWorkspaceId(r) === workspaceId,
         );
         const small = thisMonth.filter((r) => r.tier === "small").length;
         const large = thisMonth.filter((r) => r.tier === "large").length;
@@ -160,6 +161,17 @@ export const forWorkspace = query({
     return { monthKey, rows, totals };
   },
 });
+
+/**
+ * Workspace an AI request ran in. Undefined for chat, research and
+ * pre-attribution rows, which are therefore never counted toward any
+ * workspace (no leaking a member's usage from elsewhere).
+ */
+export function aiRequestWorkspaceId(
+  r: Doc<"aiRequests">,
+): Id<"workspaces"> | undefined {
+  return r.workspaceId;
+}
 
 function countBy<T>(items: T[], key: (t: T) => string): Map<string, number> {
   const out = new Map<string, number>();

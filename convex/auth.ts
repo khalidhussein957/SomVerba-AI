@@ -2,6 +2,9 @@ import GitHub from "@auth/core/providers/github";
 import Google from "@auth/core/providers/google";
 import { Password } from "@convex-dev/auth/providers/Password";
 import { convexAuth } from "@convex-dev/auth/server";
+import { ConvexError } from "convex/values";
+import type { Id } from "./_generated/dataModel";
+import type { MutationCtx } from "./_generated/server";
 import { ResendOTPEmailVerification } from "./otp/ResendOTPEmailVerification";
 import { ResendOTPPasswordReset } from "./otp/ResendOTPPasswordReset";
 
@@ -24,4 +27,24 @@ export const { auth, signIn, signOut, store, isAuthenticated } = convexAuth({
     Google,
     GitHub,
   ],
+  callbacks: {
+    // Phone numbers must be unique across accounts. Enforced here (in
+    // the same transaction that created the user, so throwing rolls
+    // the sign-up back) instead of a pre-signup public lookup that
+    // let anyone enumerate registered numbers.
+    async afterUserCreatedOrUpdated(genericCtx, { userId, existingUserId }) {
+      if (existingUserId !== null) return;
+      const ctx = genericCtx as unknown as MutationCtx;
+      const user = await ctx.db.get(userId as Id<"users">);
+      const phone = user?.phone;
+      if (!phone) return;
+      const holders = await ctx.db
+        .query("users")
+        .withIndex("phone", (q) => q.eq("phone", phone))
+        .take(2);
+      if (holders.some((u) => u._id !== userId)) {
+        throw new ConvexError("This phone number is already in use.");
+      }
+    },
+  },
 });

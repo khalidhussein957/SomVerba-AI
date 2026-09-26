@@ -2,7 +2,7 @@
 import { convexTest } from "convex-test";
 import { describe, expect, test } from "vitest";
 import rateLimiterSchema from "../node_modules/@convex-dev/rate-limiter/src/component/schema";
-import { api } from "./_generated/api";
+import { api, internal } from "./_generated/api";
 import schema from "./schema";
 import type { Id } from "./_generated/dataModel";
 
@@ -59,17 +59,88 @@ describe("files.saveUpload — validation gates", () => {
     const wsId = await asAlice.mutation(api.workspaces.createWorkspace, {
       name: "Files WS",
     });
-    const storageId = await stashBytes(t, "%PDF-x");
+    // The real blob size is what counts — declare a tiny size to prove
+    // the client value is ignored.
+    const storageId = await stashBytes(t, "x".repeat(11 * 1024 * 1024));
     await expect(
       asAlice.mutation(api.files.saveUpload, {
         workspaceId: wsId,
         storageId,
         name: "big.pdf",
         contentType: "application/pdf",
-        // 20 MB, well past the 10 MB cap.
-        size: 20 * 1024 * 1024,
+        size: 100,
       }),
     ).rejects.toThrow(/too large/i);
+  });
+
+  test("records the stored blob size, not the declared one", async () => {
+    const t = setupTest();
+    const alice = await t.run(async (ctx) =>
+      ctx.db.insert("users", { email: "alice-files-size@example.com" }),
+    );
+    const asAlice = t.withIdentity({ subject: alice, issuer: "test" });
+    const wsId = await asAlice.mutation(api.workspaces.createWorkspace, {
+      name: "Files WS",
+    });
+    const storageId = await stashBytes(t, "%PDF-1234");
+    const fileId = await asAlice.mutation(api.files.saveUpload, {
+      workspaceId: wsId,
+      storageId,
+      name: "small.pdf",
+      contentType: "application/pdf",
+      size: 1,
+    });
+    const row = await t.run(async (ctx) => ctx.db.get(fileId));
+    expect(row?.size).toBe(9);
+  });
+
+  test("can't adopt (or delete) a blob another file row owns", async () => {
+    const t = setupTest();
+    const alice = await t.run(async (ctx) =>
+      ctx.db.insert("users", { email: "alice-owner@example.com" }),
+    );
+    const mallory = await t.run(async (ctx) =>
+      ctx.db.insert("users", { email: "mallory@example.com" }),
+    );
+    const asAlice = t.withIdentity({ subject: alice, issuer: "test" });
+    const asMallory = t.withIdentity({ subject: mallory, issuer: "test" });
+    const aliceWs = await asAlice.mutation(api.workspaces.createWorkspace, {
+      name: "Alice WS",
+    });
+    const malloryWs = await asMallory.mutation(
+      api.workspaces.createWorkspace,
+      { name: "Mallory WS" },
+    );
+    const storageId = await stashBytes(t, "%PDF-secret");
+    await asAlice.mutation(api.files.saveUpload, {
+      workspaceId: aliceWs,
+      storageId,
+      name: "secret.pdf",
+      contentType: "application/pdf",
+      size: 100,
+    });
+    // Adopting into Mallory's workspace is refused...
+    await expect(
+      asMallory.mutation(api.files.saveUpload, {
+        workspaceId: malloryWs,
+        storageId,
+        name: "stolen.pdf",
+        contentType: "application/pdf",
+        size: 100,
+      }),
+    ).rejects.toThrow(/already registered/);
+    // ...and a would-be rejection (bad type) doesn't delete Alice's blob.
+    await expect(
+      asMallory.mutation(api.files.saveUpload, {
+        workspaceId: malloryWs,
+        storageId,
+        name: "x.exe",
+        contentType: "application/x-msdownload",
+        size: 100,
+      }),
+    ).rejects.toThrow(/already registered/);
+    const meta = await t.run(async (ctx) => ctx.db.system.get(storageId));
+    expect(meta).not.toBeNull();
   });
 
   test("non-editor can't upload", async () => {
@@ -200,6 +271,90 @@ describe("files.remove — cascade", () => {
         .collect(),
     );
     expect(chunksLeft).toHaveLength(0);
+    expect(await t.run(async (ctx) => ctx.db.system.get(storageId))).toBeNull();
+  });
+
+  test("deletes claimEvidence pointing at the file's sources", async () => {
+    const t = setupTest();
+    const alice = await t.run(async (ctx) =>
+      ctx.db.insert("users", { email: "alice-evidence@example.com" }),
+    );
+    const asAlice = t.withIdentity({ subject: alice, issuer: "test" });
+    const wsId = await asAlice.mutation(api.workspaces.createWorkspace, {
+      name: "Evidence WS",
+    });
+    const storageId = await stashBytes(t, "%PDF-fake");
+    const fileId = await asAlice.mutation(api.files.saveUpload, {
+      workspaceId: wsId,
+      storageId,
+      name: "ev.pdf",
+      contentType: "application/pdf",
+      size: 100,
+    });
+    const projectId = await asAlice.mutation(api.academicProjects.create, {
+      workspaceId: wsId,
+      title: "P",
+    });
+    await t.run(async (ctx) => {
+      const sourceId = await ctx.db.insert("researchSources", {
+        workspaceId: wsId,
+        userId: alice,
+        title: "ev.pdf",
+        content: "preview",
+        fileId,
+        origin: "upload",
+        updatedAt: Date.now(),
+      });
+      await ctx.db.insert("claimEvidence", {
+        projectId,
+        workspaceId: wsId,
+        sourceId,
+        claim: "c",
+        role: "supporting",
+      });
+    });
+    await asAlice.mutation(api.files.remove, { fileId });
+    const left = await t.run(async (ctx) =>
+      ctx.db.query("claimEvidence").collect(),
+    );
+    expect(left).toHaveLength(0);
+  });
+});
+
+describe("importDocxUpload.claimImportUpload", () => {
+  test("requires auth and refuses blobs owned by a files row", async () => {
+    const t = setupTest();
+    const alice = await t.run(async (ctx) =>
+      ctx.db.insert("users", { email: "alice-import@example.com" }),
+    );
+    const asAlice = t.withIdentity({ subject: alice, issuer: "test" });
+    const wsId = await asAlice.mutation(api.workspaces.createWorkspace, {
+      name: "Import WS",
+    });
+    const fresh = await stashBytes(t, "PK-docx");
+    await expect(
+      t.mutation(internal.importDocxUpload.claimImportUpload, {
+        storageId: fresh,
+      }),
+    ).rejects.toThrow(/Not authenticated/);
+    // A fresh, unregistered upload is accepted.
+    await asAlice.mutation(internal.importDocxUpload.claimImportUpload, {
+      storageId: fresh,
+    });
+    // Someone's registered file is not an import upload.
+    const owned = await stashBytes(t, "%PDF-owned");
+    await asAlice.mutation(api.files.saveUpload, {
+      workspaceId: wsId,
+      storageId: owned,
+      name: "owned.pdf",
+      contentType: "application/pdf",
+      size: 100,
+    });
+    await expect(
+      asAlice.mutation(internal.importDocxUpload.claimImportUpload, {
+        storageId: owned,
+      }),
+    ).rejects.toThrow(/Not an import upload/);
   });
 });
 

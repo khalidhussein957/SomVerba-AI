@@ -213,8 +213,8 @@ export const appendAssistantMessage = internalMutation({
 });
 
 /**
- * Fetch history for the chat action. Ownership by userId (not by
- * ctx.auth, which behaves differently between actions and queries).
+ * Fetch recent history for the chat action. Ownership by userId (not
+ * by ctx.auth, which behaves differently between actions and queries).
  */
 export const listMessagesForAction = internalQuery({
   args: {
@@ -231,13 +231,14 @@ export const listMessagesForAction = internalQuery({
     const conv = await ctx.db.get(conversationId);
     if (conv === null) throw new Error("Conversation not found");
     if (conv.userId !== userId) throw new Error("Not authorized");
+    // Last 20 turns (bounds prompt cost), returned oldest-first.
     const rows = await ctx.db
       .query("chatMessages")
       .withIndex("by_conversation", (q) =>
         q.eq("conversationId", conversationId),
       )
-      .order("asc")
-      .take(500);
-    return rows.map((r) => ({ role: r.role, content: r.content }));
+      .order("desc")
+      .take(20);
+    return rows.reverse().map((r) => ({ role: r.role, content: r.content }));
   },
 });
