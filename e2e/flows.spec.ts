@@ -11,25 +11,44 @@ const CONVEX_URL = "http://127.0.0.1:3210";
 const PASSWORD = "E2e-Password-1!";
 const digits = () => String(Math.floor(1e8 + Math.random() * 9e8));
 
-async function signUpOrIn(page: Page, email: string) {
+/**
+ * Submit an auth form. Convex Auth hashes passwords inside a mutation,
+ * which on a busy laptop can overrun the local backend's 1s limit and
+ * surface as "Could not sign in / create your account": resubmit on
+ * that error rather than waiting out the whole test.
+ */
+async function submitAuth(page: Page, button: string, extra?: string) {
+  const serverError = page.getByText(/^Could not (sign in|create your account)/);
+  for (let attempt = 1; ; attempt++) {
+    await page.getByRole("button", { name: button }).click();
+    const outcome = await Promise.race([
+      page.waitForURL(/\/(dashboard|admin)/).then(() => "in" as const),
+      serverError.first().waitFor().then(() => "retry" as const),
+      ...(extra ? [page.getByText(extra).waitFor().then(() => "other" as const)] : []),
+    ]);
+    if (outcome !== "retry" || attempt === 3) return outcome;
+    await serverError.first().waitFor({ state: "hidden" });
+  }
+}
+
+async function signUp(page: Page, email: string) {
   await page.goto("/auth/sign-up");
   await page.getByLabel("Full name").fill("E2E Tester");
   await page.getByLabel("Email address").fill(email);
   await page.getByRole("textbox", { name: "Phone number" }).fill(digits());
   await page.getByLabel("Password", { exact: true }).fill(PASSWORD);
-  await page.getByRole("button", { name: "Create account" }).click();
-  const outcome = await Promise.race([
-    page.waitForURL(/\/(dashboard|admin)/).then(() => "in" as const),
-    page.getByText(/already exists/i).waitFor().then(() => "exists" as const),
-  ]);
-  if (outcome === "exists") {
-    // Fixed-email users (the admin) persist across runs: sign in.
-    await page.goto("/auth/sign-in");
-    await page.getByLabel("Email address").fill(email);
-    await page.getByLabel("Password", { exact: true }).fill(PASSWORD);
-    await page.getByRole("button", { name: "Sign in" }).click();
-    await page.waitForURL(/\/(dashboard|admin)/);
-  }
+  expect(await submitAuth(page, "Create account")).toBe("in");
+}
+
+/** For the fixed-email admin, which persists across runs: sign in, and
+ *  sign up only the first time. */
+async function signInOrUp(page: Page, email: string) {
+  await page.goto("/auth/sign-in");
+  await page.getByLabel("Email address").fill(email);
+  await page.getByLabel("Password", { exact: true }).fill(PASSWORD);
+  const outcome = await submitAuth(page, "Sign in", "Wrong email or password.");
+  if (outcome === "other") await signUp(page, email);
+  else expect(outcome).toBe("in");
 }
 
 async function newDocument(page: Page, text: string) {
@@ -49,7 +68,7 @@ const tool = (page: Page, name: string) =>
   });
 
 test("writing: rewrite with AI, accept, mark a claim", async ({ page }) => {
-  await signUpOrIn(page, `writer-${digits()}@example.test`);
+  await signUp(page, `writer-${digits()}@example.test`);
   const editor = await newDocument(page, "Sleep improve memory in student.");
 
   await page.keyboard.press("Control+A");
@@ -69,7 +88,7 @@ test("writing: rewrite with AI, accept, mark a claim", async ({ page }) => {
 test("research: a claim becomes supported by a source", async ({ page }) => {
   // ADMIN_EMAILS on the test backend: lets this user pick its own plan
   // (Find evidence is a paid-plan feature) through the admin API.
-  await signUpOrIn(page, "e2e-admin@example.test");
+  await signInOrUp(page, "e2e-admin@example.test");
   const editor = await newDocument(page, "Regular sleep improves memory.");
 
   await page.keyboard.press("Control+A");
@@ -108,4 +127,27 @@ test("research: a claim becomes supported by a source", async ({ page }) => {
   await expect(page.getByText(/^Supported · \d+ sources?$/)).toBeVisible();
   await expect(page.getByText(title)).toBeVisible();
   await expect(editor.locator("[data-claim-id]")).toHaveCount(1);
+});
+
+test("projects: one project holds several documents", async ({ page }) => {
+  await signUp(page, `student-${digits()}@example.test`);
+  await page.goto("/dashboard/projects");
+  await page.getByPlaceholder("New project title…").fill("Final year project");
+  await page.getByRole("button", { name: "Create", exact: true }).click();
+  await page.waitForURL(/\/dashboard\/projects\/[a-z0-9]+$/);
+  const projectUrl = page.url();
+
+  // The project starts with its main document.
+  await page.getByRole("button", { name: "Documents" }).click();
+  await expect(page.getByText(/^Main document ·/)).toBeVisible();
+
+  // Add a second document to the project; it opens in the editor.
+  await page.getByRole("button", { name: "New document" }).click();
+  await page.waitForURL(/\/dashboard\/documents\/[a-z0-9]+$/);
+
+  // Back on the project, both are listed.
+  await page.goto(projectUrl);
+  await page.getByRole("button", { name: "Documents" }).click();
+  await expect(page.getByRole("link", { name: /Final year project/ })).toBeVisible();
+  await expect(page.getByRole("link", { name: /Untitled/ })).toBeVisible();
 });

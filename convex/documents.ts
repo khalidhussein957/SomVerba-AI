@@ -16,6 +16,7 @@ import {
   resolveEffectiveWorkspaceRole,
   type Role,
 } from "./workspaces";
+import { requireProjectAccess } from "./academicProjects";
 import { deleteClaimsForDocument } from "./claims";
 
 /**
@@ -196,12 +197,17 @@ export const create = mutation({
     // omitted, we drop the doc into the caller's personal workspace,
     // creating it (and backfilling any legacy docs) on the way in.
     workspaceId: v.optional(v.id("workspaces")),
+    // Create the document inside an academic project (and its workspace).
+    projectId: v.optional(v.id("academicProjects")),
   },
   returns: v.id("documents"),
-  handler: async (ctx, { title, workspaceId: requested }) => {
+  handler: async (ctx, { title, workspaceId: requested, projectId }) => {
     const userId = await requireUser(ctx);
     let workspaceId: Id<"workspaces">;
-    if (requested !== undefined) {
+    if (projectId !== undefined) {
+      const { project } = await requireProjectAccess(ctx, projectId, "editor");
+      workspaceId = project.workspaceId;
+    } else if (requested !== undefined) {
       // Must be an editor+ in the target workspace to create documents.
       await requireWorkspaceRole(ctx, requested, "editor");
       workspaceId = requested;
@@ -218,6 +224,7 @@ export const create = mutation({
       title: title?.trim() || "Untitled",
       contentJson: EMPTY_DOC,
       updatedAt: now,
+      projectId,
     });
   },
 });

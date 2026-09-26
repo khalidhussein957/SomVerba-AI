@@ -614,3 +614,50 @@ describe("JSON parsers", () => {
     expect(() => parseReviewJson("{{{")).toThrow(/invalid JSON/i);
   });
 });
+
+describe("a project holds several documents", () => {
+  test("create in project, list, shared context; delete keeps extras", async () => {
+    const t = setupTest();
+    const alice = await t.run(async (ctx) =>
+      ctx.db.insert("users", { email: "alice-docs@example.com" }),
+    );
+    const asAlice = t.withIdentity({ subject: alice, issuer: "test" });
+    const wsId = await asAlice.mutation(api.workspaces.createWorkspace, {
+      name: "Lab",
+    });
+    const projectId = await asAlice.mutation(api.academicProjects.create, {
+      workspaceId: wsId,
+      title: "Final year project",
+    });
+    await asAlice.mutation(api.academicProjects.update, {
+      projectId,
+      patch: { researchQuestions: ["Does sleep predict grades?"] },
+    });
+    const proposal = await asAlice.mutation(api.documents.create, {
+      projectId,
+      title: "Proposal",
+    });
+
+    // The companion and the new document both belong to the project.
+    const docs = await asAlice.query(api.academicProjects.listDocuments, {
+      projectId,
+    });
+    expect(docs.map((d) => d.title).sort()).toEqual([
+      "Final year project",
+      "Proposal",
+    ]);
+
+    // Any project document gets the project's requirements as AI context.
+    const preamble = await asAlice.query(api.writingProfile.previewMyPreamble, {
+      documentId: proposal,
+    });
+    expect(preamble).toContain("Does sleep predict grades?");
+
+    // Deleting the project deletes its companion but keeps the proposal.
+    await asAlice.mutation(api.academicProjects.remove, { projectId });
+    const left = await t.run(async (ctx) => ctx.db.query("documents").collect());
+    expect(left).toHaveLength(1);
+    expect(left[0]).toMatchObject({ title: "Proposal" });
+    expect(left[0].projectId).toBeUndefined();
+  });
+});

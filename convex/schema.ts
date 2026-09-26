@@ -254,10 +254,15 @@ export default defineSchema({
     title: v.string(),
     contentJson: v.string(),
     updatedAt: v.number(),
+    // Academic project this document belongs to (a project can hold
+    // a proposal, literature review, thesis, ...). The project's own
+    // `documentId` stays its main/companion document.
+    projectId: v.optional(v.id("academicProjects")),
   })
     .index("by_user", ["userId"])
     .index("by_user_and_updated", ["userId", "updatedAt"])
-    .index("by_workspace_and_updated", ["workspaceId", "updatedAt"]),
+    .index("by_workspace_and_updated", ["workspaceId", "updatedAt"])
+    .index("by_project", ["projectId"]),
 
   // A shared surface for one-or-more users. Every user has at least one
   // "personal" workspace (auto-created on first document interaction);

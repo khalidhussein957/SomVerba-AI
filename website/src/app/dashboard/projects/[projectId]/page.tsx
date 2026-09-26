@@ -8,6 +8,7 @@ import {
   ClipboardCheck,
   ExternalLink,
   FileText,
+  Files,
   Loader2,
   Settings,
   Sparkles,
@@ -21,11 +22,12 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn, errorMessage } from "@/lib/utils";
 import { ConfigTab } from "./_tabs/config";
+import { DocumentsTab } from "./_tabs/documents";
 import { OutlineTab } from "./_tabs/outline";
 import { EvidenceTab } from "./_tabs/evidence";
 import { ReviewTab } from "./_tabs/review";
 
-type Tab = "overview" | "config" | "outline" | "evidence" | "review";
+type Tab = "overview" | "documents" | "config" | "outline" | "evidence" | "review";
 
 export default function ProjectDetailPage({
   params,
@@ -77,6 +79,7 @@ export default function ProjectDetailPage({
 
   const tabs: { id: Tab; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
     { id: "overview", label: "Overview", icon: Sparkles },
+    { id: "documents", label: "Documents", icon: Files },
     { id: "config", label: "Config", icon: Settings },
     { id: "outline", label: "Outline", icon: FileText },
     { id: "evidence", label: "Evidence", icon: BookOpen },
@@ -147,6 +150,9 @@ export default function ProjectDetailPage({
 
       {tab === "overview" && (
         <OverviewPanel project={project} progress={progress} />
+      )}
+      {tab === "documents" && (
+        <DocumentsTab projectId={projectId} mainDocumentId={project.documentId} />
       )}
       {tab === "config" && <ConfigTab project={project} />}
       {tab === "outline" && <OutlineTab projectId={projectId} />}
