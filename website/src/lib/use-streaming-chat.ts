@@ -33,6 +33,7 @@ export function useStreamingChat() {
   const token = useAuthToken();
   const [status, setStatus] = useState<ChatStreamStatus>({ kind: "idle" });
   const [partial, setPartial] = useState("");
+  const [tool, setTool] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
 
   const abort = useCallback(() => {
@@ -60,6 +61,7 @@ export function useStreamingChat() {
       abortRef.current = controller;
       setStatus({ kind: "streaming" });
       setPartial("");
+      setTool(null);
 
       let response: Response;
       try {
@@ -118,6 +120,8 @@ export function useStreamingChat() {
               outputTokens: parsed.outputTokens ?? 0,
               latencyMs: parsed.latencyMs ?? 0,
             };
+          } else if (parsed.tool) {
+            setTool(parsed.tool);
           } else if (typeof parsed.chunk === "string") {
             accumulated += parsed.chunk;
             setPartial(accumulated);
@@ -142,5 +146,5 @@ export function useStreamingChat() {
     [token],
   );
 
-  return { run, abort, status, partial };
+  return { run, abort, status, partial, tool };
 }

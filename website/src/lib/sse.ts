@@ -8,6 +8,8 @@ export type SsePayload = {
   chunk?: string;
   done?: boolean;
   error?: string;
+  /** A tool the assistant is running (chat only). */
+  tool?: string;
   model?: string;
   requestId?: string;
   inputTokens?: number;
