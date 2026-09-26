@@ -32,6 +32,7 @@ import type * as ai_quota from "../ai/quota.js";
 import type * as ai_research from "../ai/research.js";
 import type * as ai_rewrite from "../ai/rewrite.js";
 import type * as ai_stream from "../ai/stream.js";
+import type * as ai_tools from "../ai/tools.js";
 import type * as aiContext from "../aiContext.js";
 import type * as assignments from "../assignments.js";
 import type * as auth from "../auth.js";
@@ -106,6 +107,7 @@ declare const fullApi: ApiFromModules<{
   "ai/research": typeof ai_research;
   "ai/rewrite": typeof ai_rewrite;
   "ai/stream": typeof ai_stream;
+  "ai/tools": typeof ai_tools;
   aiContext: typeof aiContext;
   assignments: typeof assignments;
   auth: typeof auth;

@@ -11,6 +11,7 @@ import {
 } from "./pipeline";
 import { CHAT_SYSTEM } from "./prompts";
 import { type ChatMessage, streamChat } from "./providerStreams";
+import { TOOLS_PROMPT } from "./tools";
 
 /**
  * SSE streaming endpoint for chat replies. Convex disallows
@@ -78,11 +79,11 @@ export const chatStream = httpAction(async (ctx, request) => {
 
   return streamAiRun(
     run,
-    (model) =>
+    (model, toolTurns) =>
       streamChat({
         model,
-        system: run.preamble + CHAT_SYSTEM,
-        history,
+        system: `${run.preamble}${CHAT_SYSTEM}\n\n${TOOLS_PROMPT}`,
+        history: [...history, ...toolTurns],
         maxTokens: 1024,
       }),
     async (text, usage) => {
@@ -95,5 +96,6 @@ export const chatStream = httpAction(async (ctx, request) => {
         outputTokens: usage.outputTokens,
       });
     },
+    (call) => ctx.runQuery(internal.ai.tools.run, { userId, ...call }),
   );
 });

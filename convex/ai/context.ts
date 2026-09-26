@@ -355,7 +355,7 @@ type Block = { text: string; headingLevel?: number };
 
 /** Top-level blocks of a Tiptap document as plain text; headings keep
  *  their level so the section path around a selection can be rebuilt. */
-function documentBlocks(doc: Doc<"documents">): Block[] {
+export function documentBlocks(doc: Doc<"documents">): Block[] {
   let root: { content?: unknown[] };
   try {
     root = JSON.parse(doc.contentJson);

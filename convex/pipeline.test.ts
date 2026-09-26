@@ -384,3 +384,76 @@ describe("AI_FAKE (end-to-end test backend only)", () => {
     expect(logs).toMatchObject([{ status: "success" }]); // still logged
   });
 });
+
+describe("assistant tools", () => {
+  // OpenRouter SSE reply carrying one piece of text.
+  const reply = (content: string) =>
+    new Response(
+      `data: ${JSON.stringify({ choices: [{ delta: { content } }] })}\n\ndata: [DONE]\n\n`,
+      { status: 200, headers: { "content-type": "text/event-stream" } },
+    );
+
+  test("the model searches the user's sources, then answers from them", async () => {
+    vi.stubEnv("OPENROUTER_API_KEY", "test-key");
+    const bodies: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: string, init: RequestInit) => {
+        bodies.push(String(init.body));
+        return bodies.length === 1
+          ? reply('{"tool": "search_sources", "args": {"query": "sleep memory"}}')
+          : reply("Your Sleep study says so.");
+      }),
+    );
+    const t = setupTest();
+    const alice = await newUser(t, "alice@example.com");
+    const bob = await newUser(t, "bob@example.com");
+    await t.run(async (ctx) => {
+      for (const [u, title] of [
+        [alice.id, "Sleep and memory study"],
+        [bob.id, "Bob's private sleep memory notes"],
+      ] as const) {
+        const workspaceId = await ctx.db.insert("workspaces", {
+          name: "ws",
+          ownerUserId: u,
+          personal: true,
+        });
+        await ctx.db.insert("workspaceMembers", { workspaceId, userId: u, role: "admin" });
+        await ctx.db.insert("researchSources", {
+          workspaceId,
+          userId: u,
+          title,
+          content: "Regular sleep improves memory.",
+          updatedAt: 0,
+        });
+      }
+    });
+    const conversationId = await alice.as.mutation(api.chat.createConversation, {});
+
+    const text = await (
+      await alice.as.fetch("/ai/chat/stream", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ conversationId, userMessage: "What do my sources say?" }),
+      })
+    ).text();
+
+    // The tool call never reaches the client; the answer does.
+    expect(text).not.toContain(String.raw`\"tool\"`);
+    expect(text).toContain('"tool":"search_sources"');
+    expect(text).toContain("Your Sleep study says so.");
+    // Round two carries the tool result: Alice's source, never Bob's.
+    expect(bodies[1]).toContain("Sleep and memory study");
+    expect(bodies[1]).not.toContain("Bob's private");
+    // One message, one quota slot; only the answer is saved.
+    const { usage, messages } = await t.run(async (ctx) => ({
+      usage: await ctx.db.query("usage").collect(),
+      messages: await ctx.db.query("chatMessages").collect(),
+    }));
+    expect(usage[0].smallCount).toBe(1);
+    expect(messages.map((m) => m.content)).toEqual([
+      "What do my sources say?",
+      "Your Sleep study says so.",
+    ]);
+  });
+});
