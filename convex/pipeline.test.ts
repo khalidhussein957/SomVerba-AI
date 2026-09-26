@@ -97,8 +97,8 @@ describe("AI pipeline (via /ai/rewrite/stream)", () => {
       logs: await ctx.db.query("aiRequests").collect(),
       usage: await ctx.db.query("usage").collect(),
     }));
-    // Primary and the free-plan fallback both failed; each is logged.
-    expect(logs).toHaveLength(2);
+    // Primary and the free-plan fallbacks all failed; each is logged.
+    expect(logs.length).toBeGreaterThan(1);
     expect(logs.every((l) => l.status === "error" && l.feature === "fix")).toBe(true);
     expect(usage[0].smallCount).toBe(0);
   });
@@ -155,6 +155,38 @@ describe("AI pipeline errors reach the client as ConvexError", () => {
     expect(err).toBeInstanceOf(ConvexError);
     expect(typeof (err as ConvexError<string>).data).toBe("string");
     expect((err as ConvexError<string>).data).not.toContain("secret");
+  });
+
+  // Found live: every provider out of credits showed the generic
+  // "AI action failed" because the exhausted-fallback wrapper, not the
+  // provider's error, was classified.
+  test("all providers out of credits: the credits message", async () => {
+    vi.stubEnv("OPENROUTER_API_KEY", "test-key");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({
+              error: { message: "This request requires more credits" },
+            }),
+            { status: 402, headers: { "content-type": "application/json" } },
+          ),
+      ),
+    );
+    const t = setupTest();
+    const alice = await newUser(t, "alice@example.com");
+    const err = await caught(
+      alice.as.action(api.ai.rewrite.run, { text: "hello", intent: "fix" }),
+    );
+    expect((err as ConvexError<string>).data).toMatch(/credits are exhausted/);
+  });
+
+  test("OpenAI's 429 'no credits remaining' is a credit failure", () => {
+    const err = Object.assign(new Error("429 You have no credits remaining."), {
+      status: 429,
+    });
+    expect(classifyProviderError(err)).toBe("credit");
   });
 
   test("plan limit: the quota message itself", async () => {
@@ -272,21 +304,16 @@ describe("streaming fallback", () => {
       logs: await ctx.db.query("aiRequests").collect(),
       usage: await ctx.db.query("usage").collect(),
     }));
-    // Free plan: OpenRouter primary + OpenRouter :free fallback both
-    // fail and are logged, then OpenAI succeeds; the slot is kept.
-    expect(logs.filter((l) => l.status === "error")).toHaveLength(2);
+    // Free plan: the OpenRouter primary and :free fallbacks all fail
+    // and are logged, then OpenAI succeeds; the slot is kept.
+    const errors = logs.filter((l) => l.status === "error");
+    expect(errors.length).toBeGreaterThan(1);
+    expect(errors.every((l) => l.provider === "openrouter")).toBe(true);
+    expect(errors.every((l) => l.errorCode === "upstream")).toBe(true);
     expect(logs.find((l) => l.status === "success")?.model).toBe("gpt-4o-mini");
     expect(usage[0].smallCount).toBe(1);
     // One request: every row shares its id; provider + code recorded.
     expect(new Set(logs.map((l) => l.requestId)).size).toBe(1);
-    expect(logs.map((l) => l.provider).sort()).toEqual([
-      "openai",
-      "openrouter",
-      "openrouter",
-    ]);
-    expect(
-      logs.filter((l) => l.status === "error").map((l) => l.errorCode),
-    ).toEqual(["upstream", "upstream"]);
   });
 
   test("a stalled provider is classified as a timeout", () => {

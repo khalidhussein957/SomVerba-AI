@@ -5,6 +5,7 @@ import type { Id } from "@convex/_generated/dataModel";
 import { useMutation, useQuery } from "convex/react";
 import type { EditorRightTab } from "@/stores/ui";
 import {
+  AlertTriangle,
   BarChart3,
   BookMarked,
   BookOpen,
@@ -37,6 +38,11 @@ import {
 import Link from "next/link";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 import {
   MentionInput,
   renderCommentBody,
@@ -109,6 +115,7 @@ type Props = {
   // Grammar tab
   grammarLoading: boolean;
   grammarIssues: GrammarIssue[] | null;
+  grammarError: string | null;
   onApplyIssue: (issue: GrammarIssue) => void;
   onDismissIssue: (issue: GrammarIssue) => void;
 
@@ -306,6 +313,7 @@ export function EditorRightPanel(props: Props) {
     onClose,
     grammarLoading,
     grammarIssues,
+    grammarError,
     onApplyIssue,
     onDismissIssue,
     hasSelection,
@@ -341,159 +349,148 @@ export function EditorRightPanel(props: Props) {
   } = props;
 
   const grammarCount = grammarIssues?.length ?? 0;
+  const tabs: {
+    id: EditorRightTab;
+    icon: React.ComponentType<{ className?: string }>;
+    label: string;
+    badge?: number | string | null;
+  }[] = [
+    {
+      id: "grammar",
+      icon: BookOpen,
+      label: "Grammar",
+      badge: grammarLoading ? "…" : grammarCount || null,
+    },
+    { id: "ai", icon: Sparkles, label: "AI" },
+    {
+      id: "history",
+      icon: History,
+      label: "History",
+      badge:
+        versions === undefined
+          ? null
+          : versions.length >= HISTORY_BADGE_CAP
+            ? `${HISTORY_BADGE_CAP}+`
+            : versions.length || null,
+    },
+    { id: "stats", icon: BarChart3, label: "Stats" },
+    {
+      id: "outline",
+      icon: ListTree,
+      label: "Outline",
+      badge: outlineEntries.length || null,
+    },
+    { id: "insights", icon: Gauge, label: "Insights" },
+    { id: "comments", icon: MessageSquare, label: "Comments" },
+    { id: "references", icon: BookMarked, label: "References" },
+    { id: "research", icon: Search, label: "Research" },
+    { id: "review", icon: ScanSearch, label: "Review" },
+  ];
+  const activeLabel = tabs.find((t) => t.id === activeTab)?.label ?? "";
 
   return (
-    <aside className="flex h-full flex-col overflow-hidden rounded-2xl border border-border bg-card">
-      <div className="flex items-center justify-between border-b border-border px-3 py-2">
-        <div className="flex items-center gap-1">
-          <TabButton
-            active={activeTab === "grammar"}
-            onClick={() => onTabChange("grammar")}
-            icon={BookOpen}
-            label="Grammar"
-            badge={grammarLoading ? "…" : grammarCount || null}
-          />
-          <TabButton
-            active={activeTab === "ai"}
-            onClick={() => onTabChange("ai")}
-            icon={Sparkles}
-            label="AI"
-          />
-          <TabButton
-            active={activeTab === "history"}
-            onClick={() => onTabChange("history")}
-            icon={History}
-            label="History"
-            badge={
-              versions === undefined
-                ? null
-                : versions.length >= HISTORY_BADGE_CAP
-                  ? `${HISTORY_BADGE_CAP}+`
-                  : versions.length || null
-            }
-          />
-          <TabButton
-            active={activeTab === "stats"}
-            onClick={() => onTabChange("stats")}
-            icon={BarChart3}
-            label="Stats"
-          />
-          <TabButton
-            active={activeTab === "outline"}
-            onClick={() => onTabChange("outline")}
-            icon={ListTree}
-            label="Outline"
-            badge={outlineEntries.length || null}
-          />
-          <TabButton
-            active={activeTab === "insights"}
-            onClick={() => onTabChange("insights")}
-            icon={Gauge}
-            label="Insights"
-          />
-          <TabButton
-            active={activeTab === "comments"}
-            onClick={() => onTabChange("comments")}
-            icon={MessageSquare}
-            label="Comments"
-          />
-          <TabButton
-            active={activeTab === "references"}
-            onClick={() => onTabChange("references")}
-            icon={BookMarked}
-            label="Refs"
-          />
-          <TabButton
-            active={activeTab === "research"}
-            onClick={() => onTabChange("research")}
-            icon={Search}
-            label="Research"
-          />
-          <TabButton
-            active={activeTab === "review"}
-            onClick={() => onTabChange("review")}
-            icon={ScanSearch}
-            label="Review"
-          />
+    <aside className="flex h-full overflow-hidden rounded-2xl border border-border bg-card">
+      <div className="flex min-w-0 flex-1 flex-col">
+        <div className="flex items-center justify-between gap-2 border-b border-border px-4 py-2">
+          <h2 className="truncate text-sm font-semibold">{activeLabel}</h2>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            onClick={onClose}
+            aria-label="Hide suggestions panel"
+            className="shrink-0"
+          >
+            <X className="size-4" />
+          </Button>
         </div>
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          onClick={onClose}
-          aria-label="Hide suggestions panel"
-        >
-          <X className="size-4" />
-        </Button>
+
+        <div className="flex-1 overflow-y-auto">
+          {activeTab === "grammar" && (
+            <GrammarTab
+              loading={grammarLoading}
+              issues={grammarIssues}
+              error={grammarError}
+              onApply={onApplyIssue}
+              onDismiss={onDismissIssue}
+            />
+          )}
+          {activeTab === "ai" && (
+            <AiTab
+              hasSelection={hasSelection}
+              loading={aiLoading}
+              allowedIntents={allowedIntents}
+              planName={planName}
+              onRun={onRunAi}
+              active={activeSuggestion}
+              onAccept={onAcceptSuggestion}
+              onReject={onRejectSuggestion}
+            />
+          )}
+          {activeTab === "history" && (
+            <HistoryTab
+              versions={versions}
+              onSave={onSaveVersion}
+              onRestore={onRestoreVersion}
+              onPreview={onPreviewVersion}
+              previewingId={previewingVersionId}
+              preview={previewContent}
+              previewMode={previewMode}
+              onSetPreviewMode={onSetPreviewMode}
+              diffChunks={diffChunks}
+              saving={savingVersion}
+              restoringId={restoringVersionId}
+            />
+          )}
+          {activeTab === "stats" && (
+            <StatsTab text={documentText} grammarIssueCount={grammarIssueCount} />
+          )}
+          {activeTab === "outline" && (
+            <OutlineTab entries={outlineEntries} onJump={onJumpToHeading} />
+          )}
+          {activeTab === "insights" && (
+            <InsightsTab
+              text={documentText}
+              wordCountGoal={wordCountGoal}
+              onSetWordCountGoal={onSetWordCountGoal}
+            />
+          )}
+          {activeTab === "comments" && (
+            <CommentsTab
+              documentId={documentId}
+              liveThreadIds={liveCommentThreadIds}
+              workspaceId={workspaceId}
+            />
+          )}
+          {activeTab === "references" && (
+            <ReferencesTab
+              workspaceId={workspaceId}
+              style={citationStyle}
+              onInsert={onInsertCitation}
+            />
+          )}
+          {activeTab === "research" && (
+            <ResearchTab workspaceId={workspaceId} />
+          )}
+          {activeTab === "review" && <ReviewTab text={documentText} />}
+        </div>
       </div>
 
-      <div className="flex-1 overflow-y-auto">
-        {activeTab === "grammar" && (
-          <GrammarTab
-            loading={grammarLoading}
-            issues={grammarIssues}
-            onApply={onApplyIssue}
-            onDismiss={onDismissIssue}
+      {/* Tool rail: every tool one click away, name on hover. */}
+      <nav
+        aria-label="Editor tools"
+        className="flex w-12 shrink-0 flex-col items-center gap-1 overflow-y-auto border-l border-border py-2 [scrollbar-width:none]"
+      >
+        {tabs.map((t) => (
+          <TabButton
+            key={t.id}
+            active={activeTab === t.id}
+            onClick={() => onTabChange(t.id)}
+            icon={t.icon}
+            label={t.label}
+            badge={t.badge}
           />
-        )}
-        {activeTab === "ai" && (
-          <AiTab
-            hasSelection={hasSelection}
-            loading={aiLoading}
-            allowedIntents={allowedIntents}
-            planName={planName}
-            onRun={onRunAi}
-            active={activeSuggestion}
-            onAccept={onAcceptSuggestion}
-            onReject={onRejectSuggestion}
-          />
-        )}
-        {activeTab === "history" && (
-          <HistoryTab
-            versions={versions}
-            onSave={onSaveVersion}
-            onRestore={onRestoreVersion}
-            onPreview={onPreviewVersion}
-            previewingId={previewingVersionId}
-            preview={previewContent}
-            previewMode={previewMode}
-            onSetPreviewMode={onSetPreviewMode}
-            diffChunks={diffChunks}
-            saving={savingVersion}
-            restoringId={restoringVersionId}
-          />
-        )}
-        {activeTab === "stats" && (
-          <StatsTab text={documentText} grammarIssueCount={grammarIssueCount} />
-        )}
-        {activeTab === "outline" && (
-          <OutlineTab entries={outlineEntries} onJump={onJumpToHeading} />
-        )}
-        {activeTab === "insights" && (
-          <InsightsTab
-            text={documentText}
-            wordCountGoal={wordCountGoal}
-            onSetWordCountGoal={onSetWordCountGoal}
-          />
-        )}
-        {activeTab === "comments" && (
-          <CommentsTab
-            documentId={documentId}
-            liveThreadIds={liveCommentThreadIds}
-            workspaceId={workspaceId}
-          />
-        )}
-        {activeTab === "references" && (
-          <ReferencesTab
-            workspaceId={workspaceId}
-            style={citationStyle}
-            onInsert={onInsertCitation}
-          />
-        )}
-        {activeTab === "research" && (
-          <ResearchTab workspaceId={workspaceId} />
-        )}
-        {activeTab === "review" && <ReviewTab text={documentText} />}
-      </div>
+        ))}
+      </nav>
     </aside>
   );
 }
@@ -1652,43 +1649,59 @@ function TabButton({
   label: string;
   badge?: number | string | null;
 }) {
+  // Keep the active tool visible when the rail scrolls on short
+  // screens, including when it's switched from outside (e.g. a
+  // #thread= comment link).
+  const ref = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (active) ref.current?.scrollIntoView({ block: "nearest" });
+  }, [active]);
   return (
-    <button
-      type="button"
-      onClick={onClick}
-      className={cn(
-        "inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition",
-        active
-          ? "bg-primary/10 text-primary"
-          : "text-muted-foreground hover:bg-muted hover:text-foreground",
-      )}
-    >
-      <Icon className="size-3.5" />
-      {label}
-      {badge !== null && badge !== undefined && (
-        <span
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <button
+          ref={ref}
+          type="button"
+          onClick={onClick}
+          aria-label={label}
+          aria-pressed={active}
           className={cn(
-            "min-w-5 rounded-full px-1.5 text-[10px] font-bold",
+            "relative flex size-9 shrink-0 items-center justify-center rounded-lg transition",
             active
-              ? "bg-primary text-primary-foreground"
-              : "bg-muted-foreground/20 text-muted-foreground",
+              ? "bg-primary/10 text-primary"
+              : "text-muted-foreground hover:bg-muted hover:text-foreground",
           )}
         >
-          {badge}
-        </span>
-      )}
-    </button>
+          <Icon className="size-4" />
+          {badge !== null && badge !== undefined && (
+            <span
+              className={cn(
+                "absolute -right-1 -top-1 min-w-4 rounded-full px-1 text-center text-[9px] font-bold leading-4",
+                active
+                  ? "bg-primary text-primary-foreground"
+                  : "bg-muted-foreground/80 text-background",
+              )}
+            >
+              {badge}
+            </span>
+          )}
+        </button>
+      </TooltipTrigger>
+      <TooltipContent side="left">{label}</TooltipContent>
+    </Tooltip>
   );
 }
 
 function GrammarTab({
   loading,
   issues,
+  error,
   onApply,
   onDismiss,
 }: {
   loading: boolean;
   issues: GrammarIssue[] | null;
+  error: string | null;
   onApply: (i: GrammarIssue) => void;
   onDismiss: (i: GrammarIssue) => void;
 }) {
@@ -1708,6 +1721,16 @@ function GrammarTab({
       <div className="flex flex-col items-center justify-center gap-2 p-8 text-sm text-muted-foreground">
         <Loader2 className="size-4 animate-spin" />
         Scanning your writing…
+      </div>
+    );
+  }
+
+  if (error && (!issues || issues.length === 0)) {
+    return (
+      <div className="flex flex-col items-center gap-2 p-8 text-center text-sm text-muted-foreground">
+        <AlertTriangle className="size-5 text-destructive" />
+        <p className="font-medium text-foreground">Couldn&apos;t check your writing.</p>
+        <p className="text-xs">{error}</p>
       </div>
     );
   }

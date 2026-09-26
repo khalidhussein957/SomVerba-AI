@@ -308,6 +308,9 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
   > | null>(null);
   const [aiLoading, setAiLoading] = useState<RewriteIntent | null>(null);
   const [grammarLoading, setGrammarLoading] = useState(false);
+  // Last auto-check failure, shown in the Grammar tab instead of a
+  // misleading "Looks clean." (no toast: auto-checks run constantly).
+  const [grammarError, setGrammarError] = useState<string | null>(null);
   const [grammarIssues, setGrammarIssues] = useState<GrammarIssue[] | null>(
     null,
   );
@@ -321,6 +324,10 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
   const setPanelTab = useUIStore((s) => s.setEditorPanelTab);
   const focusMode = useUIStore((s) => s.focusMode);
   const toggleFocusMode = useUIStore((s) => s.toggleFocusMode);
+  const setFocusMode = useUIStore((s) => s.setFocusMode);
+  // Focus mode belongs to the editor: leaving it (All documents, the
+  // sidebar, back button) must bring the app chrome back.
+  useEffect(() => () => setFocusMode(false), [setFocusMode]);
   const wordCountGoal = useUIStore(
     (s) => s.wordCountGoals[String(docId)] ?? null,
   );
@@ -605,8 +612,9 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
       const res = await checkGrammar({ text, documentId: docId });
       lastCheckedTextRef.current = text;
       setGrammarIssues(res.issues);
-    } catch {
-      /* auto-check errors stay silent to avoid toast spam. */
+      setGrammarError(null);
+    } catch (err) {
+      setGrammarError(errorMessage(err, "Grammar check failed."));
     } finally {
       grammarLoadingRef.current = false;
       setGrammarLoading(false);
@@ -1538,6 +1546,7 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
               onClose={() => setPanelOpen(false)}
               grammarLoading={grammarLoading}
               grammarIssues={grammarIssues}
+              grammarError={grammarError}
               onApplyIssue={applyIssue}
               onDismissIssue={dismissIssue}
               hasSelection={hasSelection}

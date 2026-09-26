@@ -64,8 +64,8 @@ export default defineSchema({
     monthlyQuotaLarge: v.number(), // premium actions per month (0 = disabled)
     maxInputChars: v.number(), // largest single request allowed
     smallThresholdChars: v.number(), // <= this length → small tier
-    smallModel: v.string(), // e.g. "gemini-2.5-flash"
-    largeModel: v.string(), // e.g. "gemini-2.5-pro"
+    smallModel: v.string(), // e.g. "gemini-3.1-flash-lite"
+    largeModel: v.string(), // e.g. "gemini-3.8-flash"
     // Per-feature model overrides (AI_FEATURES key → model), e.g.
     // grammar on a cheap model, project-review on a strong one.
     // Unlisted features use small/large by length. Quota still

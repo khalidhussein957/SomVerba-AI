@@ -89,10 +89,14 @@ export function fallbackModels(
   const skipProvider =
     kind === "credit" || kind === "auth" ? safeProviderForModel(primary) : null;
   const candidates = [
-    "gemini-2.5-flash-lite",
-    "gemini-2.5-flash",
+    "gemini-3.1-flash-lite",
+    "gemini-3.8-flash",
     "openrouter/google/gemini-2.5-flash-lite",
-    "openrouter/meta-llama/llama-3.3-8b-instruct:free",
+    // Free-plan only (see the :free rule below). Check the list at
+    // openrouter.ai/api/v1/models when one disappears.
+    "openrouter/google/gemma-4-26b-a4b-it:free",
+    "openrouter/google/gemma-4-31b-it:free",
+    "openrouter/qwen/qwen3.8-27b:free",
     "gpt-4o-mini",
     "claude-haiku-4-5-20251001",
   ];
@@ -117,19 +121,29 @@ export function requireKey(provider: Provider): string {
 }
 
 /**
- * Gemini 2.5 counts thinking tokens against `maxOutputTokens`, so a
- * 1024 cap can be eaten by thoughts before any visible text. Flash /
- * Flash-Lite can turn thinking off; Pro can't, so it gets a fixed
- * thinking budget on top of the visible-output cap. Same shape works
- * for the SDK `config` and the REST `generationConfig`.
+ * Gemini counts thinking tokens against `maxOutputTokens`, so a 1024
+ * cap can be eaten by thoughts before any visible text.
+ *  - 3.x: thinking can't be turned off, only lowered; use LOW and add
+ *    headroom on top of the visible-output cap.
+ *  - 2.5 (legacy, old accounts only): Flash / Flash-Lite turn thinking
+ *    off; Pro can't, so it gets a fixed budget on top.
+ * Same shape works for the SDK `config` and the REST `generationConfig`.
  */
+const GEMINI_3_THINKING_HEADROOM = 1024;
+
 export function geminiGenerationConfig(
   model: string,
   maxTokens: number,
 ): {
   maxOutputTokens: number;
-  thinkingConfig?: { thinkingBudget: number };
+  thinkingConfig?: { thinkingBudget: number } | { thinkingLevel: "LOW" };
 } {
+  if (model.startsWith("gemini-3")) {
+    return {
+      maxOutputTokens: maxTokens + GEMINI_3_THINKING_HEADROOM,
+      thinkingConfig: { thinkingLevel: "LOW" },
+    };
+  }
   if (!model.startsWith("gemini-2.5")) return { maxOutputTokens: maxTokens };
   const thinkingBudget = model.includes("-pro") ? 1024 : 0;
   return {
