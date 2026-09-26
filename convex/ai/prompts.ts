@@ -38,7 +38,8 @@ export type PromptId =
   | "project.outline.v1"
   | "project.section.v1"
   | "project.evidence.v1"
-  | "project.review.v1";
+  | "project.review.v1"
+  | "claim.evidence.v1";
 
 export type PromptEntry = {
   id: PromptId;
@@ -295,6 +296,27 @@ Return ONLY valid JSON:
 }
 
 If the source is unrelated, return role: "unrelated" and quote: "".`,
+    user: (spec) => spec,
+  },
+  "claim.evidence.v1": {
+    id: "claim.evidence.v1",
+    version: 1,
+    system: `You are an academic research assistant. You are given one claim from a document and several numbered research sources. For EACH source, decide whether it supports the claim, conflicts with it, gives context only, reveals a gap, or is unrelated. Judge only from the source text given; never invent findings.
+
+Return ONLY valid JSON:
+{
+  "results": [
+    {
+      "source": 1,
+      "role": "supporting" | "conflicting" | "gap" | "context" | "unrelated",
+      "confidence": 0.0-1.0,
+      "quote": "direct quote from that source (verbatim, <=300 chars), or \"\" if unrelated",
+      "notes": "one sentence explaining the assessment"
+    }
+  ]
+}
+
+Include one result per source, using the source numbers given.`,
     user: (spec) => spec,
   },
   "project.review.v1": {
