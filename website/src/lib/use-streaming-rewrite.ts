@@ -26,6 +26,8 @@ export type StreamStatus =
   | {
       kind: "done";
       text: string;
+      /** Sent back with feedback (api.ai.feedback.record). */
+      requestId: string;
       model: string;
       inputTokens: number;
       outputTokens: number;
@@ -131,6 +133,7 @@ export function useStreamingRewrite() {
       // `as` casts stop TS narrowing these to `null`: they're assigned
       // inside the readSse callback, which control-flow analysis can't see.
       let final = null as {
+        requestId: string;
         model: string;
         inputTokens: number;
         outputTokens: number;
@@ -143,6 +146,7 @@ export function useStreamingRewrite() {
             errored = parsed.error;
           } else if (parsed.done) {
             final = {
+              requestId: parsed.requestId ?? "",
               model: parsed.model ?? "",
               inputTokens: parsed.inputTokens ?? 0,
               outputTokens: parsed.outputTokens ?? 0,

@@ -41,11 +41,16 @@ export default defineSchema({
     provider: v.optional(v.string()),
     // ProviderFailureKind on error rows ("credit", "timeout", ...).
     errorCode: v.optional(v.string()),
+    // User feedback on the delivered suggestion (ai/feedback.ts), set
+    // on the success row: did they keep it, and 👍/👎.
+    outcome: v.optional(v.union(v.literal("accepted"), v.literal("rejected"))),
+    rating: v.optional(v.union(v.literal("up"), v.literal("down"))),
     // Workspace the request ran in (team/institutional analytics).
     // Optional: chat, research and legacy rows carry none.
     workspaceId: v.optional(v.id("workspaces")),
   })
     .index("by_user", ["userId"])
+    .index("by_request", ["requestId"])
     // Monthly research-quota count (billing/resourceQuota.ts).
     .index("by_user_and_feature", ["userId", "feature"]),
 

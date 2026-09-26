@@ -85,6 +85,8 @@ export type AiRunRequest = {
 };
 
 export type AiRun = {
+  /** Groups this request's log rows; clients send it back with feedback. */
+  requestId: string;
   model: string;
   tier: "small" | "large";
   planKey: string;
@@ -171,6 +173,7 @@ export async function startAiRun(
 
   return {
     ...gate,
+    requestId: base.requestId,
     preamble,
     succeed: async (usage, attempts = []) => {
       const latencyMs = Date.now() - start;
@@ -343,6 +346,7 @@ export function streamAiRun(
         await onComplete?.(text, final);
         push({
           done: true,
+          requestId: run.requestId,
           model: final.model,
           inputTokens: final.inputTokens,
           outputTokens: final.outputTokens,

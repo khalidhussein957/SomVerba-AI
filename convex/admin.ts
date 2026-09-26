@@ -1,5 +1,5 @@
 import { getAuthUserId } from "@convex-dev/auth/server";
-import { ConvexError, v } from "convex/values";
+import { ConvexError, type Infer, v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import {
   mutation,
@@ -276,6 +276,59 @@ export const getDashboardStats = query({
       aiCostTodayMicroUsd: sumCost(today),
       aiCostMonthMicroUsd: sumCost(monthRows),
     };
+  },
+});
+
+/**
+ * How users react to AI suggestions, per model + prompt over the last
+ * 30 days: acceptance rate and 👍/👎 (ai/feedback.ts). The point is to
+ * see which models and prompt versions actually help.
+ */
+const feedbackRow = v.object({
+  model: v.string(),
+  promptId: v.union(v.string(), v.null()),
+  requests: v.number(),
+  accepted: v.number(),
+  rejected: v.number(),
+  up: v.number(),
+  down: v.number(),
+});
+
+export const aiFeedbackSummary = query({
+  args: {},
+  returns: v.array(feedbackRow),
+  handler: async (ctx) => {
+    await requireAdmin(ctx);
+    const since = Date.now() - 30 * 24 * 60 * 60 * 1000;
+    // ponytail: newest 10k rows of the window; add a daily rollup table
+    // if AI traffic outgrows that.
+    const rows = await ctx.db
+      .query("aiRequests")
+      .withIndex("by_creation_time", (q) => q.gte("_creationTime", since))
+      .order("desc")
+      .take(10_000);
+    const groups = new Map<string, Infer<typeof feedbackRow>>();
+    for (const r of rows) {
+      // model "n/a" rows are research-quota counters, not suggestions.
+      if (r.status !== "success" || r.model === "n/a") continue;
+      const key = `${r.model}|${r.promptId ?? ""}`;
+      const g = groups.get(key) ?? {
+        model: r.model,
+        promptId: r.promptId ?? null,
+        requests: 0,
+        accepted: 0,
+        rejected: 0,
+        up: 0,
+        down: 0,
+      };
+      g.requests++;
+      if (r.outcome === "accepted") g.accepted++;
+      if (r.outcome === "rejected") g.rejected++;
+      if (r.rating === "up") g.up++;
+      if (r.rating === "down") g.down++;
+      groups.set(key, g);
+    }
+    return [...groups.values()].sort((a, b) => b.requests - a.requests);
   },
 });
 

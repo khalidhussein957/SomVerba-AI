@@ -285,6 +285,7 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
   // response; the editor gets the snappier stream instead.
   const streamingRewrite = useStreamingRewrite();
   const checkGrammar = useAction(api.ai.grammar.check);
+  const recordFeedback = useMutation(api.ai.feedback.record);
   const generateImageUploadUrl = useMutation(
     api.editorImages.generateUploadUrl,
   );
@@ -1149,16 +1150,28 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
   // Live-derive the suggestion pane's content from the stream. When
   // done, prefer the final text (which has finalized token counts);
   // during streaming, show partial tokens; when idle/error, no panel.
+  const done =
+    streamingRewrite.status.kind === "done" ? streamingRewrite.status : null;
   const suggestion: ActiveSuggestion | null =
     suggestionSeed === null
       ? null
       : {
           ...suggestionSeed,
-          rewritten:
-            streamingRewrite.status.kind === "done"
-              ? streamingRewrite.status.text
-              : streamingRewrite.partial,
+          rewritten: done?.text ?? streamingRewrite.partial,
+          requestId: done?.requestId,
         };
+
+  // Feedback on the delivered suggestion (admin analytics). Best
+  // effort: a failed write must never get in the user's way.
+  const sendFeedback = (
+    fields: { outcome?: "accepted" | "rejected"; rating?: "up" | "down" },
+  ) => {
+    if (suggestion?.requestId) {
+      void recordFeedback({ requestId: suggestion.requestId, ...fields }).catch(
+        () => {},
+      );
+    }
+  };
 
   const acceptSuggestion = () => {
     if (!editor || !suggestion) return;
@@ -1176,6 +1189,7 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
       .setTextSelection({ from, to })
       .insertContent(suggestion.rewritten)
       .run();
+    sendFeedback({ outcome: "accepted" });
     setSuggestionSeed(null);
   };
 
@@ -1588,7 +1602,11 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
               onRunAi={(intent, hint) => void runAiOnSelection(intent, hint)}
               activeSuggestion={suggestion}
               onAcceptSuggestion={acceptSuggestion}
-              onRejectSuggestion={() => setSuggestionSeed(null)}
+              onRejectSuggestion={() => {
+                sendFeedback({ outcome: "rejected" });
+                setSuggestionSeed(null);
+              }}
+              onRateSuggestion={(rating) => sendFeedback({ rating })}
               versions={versions}
               onSaveVersion={(label) => void onSaveVersion(label)}
               onRestoreVersion={(id) => requestRestore(id)}
