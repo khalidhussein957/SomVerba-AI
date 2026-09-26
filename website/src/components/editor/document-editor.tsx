@@ -28,6 +28,7 @@ import { useStreamingRewrite } from "@/lib/use-streaming-rewrite";
 import { convertDocx } from "@/lib/import-docx";
 import { useUIStore } from "@/stores/ui";
 import { CompactToolbar } from "./compact-toolbar";
+import { MarginNotes } from "./margin-notes";
 import { EditorRibbon } from "./editor-ribbon";
 import { FindReplaceDialog } from "./find-replace-dialog";
 import { InlineEditorPopover } from "./inline-editor-popover";
@@ -497,6 +498,23 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
     () => liveMarkIds(currentDoc, "claim", "claimId"),
     [currentDoc],
   );
+  // Claims + support status for the margin notes (the Claims panel
+  // runs the same query; Convex shares the subscription).
+  const claimRows = useQuery(
+    api.claims.listForDocument,
+    doc ? { documentId: docId } : "skip",
+  );
+  const marginClaims = useMemo(
+    () =>
+      (claimRows ?? [])
+        .filter((c) => liveClaimIds.has(c._id))
+        .map((c) => ({
+          _id: c._id,
+          supported: c.evidence.some((e) => e.role === "supporting"),
+        })),
+    [claimRows, liveClaimIds],
+  );
+  const editorCardRef = useRef<HTMLDivElement>(null);
 
   // Collect every unique mention userId currently anchored in the
   // doc. The debounced effect below diffs this against the last-
@@ -1597,8 +1615,20 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
               }
             />
           )}
-          <div className="relative overflow-hidden rounded-2xl border border-border bg-card">
+          <div
+            ref={editorCardRef}
+            className="relative overflow-hidden rounded-2xl border border-border bg-card"
+          >
             <EditorContent editor={editor} />
+            <MarginNotes
+              container={editorCardRef}
+              claims={marginClaims}
+              doc={currentDoc}
+              onOpen={() => {
+                setPanelOpen(true);
+                setPanelTab("claims");
+              }}
+            />
           </div>
           {!ribbonVisible && (
             <CompactToolbar
