@@ -7,6 +7,7 @@ import type { EditorRightTab } from "@/stores/ui";
 import {
   AlertTriangle,
   ArrowRight,
+  BadgeCheck,
   BarChart3,
   BookMarked,
   BookOpen,
@@ -171,6 +172,9 @@ type Props = {
    * has been deleted.
    */
   liveCommentThreadIds: ReadonlySet<string>;
+  liveClaimIds: ReadonlySet<string>;
+  onMarkClaim: () => void;
+  onRemoveClaim: (claimId: Id<"claims">) => void;
 
   // References tab
   workspaceId: Id<"workspaces"> | null;
@@ -350,6 +354,9 @@ export function EditorRightPanel(props: Props) {
     onSetWordCountGoal,
     documentId,
     liveCommentThreadIds,
+    liveClaimIds,
+    onMarkClaim,
+    onRemoveClaim,
     workspaceId,
     citationStyle,
     onInsertCitation,
@@ -389,6 +396,7 @@ export function EditorRightPanel(props: Props) {
     },
     { id: "insights", icon: Gauge, label: "Insights" },
     { id: "comments", icon: MessageSquare, label: "Comments" },
+    { id: "claims", icon: BadgeCheck, label: "Claims" },
     { id: "references", icon: BookMarked, label: "References" },
     { id: "research", icon: Search, label: "Research" },
     { id: "review", icon: ScanSearch, label: "Review" },
@@ -476,7 +484,16 @@ export function EditorRightPanel(props: Props) {
               onInsert={onInsertCitation}
             />
           )}
-          {activeTab === "research" && (
+          {activeTab === "claims" && (
+          <ClaimsTab
+            documentId={documentId}
+            liveIds={liveClaimIds}
+            hasSelection={hasSelection}
+            onMark={onMarkClaim}
+            onRemove={onRemoveClaim}
+          />
+        )}
+        {activeTab === "research" && (
             <ResearchTab workspaceId={workspaceId} />
           )}
           {activeTab === "review" && <ReviewTab text={documentText} />}
@@ -1877,6 +1894,94 @@ function GuidedSteps({
           );
         })}
       </ol>
+    </div>
+  );
+}
+
+/**
+ * Claims marked in this document with their support status. Only
+ * claims whose marked text is still in the doc are listed.
+ */
+function ClaimsTab({
+  documentId,
+  liveIds,
+  hasSelection,
+  onMark,
+  onRemove,
+}: {
+  documentId: Id<"documents">;
+  liveIds: ReadonlySet<string>;
+  hasSelection: boolean;
+  onMark: () => void;
+  onRemove: (claimId: Id<"claims">) => void;
+}) {
+  const all = useQuery(api.claims.listForDocument, { documentId });
+  const claims = all?.filter((c) => liveIds.has(c._id)) ?? [];
+  const unsupported = claims.filter((c) => c.supporting === 0).length;
+  return (
+    <div className="grid gap-4 p-4">
+      <Button size="sm" onClick={onMark} disabled={!hasSelection}>
+        <BadgeCheck className="size-3.5" /> Mark selection as claim
+      </Button>
+      {all === undefined ? (
+        <Loader2 className="mx-auto size-4 animate-spin text-muted-foreground" />
+      ) : claims.length === 0 ? (
+        <p className="text-xs text-muted-foreground">
+          Select a sentence that makes a claim and mark it, to track
+          whether your sources support it.
+        </p>
+      ) : (
+        <>
+          <p className="text-sm font-medium text-foreground">
+            {claims.length} claim{claims.length === 1 ? "" : "s"}
+            {unsupported > 0 && ` · ${unsupported} unsupported`}
+          </p>
+          <ul className="grid gap-2">
+            {claims.map((c) => (
+              <li
+                key={c._id}
+                className="grid gap-2 rounded-lg border border-border bg-background p-3"
+              >
+                <button
+                  type="button"
+                  className="text-left text-sm text-foreground hover:underline"
+                  onClick={() =>
+                    document
+                      .querySelector(
+                        `.sv-editor-root [data-claim-id="${CSS.escape(c._id)}"]`,
+                      )
+                      ?.scrollIntoView({ behavior: "smooth", block: "center" })
+                  }
+                >
+                  {c.text}
+                </button>
+                <div className="flex items-center justify-between text-xs">
+                  <span
+                    className={cn(
+                      "rounded-full px-2 py-0.5 font-semibold",
+                      c.supporting > 0
+                        ? "bg-primary/10 text-primary"
+                        : "bg-amber-500/15 text-amber-700 dark:text-amber-400",
+                    )}
+                  >
+                    {c.supporting > 0
+                      ? `Supported · ${c.supporting} source${c.supporting === 1 ? "" : "s"}`
+                      : "Unsupported"}
+                    {c.conflicting > 0 && ` · ${c.conflicting} conflicting`}
+                  </span>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => onRemove(c._id)}
+                  >
+                    Unmark
+                  </Button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
     </div>
   );
 }

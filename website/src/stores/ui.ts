@@ -26,6 +26,7 @@ export type EditorRightTab =
   | "outline"
   | "insights"
   | "comments"
+  | "claims"
   | "references"
   | "research"
   | "review";

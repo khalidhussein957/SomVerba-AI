@@ -1,6 +1,7 @@
 import { ConvexError, v } from "convex/values";
 import { mutation, query } from "./_generated/server";
 import { requireProjectAccess } from "./academicProjects";
+import { requireWorkspaceRole } from "./workspaces";
 
 /**
  * Read + delete surface for claim ↔ source evidence rows. The AI
@@ -11,7 +12,7 @@ import { requireProjectAccess } from "./academicProjects";
 const evidenceShape = v.object({
   _id: v.id("claimEvidence"),
   _creationTime: v.number(),
-  projectId: v.id("academicProjects"),
+  projectId: v.optional(v.id("academicProjects")),
   sectionId: v.optional(v.id("outlineSections")),
   sourceId: v.id("researchSources"),
   claim: v.string(),
@@ -56,7 +57,13 @@ export const remove = mutation({
   handler: async (ctx, { evidenceId }) => {
     const row = await ctx.db.get(evidenceId);
     if (row === null) throw new ConvexError("Evidence not found");
-    await requireProjectAccess(ctx, row.projectId, "editor");
+    // Project evidence follows project access; a document claim's
+    // evidence follows its workspace.
+    if (row.projectId) {
+      await requireProjectAccess(ctx, row.projectId, "editor");
+    } else {
+      await requireWorkspaceRole(ctx, row.workspaceId, "editor");
+    }
     await ctx.db.delete(evidenceId);
     return null;
   },

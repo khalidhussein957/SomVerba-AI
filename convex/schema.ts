@@ -794,8 +794,20 @@ export default defineSchema({
   // to a research source. The `role` field distinguishes support
   // levels; the review analyzer flags claims with no evidence,
   // conflicting evidence, or research gaps.
+  // A claim marked in a document (the `claim` Tiptap mark carries its
+  // id). Evidence links through claimEvidence.claimId; a claim with no
+  // "supporting" evidence is unsupported.
+  claims: defineTable({
+    workspaceId: v.id("workspaces"),
+    documentId: v.id("documents"),
+    userId: v.id("users"),
+    text: v.string(),
+  }).index("by_document", ["documentId"]),
+
   claimEvidence: defineTable({
-    projectId: v.id("academicProjects"),
+    // Set for academic-project evidence; document claims use claimId.
+    projectId: v.optional(v.id("academicProjects")),
+    claimId: v.optional(v.id("claims")),
     workspaceId: v.id("workspaces"),
     sectionId: v.optional(v.id("outlineSections")),
     sourceId: v.id("researchSources"),
@@ -813,7 +825,8 @@ export default defineSchema({
   })
     .index("by_project", ["projectId"])
     .index("by_section", ["sectionId"])
-    .index("by_source", ["sourceId"]),
+    .index("by_source", ["sourceId"])
+    .index("by_claim", ["claimId"]),
 
   // Final AI-generated review report. One row per review pass;
   // history is preserved so users can compare improvements over

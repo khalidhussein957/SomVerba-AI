@@ -880,6 +880,13 @@ async function deleteWorkspaceChildrenBatch(
           .withIndex("by_document", (q) => q.eq("documentId", d._id))
           .take(budget),
       )) ||
+      // Claim evidence goes with the workspace's sources (above).
+      (await drain(
+        await ctx.db
+          .query("claims")
+          .withIndex("by_document", (q) => q.eq("documentId", d._id))
+          .take(budget),
+      )) ||
       (await drain([d]))
     )
       return true;
