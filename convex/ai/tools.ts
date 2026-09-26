@@ -65,15 +65,15 @@ async function myDocuments(ctx: QueryCtx, userId: Id<"users">) {
   return docs;
 }
 
-/** Terms matched case-insensitively; best matches first. */
-function rank<T>(items: T[], text: (t: T) => string, query: string) {
+/** Terms matched case-insensitively; best matches first, at least `minScore` terms each. */
+export function rank<T>(items: T[], text: (t: T) => string, query: string, minScore = 1) {
   const terms = query.toLowerCase().split(/\s+/).filter((t) => t.length > 1);
   return items
     .map((item) => {
       const hay = text(item).toLowerCase();
       return { item, hay, score: terms.filter((t) => hay.includes(t)).length };
     })
-    .filter((r) => r.score > 0)
+    .filter((r) => r.score >= minScore)
     .sort((a, b) => b.score - a.score)
     .slice(0, MAX_RESULTS)
     .map((r) => {

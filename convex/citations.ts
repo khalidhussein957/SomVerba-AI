@@ -9,6 +9,7 @@ import {
   type CitationRecord,
 } from "./citationFormatters";
 import { query } from "./_generated/server";
+import { rank } from "./ai/tools";
 import {
   requireWorkspaceRole,
   requireWorkspaceRoleFor,
@@ -127,6 +128,52 @@ export const renderOne = query({
     );
     if (effective === null) return null;
     return renderForRow(source, style);
+  },
+});
+
+// Too common in academic prose to say anything about a source.
+const STOPWORDS = new Set(
+  "that this these those with from have were which their there been than they them into also about more most such some other while where when what because between within however study studies research results show shows found".split(
+    " ",
+  ),
+);
+
+/**
+ * Inline citation suggestions: the workspace sources whose title,
+ * authors or abstract share the most words with `text` (the sentence
+ * or selection the writer is on). Plain keyword ranking, no AI: it's
+ * free, instant and can only return sources the user already saved.
+ */
+export const suggest = query({
+  args: { documentId: v.id("documents"), text: v.string(), style: styleLit },
+  returns: v.array(renderedShape.extend({ snippet: v.string() })),
+  handler: async (ctx, { documentId, text, style }) => {
+    const userId = await getAuthUserId(ctx);
+    if (userId === null) throw new ConvexError("Not authenticated");
+    const doc = await ctx.db.get(documentId);
+    if (doc === null) throw new ConvexError("Document not found");
+    if (doc.workspaceId === undefined) {
+      if (doc.userId !== userId) throw new ConvexError("Not authorized");
+      return [];
+    }
+    await requireWorkspaceRoleFor(ctx, doc.workspaceId, userId, "viewer");
+    const terms = new Set(
+      (text.slice(0, 2000).toLowerCase().match(/[\p{L}\p{N}]{4,}/gu) ?? []).filter(
+        (w) => !STOPWORDS.has(w),
+      ),
+    );
+    if (terms.size === 0) return [];
+    const sources = await ctx.db
+      .query("researchSources")
+      .withIndex("by_workspace", (q) => q.eq("workspaceId", doc.workspaceId!))
+      .take(500);
+    return rank(
+      dedupeByDoiOrTitle(sources),
+      (s) => `${s.title} ${s.authors?.join(", ") ?? ""}\n${s.content}`,
+      [...terms].join(" "),
+      // One shared word is noise; ask for two once the sentence has two.
+      Math.min(2, terms.size),
+    ).map(({ item, snippet }) => ({ ...renderForRow(item, style), snippet }));
   },
 });
 

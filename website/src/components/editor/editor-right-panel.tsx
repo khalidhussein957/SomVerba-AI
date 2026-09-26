@@ -184,7 +184,10 @@ type Props = {
   // References tab
   workspaceId: Id<"workspaces"> | null;
   citationStyle: "apa" | "mla" | "ieee" | "chicago";
-  onInsertCitation: (inText: string) => void;
+  /** `forSentence`: cite the sentence at the cursor, not the cursor spot. */
+  onInsertCitation: (inText: string, forSentence?: boolean) => void;
+  /** The selection, else the sentence at the cursor — what "Suggest" cites. */
+  citeText: () => string;
 
   // Review tab
   // (uses documentText already passed for Stats)
@@ -368,6 +371,7 @@ export function EditorRightPanel(props: Props) {
     workspaceId,
     citationStyle,
     onInsertCitation,
+    citeText,
   } = props;
 
   const grammarCount = grammarIssues?.length ?? 0;
@@ -488,9 +492,11 @@ export function EditorRightPanel(props: Props) {
           )}
           {activeTab === "references" && (
             <ReferencesTab
+              documentId={documentId}
               workspaceId={workspaceId}
               style={citationStyle}
               onInsert={onInsertCitation}
+              citeText={citeText}
             />
           )}
           {activeTab === "claims" && (
@@ -1207,17 +1213,28 @@ const ThreadCard = memo(function ThreadCard({
  * scan a long library while writing.
  */
 function ReferencesTab({
+  documentId,
   workspaceId,
   style,
   onInsert,
+  citeText,
 }: {
+  documentId: Id<"documents">;
   workspaceId: Id<"workspaces"> | null;
   style: "apa" | "mla" | "ieee" | "chicago";
-  onInsert: (inText: string) => void;
+  onInsert: (inText: string, forSentence?: boolean) => void;
+  citeText: () => string;
 }) {
   const rendered = useQuery(
     api.citations.renderAll,
     workspaceId ? { workspaceId, style } : "skip",
+  );
+  // Suggestions run on click, not per keystroke: the sentence is
+  // captured once and the query stays keyed on it.
+  const [citeFor, setCiteFor] = useState<string | null>(null);
+  const suggestions = useQuery(
+    api.citations.suggest,
+    citeFor ? { documentId, text: citeFor, style } : "skip",
   );
   const [filter, setFilter] = useState("");
   const trimmed = filter.trim().toLowerCase();
@@ -1258,7 +1275,65 @@ function ReferencesTab({
         <p className="text-xs font-semibold uppercase tracking-[0.14em] text-muted-foreground">
           {style.toUpperCase()} — {rendered.length}
         </p>
+        <Button
+          variant="outline"
+          size="sm"
+          className="ml-auto"
+          disabled={rendered.length === 0}
+          title="Suggest sources for the selection, or the sentence at the cursor"
+          onClick={() => {
+            const text = citeText().trim();
+            if (text) setCiteFor(text);
+            else toast.error("Put the cursor in a sentence first.");
+          }}
+        >
+          Suggest
+        </Button>
       </div>
+      {citeFor && (
+        <div className="grid gap-1.5 rounded-md border border-primary/30 bg-primary/5 p-2">
+          <div className="flex items-start gap-2">
+            <p className="line-clamp-2 flex-1 text-[11px] italic text-muted-foreground">
+              For “{citeFor}”
+            </p>
+            <button
+              type="button"
+              onClick={() => setCiteFor(null)}
+              className="text-muted-foreground hover:text-foreground"
+              aria-label="Close suggestions"
+            >
+              <X className="size-3.5" />
+            </button>
+          </div>
+          {suggestions === undefined ? (
+            <p className="text-xs text-muted-foreground">Finding sources…</p>
+          ) : suggestions.length === 0 ? (
+            <p className="text-xs italic text-muted-foreground">
+              None of your sources match this sentence.
+            </p>
+          ) : (
+            <ul className="grid gap-1">
+              {suggestions.map((s) => (
+                <li key={s.sourceId}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onInsert(s.inText, true);
+                      setCiteFor(null);
+                    }}
+                    className="grid w-full gap-0.5 rounded-md bg-background px-2 py-1.5 text-left transition hover:bg-muted"
+                  >
+                    <span className="text-sm font-medium">Cite {s.inText}</span>
+                    <span className="line-clamp-2 text-[11px] text-muted-foreground">
+                      …{s.snippet}…
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
       <input
         type="search"
         value={filter}

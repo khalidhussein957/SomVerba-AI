@@ -859,9 +859,11 @@ insertion inline (still routed through the citations page).
       tab instead of embedding a chat surface.
 - [x] Research selected text — Research tab's search field
       opens `/dashboard/research?q=<selection>` in a new tab.
-- [-] Inline citation suggestions — deferred to the editor
-      citations-insertion batch; the popup deep-links to
-      `/dashboard/citations` instead.
+- [x] Inline citation suggestions — shipped in the editor, not the
+      extension: References tab "Suggest" keyword-ranks the doc's
+      workspace sources against the selection / current sentence
+      (`citations.suggest`, no AI) and inserts one in a click. The
+      extension popup still deep-links to `/dashboard/citations`.
 - [x] Replace selected text — `lib/replace.ts` handles all three
       surfaces with input events dispatched downstream.
 - [x] Preserve text formatting — contenteditable replacement uses
