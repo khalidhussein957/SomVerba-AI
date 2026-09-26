@@ -42,4 +42,7 @@ crons.cron(
 // Pages through the table + reschedules itself.
 crons.cron("sweep orphan claims", "45 3 * * *", internal.claims.sweepOrphans, {});
 
+// Drop live-cursor rows idle for a day. Batches + reschedules itself.
+crons.cron("purge stale cursors", "0 4 * * *", internal.presence.purgeCursors, {});
+
 export default crons;
