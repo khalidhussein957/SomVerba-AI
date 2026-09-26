@@ -100,6 +100,9 @@ function PasswordField({
       <div className="relative">
         <Input
           type={showPassword ? "text" : "password"}
+          // Explicit name: the wrapping <label> also holds the
+          // show/hide button, which would otherwise join the name.
+          aria-label={label}
           autoComplete={autoComplete}
           {...register(name as keyof FormValues)}
           className={`${authInputClass} pe-10`}

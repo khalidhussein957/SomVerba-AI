@@ -23,7 +23,12 @@ export type SsePayload = {
 export function convexSiteUrl(): string | null {
   const convexUrl = process.env.NEXT_PUBLIC_CONVEX_URL;
   if (!convexUrl) return null;
-  return convexUrl.replace(/\.convex\.cloud$/, ".convex.site");
+  // Explicit for local/self-hosted backends, whose HTTP actions are on
+  // a different port rather than a ".convex.site" host.
+  return (
+    process.env.NEXT_PUBLIC_CONVEX_SITE_URL ??
+    convexUrl.replace(/\.convex\.cloud$/, ".convex.site")
+  );
 }
 
 /**
