@@ -3,6 +3,7 @@
     "@anthropic-ai/sdk": "0.60.0",
     "@auth/core": "^0.41.1",
     "@convex-dev/auth": "^0.0.94",
+    "@convex-dev/presence": "^0.4.0",
     "@convex-dev/prosemirror-sync": "0.2.6",
     "@convex-dev/rate-limiter": "^0.3.2",
     "@google/genai": "^2.13.0",

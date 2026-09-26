@@ -31,9 +31,9 @@ async function submitAuth(page: Page, button: string, extra?: string) {
   }
 }
 
-async function signUp(page: Page, email: string) {
+async function signUp(page: Page, email: string, name = "E2E Tester") {
   await page.goto("/auth/sign-up");
-  await page.getByLabel("Full name").fill("E2E Tester");
+  await page.getByLabel("Full name").fill(name);
   await page.getByLabel("Email address").fill(email);
   await page.getByRole("textbox", { name: "Phone number" }).fill(digits());
   await page.getByLabel("Password", { exact: true }).fill(PASSWORD);
@@ -49,6 +49,19 @@ async function signInOrUp(page: Page, email: string) {
   const outcome = await submitAuth(page, "Sign in", "Wrong email or password.");
   if (outcome === "other") await signUp(page, email);
   else expect(outcome).toBe("in");
+}
+
+/** A Convex client acting as the page's signed-in user. */
+async function convexAs(page: Page) {
+  const token = await page.evaluate(() => {
+    const key = Object.keys(localStorage).find((k) =>
+      k.startsWith("__convexAuthJWT"),
+    );
+    return key ? localStorage.getItem(key) : null;
+  });
+  const convex = new ConvexHttpClient(CONVEX_URL);
+  convex.setAuth(token!);
+  return convex;
 }
 
 async function newDocument(page: Page, text: string) {
@@ -98,14 +111,7 @@ test("research: a claim becomes supported by a source", async ({ page }) => {
 
   // Seed a source + paid plan through the app's own public API, as the
   // signed-in user (there's no manual-source page yet).
-  const token = await page.evaluate(() => {
-    const key = Object.keys(localStorage).find((k) =>
-      k.startsWith("__convexAuthJWT"),
-    );
-    return key ? localStorage.getItem(key) : null;
-  });
-  const convex = new ConvexHttpClient(CONVEX_URL);
-  convex.setAuth(token!);
+  const convex = await convexAs(page);
   const me = await convex.query(api.users.currentUser, {});
   await convex.mutation(api.admin.setUserPlan, {
     userId: me!._id,
@@ -177,4 +183,47 @@ test("collaboration: two open editors see each other's edits live", async ({
   await pageB.close();
   await page.reload();
   await expect(editorA).toContainText("Added in tab B. And back in A.");
+});
+
+test("presence: each editor sees the other person", async ({ browser }) => {
+  const ctxA = await browser.newContext();
+  const ctxB = await browser.newContext();
+  const pageA = await ctxA.newPage();
+  const pageB = await ctxB.newPage();
+  const nameA = `Ada ${digits()}`;
+  const nameB = `Bo ${digits()}`;
+  const emailB = `guest-${digits()}@example.test`;
+  await signUp(pageA, `host-${digits()}@example.test`, nameA);
+  await signUp(pageB, emailB, nameB);
+  await newDocument(pageA, "Shared draft.");
+  const docUrl = pageA.url();
+  const documentId = docUrl.split("/").pop() as Id<"documents">;
+
+  // Share: A invites B to the doc's workspace, B accepts (public API).
+  const asA = await convexAs(pageA);
+  const doc = await asA.query(api.documents.get, { id: documentId });
+  const { invitationId } = await asA.mutation(api.workspaces.inviteByEmail, {
+    workspaceId: doc!.workspaceId!,
+    email: emailB,
+    role: "editor",
+  });
+  const asB = await convexAs(pageB);
+  await asB.mutation(api.workspaceInvitations.accept, {
+    invitationId: invitationId!,
+  });
+
+  await pageB.goto(docUrl);
+  await expect(pageB.locator(".sv-editor-root")).toContainText("Shared draft.");
+
+  const avatar = (page: Page, name: string) =>
+    page.locator(`[data-slot="avatar"][title="${name}"]`);
+  await expect(avatar(pageA, nameB)).toBeVisible();
+  await expect(avatar(pageB, nameA)).toBeVisible();
+  await expect(avatar(pageA, nameA)).toHaveCount(0);
+  await expect(avatar(pageB, nameB)).toHaveCount(0);
+
+  // B leaves: gone from A's header (disconnect, or the heartbeat timeout).
+  await ctxB.close();
+  await expect(avatar(pageA, nameB)).toHaveCount(0, { timeout: 60_000 });
+  await ctxA.close();
 });

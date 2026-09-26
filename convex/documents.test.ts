@@ -2,6 +2,7 @@
 import { convexTest } from "convex-test";
 import { describe, expect, test } from "vitest";
 import prosemirrorSync from "@convex-dev/prosemirror-sync/test";
+import presence from "@convex-dev/presence/test";
 import rateLimiterSchema from "../node_modules/@convex-dev/rate-limiter/src/component/schema";
 import { api, components } from "./_generated/api";
 import schema from "./schema";
@@ -15,6 +16,7 @@ function setupTest() {
   const t = convexTest(schema, appModules);
   t.registerComponent("rateLimiter", rateLimiterSchema, rateLimiterModules);
   prosemirrorSync.register(t);
+  presence.register(t);
   return t;
 }
 
@@ -222,5 +224,45 @@ describe("real-time sync (collab)", () => {
         ctx.runQuery(components.prosemirrorSync.lib.latestVersion, { id }),
       ),
     ).toBeNull();
+  });
+});
+
+describe("presence", () => {
+  test("members see each other in a doc's room; outsiders are rejected", async () => {
+    const t = setupTest();
+    const user = async (email: string, name?: string) => {
+      const id = await t.run((ctx) => ctx.db.insert("users", { email, name }));
+      return { id, as: t.withIdentity({ subject: id, issuer: "test" }) };
+    };
+    const alice = await user("alice@example.com", "Alice");
+    const bob = await user("bob@example.com");
+    const eve = await user("eve@example.com");
+    const id = await alice.as.mutation(api.documents.create, {});
+    const doc = await t.run((ctx) => ctx.db.get(id));
+    await t.run((ctx) =>
+      ctx.db.insert("workspaceMembers", {
+        workspaceId: doc!.workspaceId!,
+        userId: bob.id,
+        role: "viewer",
+      }),
+    );
+    // The client's userId is ignored: the server uses the caller's.
+    const beat = { roomId: id, userId: "spoofed", interval: 10000 };
+    await alice.as.mutation(api.presence.heartbeat, { ...beat, sessionId: "a" });
+    const { roomToken } = await bob.as.mutation(api.presence.heartbeat, {
+      ...beat,
+      sessionId: "b",
+    });
+
+    const seenByBob = await bob.as.query(api.presence.list, { roomToken });
+    expect(seenByBob.map((p) => [p.userId, p.name])).toEqual([[alice.id, "Alice"]]);
+    const seenByAlice = await alice.as.query(api.presence.list, { roomToken });
+    expect(seenByAlice.map((p) => [p.userId, p.name])).toEqual([[bob.id, "Collaborator"]]);
+
+    await expect(
+      eve.as.mutation(api.presence.heartbeat, { ...beat, sessionId: "e" }),
+    ).rejects.toThrow();
+    // Silent for outsiders so a revoked editor tab doesn't crash.
+    expect(await eve.as.query(api.presence.list, { roomToken })).toEqual([]);
   });
 });
