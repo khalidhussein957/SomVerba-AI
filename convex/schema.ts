@@ -59,6 +59,11 @@ export default defineSchema({
     smallThresholdChars: v.number(), // <= this length → small tier
     smallModel: v.string(), // e.g. "gemini-2.5-flash"
     largeModel: v.string(), // e.g. "gemini-2.5-pro"
+    // Per-feature model overrides (AI_FEATURES key → model), e.g.
+    // grammar on a cheap model, project-review on a strong one.
+    // Unlisted features use small/large by length. Quota still
+    // counts by tier either way.
+    featureModels: v.optional(v.record(v.string(), v.string())),
     allowedIntents: v.array(v.string()),
 
     // Resource quotas (Phase 7). undefined = unlimited.

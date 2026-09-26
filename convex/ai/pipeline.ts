@@ -4,7 +4,7 @@ import { internal } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
 import type { ActionCtx } from "../_generated/server";
 import type { ContextOptions } from "./context";
-import type { Intent } from "./intents";
+import type { AiFeature, Intent } from "./intents";
 import { estimateCostMicroUsd } from "./pricing";
 import {
   classifyProviderError,
@@ -70,8 +70,8 @@ function quotaMessage(err: unknown): string {
 
 export type AiRunRequest = {
   userId: Id<"users">;
-  /** Logged as aiRequests.feature ("improve", "grammar", "chat", ...). */
-  feature: string;
+  /** Logged as aiRequests.feature; picks the plan's featureModels entry. */
+  feature: AiFeature;
   /** Plan gate: which intent the quota check charges. */
   intent: Intent;
   textLength: number;
@@ -137,6 +137,7 @@ export async function startAiRun(
       userId: req.userId,
       textLength: req.textLength,
       intent: req.intent,
+      feature: req.feature,
     });
   } catch (err) {
     throw new AiRunError(429, quotaMessage(err));
