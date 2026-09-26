@@ -6,6 +6,7 @@ import { useMutation, useQuery } from "convex/react";
 import type { EditorRightTab } from "@/stores/ui";
 import {
   AlertTriangle,
+  ArrowRight,
   BarChart3,
   BookMarked,
   BookOpen,
@@ -1438,78 +1439,75 @@ function ReviewTab({ text }: { text: string }) {
       </div>
     );
   }
+  const total =
+    review.duplicates.length +
+    review.overused.length +
+    review.passiveSamples.length;
   return (
-    <div className="grid gap-4 p-3">
-      <div>
-        <p className="text-xs font-semibold uppercase tracking-[0.14em] text-muted-foreground">
-          Duplicate phrases
-        </p>
-        {review.duplicates.length === 0 ? (
-          <p className="mt-1 text-xs italic text-muted-foreground">
-            No repeated 3-word phrases detected.
-          </p>
-        ) : (
-          <ul className="mt-1 grid gap-1">
-            {review.duplicates.map((d) => (
-              <li
-                key={d.phrase}
-                className="flex items-center justify-between rounded-md border border-border bg-background px-2 py-1 text-xs"
-              >
-                <span className="italic">“{d.phrase}”</span>
-                <span className="tabular-nums text-muted-foreground">
-                  ×{d.count}
-                </span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
-
-      <div>
-        <p className="text-xs font-semibold uppercase tracking-[0.14em] text-muted-foreground">
-          Overused words
-        </p>
-        {review.overused.length === 0 ? (
-          <p className="mt-1 text-xs italic text-muted-foreground">
-            Vocabulary looks varied.
-          </p>
-        ) : (
-          <ul className="mt-1 flex flex-wrap gap-1">
-            {review.overused.map((w) => (
-              <li
-                key={w.word}
-                className="rounded-full border border-border bg-background px-2 py-0.5 text-xs"
-              >
-                {w.word}{" "}
-                <span className="text-muted-foreground">×{w.count}</span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
-
-      <div>
-        <p className="text-xs font-semibold uppercase tracking-[0.14em] text-muted-foreground">
-          Passive voice
-        </p>
-        {review.passiveSamples.length === 0 ? (
-          <p className="mt-1 text-xs italic text-muted-foreground">
-            No obvious passive-voice hits.
-          </p>
-        ) : (
-          <ul className="mt-1 grid gap-1">
-            {review.passiveSamples.map((s, i) => (
-              <li
-                key={i}
-                className="rounded-md border border-border bg-background px-2 py-1 text-xs italic text-muted-foreground"
-              >
-                “{s}”
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
-    </div>
+    <GuidedSteps
+      summary={
+        total === 0
+          ? "No repeated phrases, overused words or passive voice found."
+          : `${total} writing pattern${total === 1 ? "" : "s"} to review`
+      }
+      steps={[
+        {
+          id: "duplicates",
+          title: "Duplicate phrases",
+          count: review.duplicates.length,
+          content: (
+            <ul className="grid gap-1">
+              {review.duplicates.map((d) => (
+                <li
+                  key={d.phrase}
+                  className="flex items-center justify-between rounded-md border border-border bg-background px-2 py-1 text-xs"
+                >
+                  <span className="italic">“{d.phrase}”</span>
+                  <span className="tabular-nums text-muted-foreground">
+                    ×{d.count}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          ),
+        },
+        {
+          id: "overused",
+          title: "Overused words",
+          count: review.overused.length,
+          content: (
+            <ul className="flex flex-wrap gap-1">
+              {review.overused.map((w) => (
+                <li
+                  key={w.word}
+                  className="rounded-full border border-border bg-background px-2 py-0.5 text-xs"
+                >
+                  {w.word}{" "}
+                  <span className="text-muted-foreground">×{w.count}</span>
+                </li>
+              ))}
+            </ul>
+          ),
+        },
+        {
+          id: "passive",
+          title: "Passive voice",
+          count: review.passiveSamples.length,
+          content: (
+            <ul className="grid gap-1">
+              {review.passiveSamples.map((p, i) => (
+                <li
+                  key={i}
+                  className="rounded-md border border-border bg-background px-2 py-1 text-xs italic text-muted-foreground"
+                >
+                  “{p}”
+                </li>
+              ))}
+            </ul>
+          ),
+        },
+      ]}
+    />
   );
 }
 
@@ -1712,17 +1710,6 @@ function GrammarTab({
   onApply: (i: GrammarIssue) => void;
   onDismiss: (i: GrammarIssue) => void;
 }) {
-  const categoryTone: Record<GrammarCategory, string> = useMemo(
-    () => ({
-      grammar: "text-primary",
-      spelling: "text-destructive",
-      clarity: "text-primary",
-      style: "text-muted-foreground",
-      other: "text-muted-foreground",
-    }),
-    [],
-  );
-
   if (loading && (!issues || issues.length === 0)) {
     return (
       <div className="flex flex-col items-center justify-center gap-2 p-8 text-sm text-muted-foreground">
@@ -1755,40 +1742,142 @@ function GrammarTab({
   }
 
   return (
-    <ul className="divide-y divide-border">
-      {issues.map((issue, i) => (
-        <li key={i} className="grid gap-2 px-4 py-4">
-          <div className="flex items-center gap-2">
-            <span
-              className={`text-[10px] font-semibold uppercase tracking-[0.16em] ${categoryTone[issue.category]}`}
-            >
-              {issue.category}
-            </span>
-          </div>
-          <p className="text-xs text-muted-foreground">{issue.explanation}</p>
-          <div className="grid gap-1 text-sm">
-            <p className="whitespace-pre-wrap rounded-md bg-muted p-2 text-secondary-foreground line-through">
-              {issue.original}
-            </p>
-            <p className="whitespace-pre-wrap rounded-md bg-primary/10 p-2 font-medium text-foreground">
-              {issue.suggestion}
-            </p>
-          </div>
-          <div className="flex gap-2">
-            <Button size="sm" onClick={() => onApply(issue)}>
-              <Check className="size-3.5" /> Apply
-            </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => onDismiss(issue)}
-            >
-              Dismiss
-            </Button>
-          </div>
-        </li>
-      ))}
-    </ul>
+    <GuidedSteps
+      summary={`${issues.length} suggestion${issues.length === 1 ? "" : "s"} to review`}
+      steps={GRAMMAR_ORDER.map((category) => {
+        const items = issues.filter((i) => i.category === category);
+        return {
+          id: category,
+          title: category[0].toUpperCase() + category.slice(1),
+          count: items.length,
+          content: (
+            <ul className="grid gap-3">
+              {items.map((issue, i) => (
+                <li key={i} className="grid gap-2">
+                  <p className="text-xs text-muted-foreground">
+                    {issue.explanation}
+                  </p>
+                  <div className="grid gap-1 text-sm">
+                    <p className="whitespace-pre-wrap rounded-md bg-muted p-2 text-secondary-foreground line-through">
+                      {issue.original}
+                    </p>
+                    <p className="whitespace-pre-wrap rounded-md bg-primary/10 p-2 font-medium text-foreground">
+                      {issue.suggestion}
+                    </p>
+                  </div>
+                  <div className="flex gap-2">
+                    <Button size="sm" onClick={() => onApply(issue)}>
+                      <Check className="size-3.5" /> Apply
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => onDismiss(issue)}
+                    >
+                      Dismiss
+                    </Button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          ),
+        };
+      })}
+    />
+  );
+}
+
+// Most severe first, like Grammarly's "Strongest → Weak" steps.
+const GRAMMAR_ORDER: GrammarCategory[] = [
+  "spelling",
+  "grammar",
+  "clarity",
+  "style",
+  "other",
+];
+
+type GuidedStep = {
+  id: string;
+  title: string;
+  count: number;
+  content: React.ReactNode;
+};
+
+/**
+ * Grammarly-style "recommended steps": a summary, then one step per
+ * group in order. Only the current step is open; "Next" jumps to the
+ * next step that still has items, and a step whose items are all
+ * handled closes by itself. Any step can be opened by clicking it.
+ */
+function GuidedSteps({
+  summary,
+  steps,
+}: {
+  summary: string;
+  steps: GuidedStep[];
+}) {
+  const [chosen, setChosen] = useState<string>();
+  const pending = steps.filter((s) => s.count > 0);
+  const current =
+    pending.find((s) => s.id === chosen) ?? pending[0] ?? null;
+  const next = current
+    ? pending[pending.indexOf(current) + 1] ?? null
+    : null;
+  return (
+    <div className="grid gap-4 p-4">
+      <p className="text-sm font-medium text-foreground">{summary}</p>
+      <ol className="ms-2 border-s border-border">
+        {steps.map((step) => {
+          const open = step === current;
+          const done = step.count === 0;
+          return (
+            <li key={step.id} className="relative ps-5 pb-4 last:pb-0">
+              <span
+                className={cn(
+                  "absolute -start-[7px] top-1 flex size-3.5 items-center justify-center rounded-full border bg-card",
+                  done
+                    ? "border-primary bg-primary text-primary-foreground"
+                    : open
+                      ? "border-primary"
+                      : "border-border",
+                )}
+              >
+                {done && <Check className="size-2.5" />}
+              </span>
+              <button
+                type="button"
+                disabled={done}
+                onClick={() => setChosen(step.id)}
+                aria-expanded={open}
+                className={cn(
+                  "flex w-full items-center justify-between text-left text-sm",
+                  open ? "font-semibold text-foreground" : "text-muted-foreground",
+                  !done && !open && "hover:text-foreground",
+                )}
+              >
+                {step.title}
+                <span className="tabular-nums text-xs">{step.count || ""}</span>
+              </button>
+              {open && (
+                <div className="mt-3 grid gap-3">
+                  {step.content}
+                  {next && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="justify-self-start"
+                      onClick={() => setChosen(next.id)}
+                    >
+                      Next: {next.title} <ArrowRight className="size-3.5" />
+                    </Button>
+                  )}
+                </div>
+              )}
+            </li>
+          );
+        })}
+      </ol>
+    </div>
   );
 }
 
