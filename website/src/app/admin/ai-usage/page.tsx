@@ -112,10 +112,16 @@ export default function AdminAiUsagePage() {
                   <span className="font-mono text-muted-foreground">
                     {e.model}
                   </span>
-                  {e.tier && (
-                    <span className="rounded-full bg-background px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
-                      {e.tier}
-                    </span>
+                  {[e.tier, e.errorCode].map(
+                    (badge) =>
+                      badge && (
+                        <span
+                          key={badge}
+                          className="rounded-full bg-background px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground"
+                        >
+                          {badge}
+                        </span>
+                      ),
                   )}
                   <span className="ml-auto text-muted-foreground">
                     {new Date(e._creationTime).toLocaleString()}

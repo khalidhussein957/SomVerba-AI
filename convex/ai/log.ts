@@ -2,6 +2,7 @@ import { v } from "convex/values";
 import { internalMutation } from "../_generated/server";
 import { requireResearchQuota } from "../billing/resourceQuota";
 import { rateLimiter } from "../rateLimiter";
+import { safeProviderForModel } from "./providerStreams";
 
 /**
  * Default-runtime side of the AI stack. Every AI action calls in here to
@@ -32,6 +33,8 @@ export const logRequest = internalMutation({
     // documentId is only used to derive the workspace; it isn't stored.
     workspaceId: v.optional(v.id("workspaces")),
     documentId: v.optional(v.id("documents")),
+    requestId: v.optional(v.string()),
+    errorCode: v.optional(v.string()),
   },
   returns: v.null(),
   handler: async (ctx, { documentId, ...args }) => {
@@ -40,7 +43,11 @@ export const logRequest = internalMutation({
       (documentId !== undefined
         ? (await ctx.db.get(documentId))?.workspaceId
         : undefined);
-    await ctx.db.insert("aiRequests", { ...args, workspaceId });
+    await ctx.db.insert("aiRequests", {
+      ...args,
+      workspaceId,
+      provider: safeProviderForModel(args.model) ?? undefined,
+    });
     return null;
   },
 });

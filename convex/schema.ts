@@ -34,6 +34,13 @@ export default defineSchema({
     // the per-model pricing table in convex/ai/pricing.ts. Zero when
     // the model isn't in the table; optional for legacy rows.
     costMicroUsd: v.optional(v.number()),
+    // Groups one request's rows (failed fallback attempts + the final
+    // row). The row is written when the attempt settles, so
+    // _creationTime is its completion time.
+    requestId: v.optional(v.string()),
+    provider: v.optional(v.string()),
+    // ProviderFailureKind on error rows ("credit", "timeout", ...).
+    errorCode: v.optional(v.string()),
     // Workspace the request ran in (team/institutional analytics).
     // Optional: chat, research and legacy rows carry none.
     workspaceId: v.optional(v.id("workspaces")),

@@ -51,6 +51,10 @@ import {
  * the streaming httpActions share them.
  */
 
+// Per-attempt cap so a hung provider falls through to the next model
+// instead of holding the action until Convex's time limit.
+const SDK_TIMEOUT_MS = 60_000;
+
 export type GenerateResult = {
   text: string;
   inputTokens: number;
@@ -161,7 +165,7 @@ export async function generateText(args: {
   const apiKey = requireKey(provider);
 
   if (provider === "anthropic") {
-    const client = new Anthropic({ apiKey });
+    const client = new Anthropic({ apiKey, timeout: SDK_TIMEOUT_MS });
     const response = await client.messages.create({
       model,
       max_tokens: maxTokens,
@@ -188,12 +192,13 @@ export async function generateText(args: {
         ? {
             apiKey,
             baseURL: "https://openrouter.ai/api/v1",
+            timeout: SDK_TIMEOUT_MS,
             defaultHeaders: {
               "HTTP-Referer": "https://somverba.ai",
               "X-Title": "SomVerba AI",
             },
           }
-        : { apiKey },
+        : { apiKey, timeout: SDK_TIMEOUT_MS },
     );
     const upstreamModel =
       provider === "openrouter"
@@ -215,7 +220,10 @@ export async function generateText(args: {
   }
 
   // gemini
-  const client = new GoogleGenAI({ apiKey });
+  const client = new GoogleGenAI({
+    apiKey,
+    httpOptions: { timeout: SDK_TIMEOUT_MS },
+  });
   const response = await client.models.generateContent({
     model,
     contents: messages.map((m) => ({

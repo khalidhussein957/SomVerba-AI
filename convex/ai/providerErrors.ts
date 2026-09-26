@@ -10,6 +10,7 @@ export type ProviderFailureKind =
   | "auth"
   | "rate"
   | "context"
+  | "timeout"
   | "upstream"
   | "unknown";
 
@@ -33,7 +34,13 @@ export function classifyProviderError(err: unknown): ProviderFailureKind {
     return "rate";
   if (msg.includes("context length") || msg.includes("too long"))
     return "context";
-  if (status >= 500 || msg.includes("timeout") || msg.includes("fetch failed"))
+  if (
+    (err instanceof Error && err.name === "TimeoutError") ||
+    msg.includes("timed out") ||
+    msg.includes("timeout")
+  )
+    return "timeout";
+  if (status >= 500 || msg.includes("fetch failed"))
     return "upstream";
   return "unknown";
 }
@@ -44,6 +51,8 @@ export function friendlyErrorMessage(kind: ProviderFailureKind): string {
       return "AI credits are exhausted on this deployment. An admin needs to top up the provider account.";
     case "auth":
       return "The AI provider rejected its API key. An admin needs to fix the deployment credentials.";
+    case "timeout":
+      return "The AI provider took too long to respond. Try again in a moment.";
     case "upstream":
       return "The AI provider is having issues. Try again in a moment.";
     case "rate":

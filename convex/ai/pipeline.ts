@@ -145,6 +145,7 @@ export async function startAiRun(
 
   const start = Date.now();
   const base = {
+    requestId: crypto.randomUUID(),
     userId: req.userId,
     workspaceId: req.workspaceId,
     documentId: req.documentId,
@@ -162,6 +163,7 @@ export async function startAiRun(
         outputTokens: 0,
         latencyMs: 0,
         status: "error",
+        errorCode: a.kind,
         errorMessage: `${a.kind}: ${a.message}`.slice(0, 500),
       });
     }
@@ -209,6 +211,7 @@ export async function startAiRun(
             outputTokens: usage?.outputTokens ?? 0,
             latencyMs,
             status: "error",
+            errorCode: classifyProviderError(err),
             errorMessage: (err instanceof Error
               ? err.message
               : String(err)
@@ -242,6 +245,29 @@ export function jsonError(status: number, message: string): Response {
   });
 }
 
+// A provider that hasn't produced its first chunk by now is treated as
+// down and the next fallback is tried.
+const FIRST_CHUNK_TIMEOUT_MS = 30_000;
+
+async function firstChunk(chunks: AsyncIterator<string>) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      void chunks.return?.();
+      const err = new Error(
+        `Provider timed out: no output after ${FIRST_CHUNK_TIMEOUT_MS / 1000}s`,
+      );
+      err.name = "TimeoutError";
+      reject(err);
+    }, FIRST_CHUNK_TIMEOUT_MS);
+  });
+  try {
+    return await Promise.race([chunks.next(), timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /**
  * Open a stream on `run.model`, falling back through `fallbackModels`
  * while a provider fails before its first chunk. Once text has reached
@@ -257,11 +283,9 @@ async function openWithFallback(
   let firstError: unknown;
   for (let i = 0; i < models.length; i++) {
     try {
-      // ponytail: no per-attempt timeout; a hung provider holds the
-      // stream until Convex's action limit. Add AbortSignal.timeout here.
       const handle = open(models[i]);
       const chunks = handle.chunks[Symbol.asyncIterator]();
-      return { handle, chunks, first: await chunks.next() };
+      return { handle, chunks, first: await firstChunk(chunks) };
     } catch (err) {
       attempts.push({
         model: models[i],
