@@ -16,6 +16,7 @@ import {
   resolveEffectiveWorkspaceRole,
   type Role,
 } from "./workspaces";
+import { deleteClaimsForDocument } from "./claims";
 
 /**
  * Documents live inside a workspace and are gated by the caller's
@@ -260,6 +261,7 @@ export const remove = mutation({
     const doc = await loadDocumentWithRole(ctx, id, "editor");
     // Clean up dependent version rows first so we don't orphan them.
     await deleteAllVersions(ctx, doc._id);
+    await deleteClaimsForDocument(ctx, doc._id);
     await ctx.db.delete(doc._id);
     return null;
   },

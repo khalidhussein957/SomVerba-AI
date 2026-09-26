@@ -66,6 +66,7 @@ import { PageBreak, SectionBreak } from "./extensions/breaks";
 import { Columns } from "./extensions/columns";
 import { Mention } from "./extensions/mention";
 import { MentionPicker } from "./mention-picker";
+import { Claim } from "./extensions/claim";
 import { Comment } from "./extensions/comment";
 import { FindReplace } from "./extensions/find-replace";
 import { ImageWithResize } from "./extensions/image-resize";
@@ -241,6 +242,7 @@ const EDITOR_EXTENSIONS = [
   PageLayout,
   // Inline comment mark; threads live in convex.commentThreads.
   Comment,
+  Claim,
   // Manual page + section break markers.
   PageBreak,
   SectionBreak,
@@ -287,6 +289,8 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
   const streamingRewrite = useStreamingRewrite();
   const checkGrammar = useAction(api.ai.grammar.check);
   const recordFeedback = useMutation(api.ai.feedback.record);
+  const createClaim = useMutation(api.claims.create);
+  const removeClaim = useMutation(api.claims.remove);
   const generateImageUploadUrl = useMutation(
     api.editorImages.generateUploadUrl,
   );
@@ -484,21 +488,15 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
   // Live set of comment thread ids anchored in the current doc.
   // The Comments sidebar uses this to render an "orphaned" indicator
   // for threads whose underlying text has since been deleted.
-  const liveCommentThreadIds = useMemo(() => {
-    const ids = new Set<string>();
-    if (!currentDoc) return ids;
-    currentDoc.descendants((node) => {
-      if (!node.isText) return true;
-      for (const mark of node.marks) {
-        if (mark.type.name === "comment") {
-          const id = String(mark.attrs.threadId ?? "");
-          if (id) ids.add(id);
-        }
-      }
-      return true;
-    });
-    return ids;
-  }, [currentDoc]);
+  const liveCommentThreadIds = useMemo(
+    () => liveMarkIds(currentDoc, "comment", "threadId"),
+    [currentDoc],
+  );
+  // Same for claims: a claim whose text was deleted drops off the list.
+  const liveClaimIds = useMemo(
+    () => liveMarkIds(currentDoc, "claim", "claimId"),
+    [currentDoc],
+  );
 
   // Collect every unique mention userId currently anchored in the
   // doc. The debounced effect below diffs this against the last-
@@ -1405,6 +1403,23 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
     );
   }
 
+  // Tag the selected text as a claim: create the row, then the mark.
+  const onMarkClaim = async () => {
+    if (!editor || !canEdit) return;
+    const { from, to } = editor.state.selection;
+    const text = editor.state.doc.textBetween(from, to, " ");
+    try {
+      const claimId = await createClaim({ documentId: docId, text });
+      editor.chain().focus().setTextSelection({ from, to }).setClaim(claimId).run();
+    } catch (err) {
+      toast.error(errorMessage(err, "Could not mark the claim."));
+    }
+  };
+  const onRemoveClaim = async (claimId: Id<"claims">) => {
+    editor?.chain().unsetClaim(claimId).run();
+    await removeClaim({ claimId }).catch(() => {});
+  };
+
   const grammarCount = grammarIssues?.length ?? 0;
   const wordCount = editor
     ? editor.getText().trim().split(/\s+/).filter(Boolean).length
@@ -1619,6 +1634,9 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
               }
               documentId={docId}
               liveCommentThreadIds={liveCommentThreadIds}
+              liveClaimIds={liveClaimIds}
+              onMarkClaim={onMarkClaim}
+              onRemoveClaim={onRemoveClaim}
               workspaceId={doc?.workspaceId ?? null}
               citationStyle={citationStyle}
               onInsertCitation={(inText) => {
@@ -1804,4 +1822,20 @@ function SaveIndicator({ status }: { status: SaveStatus }) {
       )}
     </span>
   );
+}
+
+/** Ids carried by a mark (comment threads, claims) still in the doc. */
+function liveMarkIds(
+  doc: import("@tiptap/pm/model").Node | null | undefined,
+  markName: string,
+  attr: string,
+): Set<string> {
+  const ids = new Set<string>();
+  doc?.descendants((node) => {
+    for (const mark of node.marks) {
+      const id = mark.type.name === markName && String(mark.attrs[attr] ?? "");
+      if (id) ids.add(id);
+    }
+  });
+  return ids;
 }

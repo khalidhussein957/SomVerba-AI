@@ -465,3 +465,9 @@ section[id] {
 .ProseMirror span.sv-comment-anchor:hover {
   background: color-mix(in oklab, #facc15 55%, transparent);
 }
+/* Claim mark: dotted underline, so it reads as "tracked", not an error. */
+.ProseMirror span.sv-claim {
+  text-decoration: underline dotted #16a34a;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 4px;
+}
