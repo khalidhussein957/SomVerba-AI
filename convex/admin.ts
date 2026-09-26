@@ -1,5 +1,5 @@
 import { getAuthUserId } from "@convex-dev/auth/server";
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import {
   mutation,
@@ -38,9 +38,9 @@ async function requireAdmin(
   ctx: QueryCtx | MutationCtx,
 ): Promise<Doc<"users">> {
   const userId = await getAuthUserId(ctx);
-  if (userId === null) throw new Error("Not authenticated");
+  if (userId === null) throw new ConvexError("Not authenticated");
   const user = await ctx.db.get(userId);
-  if (user === null) throw new Error("User not found");
+  if (user === null) throw new ConvexError("User not found");
   const allowedRaw = process.env.ADMIN_EMAILS ?? "";
   const allowed = allowedRaw
     .split(",")
@@ -48,7 +48,7 @@ async function requireAdmin(
     .filter(Boolean);
   const email = (user.email ?? "").toLowerCase();
   if (!email || !allowed.includes(email)) {
-    throw new Error(
+    throw new ConvexError(
       "Not authorized. Ask an admin to add your email to ADMIN_EMAILS.",
     );
   }
@@ -124,7 +124,7 @@ export const updatePlan = mutation({
     for (const [key, value] of Object.entries(patch)) {
       if (value === undefined) continue;
       if (typeof value === "number" && value < 0) {
-        throw new Error(`${key} must be >= 0`);
+        throw new ConvexError(`${key} must be >= 0`);
       }
       dbPatch[key] = value === null ? undefined : value;
     }
@@ -191,7 +191,7 @@ export const setUserPlan = mutation({
       .query("plans")
       .withIndex("by_key", (q) => q.eq("key", planKey))
       .unique();
-    if (plan === null) throw new Error(`No plan with key "${planKey}"`);
+    if (plan === null) throw new ConvexError(`No plan with key "${planKey}"`);
 
     const existing = await ctx.db
       .query("userSubscriptions")

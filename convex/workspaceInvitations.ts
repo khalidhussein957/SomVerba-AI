@@ -1,5 +1,5 @@
 import { getAuthUserId } from "@convex-dev/auth/server";
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import type { Doc } from "./_generated/dataModel";
 import {
   internalMutation,
@@ -69,7 +69,7 @@ export const invite = mutation({
     const { userId } = await requireWorkspaceRole(ctx, workspaceId, "admin");
     const normalizedEmail = email.trim().toLowerCase();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
-      throw new Error("Enter a valid email address.");
+      throw new ConvexError("Enter a valid email address.");
     }
     // If the target is already a member, refuse — the admin can
     // change their role via `setMemberRole` instead.
@@ -84,7 +84,7 @@ export const invite = mutation({
         existingUser._id,
       );
       if (membership !== null) {
-        throw new Error("That email is already a workspace member.");
+        throw new ConvexError("That email is already a workspace member.");
       }
     }
     // Upsert on (workspaceId, email) — re-inviting bumps role +
@@ -160,16 +160,16 @@ export const accept = mutation({
   returns: v.id("workspaces"),
   handler: async (ctx, { invitationId }) => {
     const userId = await getAuthUserId(ctx);
-    if (userId === null) throw new Error("Not authenticated");
+    if (userId === null) throw new ConvexError("Not authenticated");
     const inv = await ctx.db.get(invitationId);
-    if (inv === null) throw new Error("Invitation not found");
+    if (inv === null) throw new ConvexError("Invitation not found");
     if (inv.expiresAt <= Date.now()) {
-      throw new Error("This invitation has expired.");
+      throw new ConvexError("This invitation has expired.");
     }
     const me = await ctx.db.get(userId);
-    if (me === null || !me.email) throw new Error("Missing user record");
+    if (me === null || !me.email) throw new ConvexError("Missing user record");
     if (me.email.toLowerCase() !== inv.email) {
-      throw new Error("Invitation was sent to a different email address.");
+      throw new ConvexError("Invitation was sent to a different email address.");
     }
     // Confirm the workspace still exists. `deleteWorkspace` sweeps
     // invitations, but a race between "admin delete" and "invitee
@@ -177,7 +177,7 @@ export const accept = mutation({
     const workspace = await ctx.db.get(inv.workspaceId);
     if (workspace === null) {
       await ctx.db.delete(invitationId);
-      throw new Error("That workspace no longer exists.");
+      throw new ConvexError("That workspace no longer exists.");
     }
     // Idempotent: if the user is somehow already a member, drop the
     // invitation without inserting a duplicate.
@@ -206,11 +206,11 @@ export const decline = mutation({
   returns: v.null(),
   handler: async (ctx, { invitationId }) => {
     const userId = await getAuthUserId(ctx);
-    if (userId === null) throw new Error("Not authenticated");
+    if (userId === null) throw new ConvexError("Not authenticated");
     const inv = await ctx.db.get(invitationId);
     if (inv === null) return null;
     const me = await ctx.db.get(userId);
-    if (me === null || !me.email) throw new Error("Missing user record");
+    if (me === null || !me.email) throw new ConvexError("Missing user record");
     if (me.email.toLowerCase() !== inv.email) {
       // Silent no-op — declining someone else's invite shouldn't leak
       // its existence.

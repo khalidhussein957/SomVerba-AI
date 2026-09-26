@@ -1,4 +1,4 @@
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import { mutation, query } from "./_generated/server";
 import { requireProjectAccess } from "./academicProjects";
 
@@ -55,7 +55,7 @@ export const remove = mutation({
   returns: v.null(),
   handler: async (ctx, { evidenceId }) => {
     const row = await ctx.db.get(evidenceId);
-    if (row === null) throw new Error("Evidence not found");
+    if (row === null) throw new ConvexError("Evidence not found");
     await requireProjectAccess(ctx, row.projectId, "editor");
     await ctx.db.delete(evidenceId);
     return null;

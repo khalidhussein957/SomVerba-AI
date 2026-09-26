@@ -1,5 +1,5 @@
 import { getAuthUserId } from "@convex-dev/auth/server";
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import {
   internalMutation,
@@ -40,7 +40,7 @@ async function requireUser(
   ctx: QueryCtx | MutationCtx,
 ): Promise<Id<"users">> {
   const userId = await getAuthUserId(ctx);
-  if (userId === null) throw new Error("Not authenticated");
+  if (userId === null) throw new ConvexError("Not authenticated");
   return userId;
 }
 
@@ -49,9 +49,9 @@ async function loadOwnedConversation(
   id: Id<"conversations">,
 ): Promise<Doc<"conversations">> {
   const row = await ctx.db.get(id);
-  if (row === null) throw new Error("Conversation not found");
+  if (row === null) throw new ConvexError("Conversation not found");
   const userId = await requireUser(ctx);
-  if (row.userId !== userId) throw new Error("Not authorized");
+  if (row.userId !== userId) throw new ConvexError("Not authorized");
   return row;
 }
 
@@ -157,12 +157,12 @@ export const appendUserMessage = internalMutation({
   returns: v.id("chatMessages"),
   handler: async (ctx, { conversationId, userId, content }) => {
     const conv = await ctx.db.get(conversationId);
-    if (conv === null) throw new Error("Conversation not found");
-    if (conv.userId !== userId) throw new Error("Not authorized");
+    if (conv === null) throw new ConvexError("Conversation not found");
+    if (conv.userId !== userId) throw new ConvexError("Not authorized");
     const trimmed = content.trim();
-    if (trimmed.length === 0) throw new Error("Message is empty");
+    if (trimmed.length === 0) throw new ConvexError("Message is empty");
     if (trimmed.length > 10_000) {
-      throw new Error("Message too long (10k char cap)");
+      throw new ConvexError("Message too long (10k char cap)");
     }
     const id = await ctx.db.insert("chatMessages", {
       conversationId: conv._id,
@@ -196,8 +196,8 @@ export const appendAssistantMessage = internalMutation({
     { conversationId, userId, content, model, inputTokens, outputTokens },
   ) => {
     const conv = await ctx.db.get(conversationId);
-    if (conv === null) throw new Error("Conversation not found");
-    if (conv.userId !== userId) throw new Error("Not authorized");
+    if (conv === null) throw new ConvexError("Conversation not found");
+    if (conv.userId !== userId) throw new ConvexError("Not authorized");
     const id = await ctx.db.insert("chatMessages", {
       conversationId: conv._id,
       userId: conv.userId,
@@ -229,8 +229,8 @@ export const listMessagesForAction = internalQuery({
   ),
   handler: async (ctx, { conversationId, userId }) => {
     const conv = await ctx.db.get(conversationId);
-    if (conv === null) throw new Error("Conversation not found");
-    if (conv.userId !== userId) throw new Error("Not authorized");
+    if (conv === null) throw new ConvexError("Conversation not found");
+    if (conv.userId !== userId) throw new ConvexError("Not authorized");
     // Last 20 turns (bounds prompt cost), returned oldest-first.
     const rows = await ctx.db
       .query("chatMessages")

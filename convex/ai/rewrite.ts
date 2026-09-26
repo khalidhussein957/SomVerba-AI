@@ -8,7 +8,7 @@ import {
 } from "./intents";
 import { resolveAiUser, startAiRun } from "./pipeline";
 import { getPrompt, promptIdForRewriteIntent } from "./prompts";
-import { generateTextWithFallback } from "./providers";
+import { generateAndFinish } from "./providers";
 // Prompts live in convex/ai/prompts.ts under versioned ids
 // ("rewrite.improve.v1", etc.) so we can bump versions without
 // touching this file and log which template produced each output.
@@ -65,20 +65,12 @@ export const run = action({
         },
     });
 
-    let result;
-    try {
-      result = await generateTextWithFallback({
-        system: run.preamble + prompt.system,
-        prompt: prompt.user(text, args.hint),
-        model: run.model,
-        planKey: run.planKey,
-        maxTokens:
-          args.intent === "expand" || args.intent === "outline" ? 2000 : 1024,
-      });
-    } catch (err) {
-      throw await run.fail(err);
-    }
-    const latencyMs = await run.succeed(result, result.attempts);
+    const { result, latencyMs } = await generateAndFinish(run, {
+      system: prompt.system,
+      prompt: prompt.user(text, args.hint),
+      maxTokens:
+        args.intent === "expand" || args.intent === "outline" ? 2000 : 1024,
+    });
     return {
       text: result.text,
       inputTokens: result.inputTokens,

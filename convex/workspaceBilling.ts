@@ -1,4 +1,4 @@
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import {
@@ -312,7 +312,7 @@ export const switchToFree = mutation({
     const existing = await getWorkspaceSubscription(ctx, workspaceId);
     if (existing === null || existing.planKey === "free") return null;
     if (existing.snapSubscriptionId !== undefined) {
-      throw new Error(
+      throw new ConvexError(
         "Cancel the paid subscription first — the workspace drops to Free automatically when SNAP acknowledges the cancellation.",
       );
     }
@@ -323,7 +323,7 @@ export const switchToFree = mutation({
     const freeSeats = freePlan?.includedSeats ?? FREE_WORKSPACE_SEATS;
     const inUse = await countWorkspaceMembers(ctx, workspaceId);
     if (inUse > freeSeats) {
-      throw new Error(
+      throw new ConvexError(
         `Free tier is capped at ${freeSeats} seats — remove ${inUse - freeSeats} member${inUse - freeSeats === 1 ? "" : "s"} before downgrading.`,
       );
     }
@@ -361,7 +361,7 @@ export const startCheckout = action({
       workspaceId,
     });
     if (planKey === "free") {
-      throw new Error("Free plan does not require checkout");
+      throw new ConvexError("Free plan does not require checkout");
     }
     // Seat validation — reject non-integer / negative / huge counts
     // rather than passing garbage to SNAP. Review fix #9.
@@ -370,15 +370,15 @@ export const startCheckout = action({
       seats < 1 ||
       seats > 500
     ) {
-      throw new Error("Seat count must be a whole number between 1 and 500");
+      throw new ConvexError("Seat count must be a whole number between 1 and 500");
     }
     const plan = await ctx.runQuery(
       internal.workspaceBilling.getPlanForAction,
       { planKey },
     );
-    if (plan === null) throw new Error(`Unknown plan: ${planKey}`);
+    if (plan === null) throw new ConvexError(`Unknown plan: ${planKey}`);
     if (plan.isTeamPlan !== true) {
-      throw new Error(
+      throw new ConvexError(
         `Plan ${plan.displayName} isn't marked as a team plan — set isTeamPlan:true in /admin/subscriptions to make it available to workspaces.`,
       );
     }
@@ -389,7 +389,7 @@ export const startCheckout = action({
         ? plan.snapPriceIdMonthly
         : plan.snapPriceIdYearly;
     if (snapPriceId === undefined || snapPriceId.length === 0) {
-      throw new Error(
+      throw new ConvexError(
         `Plan ${plan.displayName} has no SNAP ${interval}ly price id configured.`,
       );
     }
@@ -406,14 +406,14 @@ export const startCheckout = action({
         ? plan.perSeatMonthlyCents
         : plan.perSeatYearlyCents;
     if (seats > included && (perSeat === undefined || perSeat <= 0)) {
-      throw new Error(
+      throw new ConvexError(
         `Plan ${plan.displayName} covers ${included} seat${included === 1 ? "" : "s"} and has no per-seat pricing configured — can't sell ${seats}.`,
       );
     }
     const extraSeats = Math.max(0, seats - included);
     const total = (basePrice ?? 0) + extraSeats * (perSeat ?? 0);
     if (total <= 0) {
-      throw new Error(
+      throw new ConvexError(
         `Plan ${plan.displayName} has no ${interval}ly price configured for ${seats} seat${seats === 1 ? "" : "s"}.`,
       );
     }
@@ -453,7 +453,7 @@ export const cancel = action({
       { workspaceId },
     );
     if (sub === null || !sub.snapSubscriptionId) {
-      throw new Error("No paid subscription to cancel");
+      throw new ConvexError("No paid subscription to cancel");
     }
     // Fresh idempotency key per request (see billing.ts cancel).
     await cancelSubscription(sub.snapSubscriptionId, {
@@ -479,7 +479,7 @@ export const resume = action({
       { workspaceId },
     );
     if (sub === null || !sub.snapSubscriptionId) {
-      throw new Error("No subscription to resume");
+      throw new ConvexError("No subscription to resume");
     }
     await resumeSubscription(sub.snapSubscriptionId);
     await ctx.runMutation(internal.workspaceBilling.patchCancelIntent, {
@@ -505,7 +505,7 @@ export const openPortal = action({
       { workspaceId },
     );
     if (sub === null || !sub.snapCustomerId) {
-      throw new Error(
+      throw new ConvexError(
         "Complete a checkout first to enable the customer portal.",
       );
     }
@@ -611,7 +611,7 @@ export async function assertSeatAvailable(
   const limit = computeSeatLimit(plan, sub);
   const inUse = await countWorkspaceMembers(ctx, workspaceId);
   if (inUse >= limit) {
-    throw new Error(
+    throw new ConvexError(
       `Seat limit reached (${limit}). Upgrade the workspace plan to invite more members.`,
     );
   }

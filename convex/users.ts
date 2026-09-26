@@ -1,5 +1,5 @@
 import { getAuthUserId } from "@convex-dev/auth/server";
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import { mutation, query } from "./_generated/server";
 import { effectivePlanKey } from "./billing/resourceQuota";
 
@@ -184,7 +184,7 @@ export const updateProfile = mutation({
   returns: v.null(),
   handler: async (ctx, { name, phone }) => {
     const userId = await getAuthUserId(ctx);
-    if (userId === null) throw new Error("Not authenticated");
+    if (userId === null) throw new ConvexError("Not authenticated");
 
     const patch: Record<string, unknown> = {};
 
@@ -194,7 +194,7 @@ export const updateProfile = mutation({
       } else {
         const trimmed = name.trim();
         if (trimmed.length > 80) {
-          throw new Error("Name must be 80 characters or fewer.");
+          throw new ConvexError("Name must be 80 characters or fewer.");
         }
         patch.name = trimmed;
       }
@@ -208,7 +208,7 @@ export const updateProfile = mutation({
         // Basic E.164 sanity check — full validation happened at signup;
         // this is a re-edit surface so keep the guard lightweight.
         if (!/^\+?[0-9\s\-()]{6,20}$/.test(trimmed)) {
-          throw new Error("Phone must be a valid international number.");
+          throw new ConvexError("Phone must be a valid international number.");
         }
         // Uniqueness check: bail if someone else already owns this
         // phone. take(2), not unique(): a legacy duplicate must not
@@ -218,7 +218,7 @@ export const updateProfile = mutation({
           .withIndex("phone", (q) => q.eq("phone", trimmed))
           .take(2);
         if (holders.some((u) => u._id !== userId)) {
-          throw new Error("This phone number is already in use.");
+          throw new ConvexError("This phone number is already in use.");
         }
         patch.phone = trimmed;
       }

@@ -4,7 +4,7 @@ import { ConvexError, v } from "convex/values";
 import { action } from "../_generated/server";
 import { resolveAiUser, startAiRun } from "./pipeline";
 import { getPrompt } from "./prompts";
-import { generateTextWithFallback } from "./providers";
+import { generateAndFinish } from "./providers";
 
 /**
  * Grammar & clarity checker. Same auth surface as ai/rewrite.run.
@@ -115,19 +115,11 @@ export const check = action({
       context: args.extensionToken === undefined && {},
     });
 
-    let result;
-    try {
-      result = await generateTextWithFallback({
-        system: run.preamble + PROMPT.system,
-        prompt: PROMPT.user(args.text),
-        model: run.model,
-        planKey: run.planKey,
-        maxTokens: 1024,
-      });
-    } catch (err) {
-      throw await run.fail(err);
-    }
-    const latencyMs = await run.succeed(result, result.attempts);
+    const { result, latencyMs } = await generateAndFinish(run, {
+      system: PROMPT.system,
+      prompt: PROMPT.user(args.text),
+      maxTokens: 1024,
+    });
     return {
       // Malformed JSON degrades to no issues rather than an error.
       issues: safeParseIssues(result.text),

@@ -1,5 +1,5 @@
 import { getAuthUserId } from "@convex-dev/auth/server";
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import {
   internalMutation,
@@ -132,7 +132,7 @@ export const create = mutation({
     if (args.parentId !== undefined) {
       const parent = await ctx.db.get(args.parentId);
       if (parent === null || parent.projectId !== args.projectId) {
-        throw new Error("Parent section belongs to a different project");
+        throw new ConvexError("Parent section belongs to a different project");
       }
     }
     const order = args.order ?? (await nextOrder(ctx, args.projectId));
@@ -164,7 +164,7 @@ export const update = mutation({
   returns: v.null(),
   handler: async (ctx, { sectionId, patch }) => {
     const section = await ctx.db.get(sectionId);
-    if (section === null) throw new Error("Section not found");
+    if (section === null) throw new ConvexError("Section not found");
     await requireProjectAccess(ctx, section.projectId, "editor");
     const dbPatch: Record<string, unknown> = { updatedAt: Date.now() };
     for (const [key, raw] of Object.entries(patch)) {
@@ -188,7 +188,7 @@ export const remove = mutation({
   returns: v.null(),
   handler: async (ctx, { sectionId }) => {
     const section = await ctx.db.get(sectionId);
-    if (section === null) throw new Error("Section not found");
+    if (section === null) throw new ConvexError("Section not found");
     await requireProjectAccess(ctx, section.projectId, "editor");
     // Cascade: children of this section become orphans if we don't
     // handle them. Simplest: reparent children to this section's
@@ -233,10 +233,10 @@ export const reorder = mutation({
       const section = await ctx.db.get(orderedIds[i]);
       if (section === null) continue;
       if (section.projectId !== projectId) {
-        throw new Error("Section belongs to a different project");
+        throw new ConvexError("Section belongs to a different project");
       }
       if ((section.parentId ?? undefined) !== (parentId ?? undefined)) {
-        throw new Error("Section has a different parent than the reorder");
+        throw new ConvexError("Section has a different parent than the reorder");
       }
       if (section.order !== i) {
         await ctx.db.patch(section._id, { order: i, updatedAt: Date.now() });
@@ -266,7 +266,7 @@ export const replaceAll = internalMutation({
   returns: v.number(),
   handler: async (ctx, { projectId, userId, sections }) => {
     const project = await ctx.db.get(projectId);
-    if (project === null) throw new Error("Project not found");
+    if (project === null) throw new ConvexError("Project not found");
     // Defense-in-depth: verify the invoking user still has editor
     // access even though the caller (AI action) already checked.
     await requireWorkspaceRoleFor(ctx, project.workspaceId, userId, "editor");

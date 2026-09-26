@@ -1,5 +1,5 @@
 import { getAuthUserId } from "@convex-dev/auth/server";
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import { internalMutation, mutation } from "./_generated/server";
 import { isStorageReferenced } from "./files";
 import { rateLimiter } from "./rateLimiter";
@@ -20,7 +20,7 @@ export const generateImportUploadUrl = mutation({
   args: {},
   handler: async (ctx) => {
     const userId = await getAuthUserId(ctx);
-    if (userId === null) throw new Error("Not authenticated");
+    if (userId === null) throw new ConvexError("Not authenticated");
     await rateLimiter.limit(ctx, "fileUpload", { key: userId, throws: true });
     return await ctx.storage.generateUploadUrl();
   },
@@ -45,14 +45,14 @@ export const claimImportUpload = internalMutation({
   returns: v.null(),
   handler: async (ctx, { storageId }) => {
     const userId = await getAuthUserId(ctx);
-    if (userId === null) throw new Error("Not authenticated");
+    if (userId === null) throw new ConvexError("Not authenticated");
     const meta = await ctx.db.system.get(storageId);
-    if (meta === null) throw new Error("Uploaded file is missing.");
+    if (meta === null) throw new ConvexError("Uploaded file is missing.");
     if (
       Date.now() - meta._creationTime > IMPORT_UPLOAD_MAX_AGE_MS ||
       (await isStorageReferenced(ctx, storageId))
     ) {
-      throw new Error("Not an import upload.");
+      throw new ConvexError("Not an import upload.");
     }
     return null;
   },

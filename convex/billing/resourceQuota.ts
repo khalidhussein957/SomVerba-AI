@@ -1,5 +1,6 @@
 import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
+import { ConvexError } from "convex/values";
 
 /**
  * Resource-quota gates enforced at mutation time for:
@@ -90,7 +91,7 @@ export async function requireDocumentQuota(
     .withIndex("by_user", (q) => q.eq("userId", userId))
     .take(plan.maxDocuments);
   if (owned.length >= plan.maxDocuments) {
-    throw new Error(
+    throw new ConvexError(
       `Document limit reached (${plan.maxDocuments} on ${plan.displayName}). Upgrade to add more.`,
     );
   }
@@ -122,7 +123,7 @@ export async function requireFileStorageQuota(
   }
   if (used + incomingBytes > capBytes) {
     const usedMb = Math.round(used / (1024 * 1024));
-    throw new Error(
+    throw new ConvexError(
       `File storage limit reached (${usedMb} MB used of ${plan.maxFileStorageMb} MB on ${plan.displayName}). Upgrade to store more.`,
     );
   }
@@ -152,7 +153,7 @@ export async function requireResearchQuota(
     )
     .take(plan.monthlyResearchQueries);
   if (monthly.length >= plan.monthlyResearchQueries) {
-    throw new Error(
+    throw new ConvexError(
       `Monthly research search limit reached (${plan.monthlyResearchQueries} on ${plan.displayName}). Resets on the 1st.`,
     );
   }

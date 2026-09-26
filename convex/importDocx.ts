@@ -1,6 +1,6 @@
 "use node";
 
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import mammoth from "mammoth";
 import { internal } from "./_generated/api";
 import { action } from "./_generated/server";
@@ -51,9 +51,9 @@ export const run = action({
     // storage is pure waste.
     try {
       const blob = await ctx.storage.get(storageId);
-      if (blob === null) throw new Error("Uploaded file is missing.");
+      if (blob === null) throw new ConvexError("Uploaded file is missing.");
       if (blob.size > MAX_DOCX_BYTES) {
-        throw new Error(
+        throw new ConvexError(
           `File is too large for import (${(blob.size / 1024 / 1024).toFixed(1)} MB, max ${MAX_DOCX_BYTES / 1024 / 1024} MB).`,
         );
       }
@@ -70,7 +70,7 @@ export const run = action({
         buffer[2] !== 0x03 ||
         buffer[3] !== 0x04
       ) {
-        throw new Error(
+        throw new ConvexError(
           "Uploaded file isn't a valid .docx (missing ZIP signature).",
         );
       }

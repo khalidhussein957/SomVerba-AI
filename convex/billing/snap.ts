@@ -1,3 +1,4 @@
+import { ConvexError } from "convex/values";
 /**
  * SNAP payments API client. Default-runtime module — uses global
  * `fetch` and Web Crypto (`crypto.subtle`) so it slots into both
@@ -153,10 +154,10 @@ export function requireSiteUrl(url: string): string {
   try {
     parsed = new URL(url, site);
   } catch {
-    throw new Error("Invalid redirect URL");
+    throw new ConvexError("Invalid redirect URL");
   }
   if (parsed.origin !== site.origin) {
-    throw new Error("Redirect URL must point at this site");
+    throw new ConvexError("Redirect URL must point at this site");
   }
   return parsed.toString();
 }

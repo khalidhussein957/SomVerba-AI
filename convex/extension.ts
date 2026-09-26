@@ -1,5 +1,5 @@
 import { getAuthUserId } from "@convex-dev/auth/server";
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
 import {
@@ -30,7 +30,7 @@ export const mintForCurrentUser = mutation({
   returns: v.object({ token: v.string(), expiresAt: v.number() }),
   handler: async (ctx) => {
     const userId = await getAuthUserId(ctx);
-    if (userId === null) throw new Error("Not authenticated");
+    if (userId === null) throw new ConvexError("Not authenticated");
     await rateLimiter.limit(ctx, "mintExtensionToken", {
       key: userId,
       throws: true,

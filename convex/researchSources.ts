@@ -1,5 +1,5 @@
 import { getAuthUserId } from "@convex-dev/auth/server";
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import type { Id } from "./_generated/dataModel";
 import { internal } from "./_generated/api";
 import {
@@ -126,11 +126,11 @@ export const listForDocument = query({
   returns: v.array(sourceShape),
   handler: async (ctx, { documentId }) => {
     const doc = await ctx.db.get(documentId);
-    if (doc === null) throw new Error("Document not found");
+    if (doc === null) throw new ConvexError("Document not found");
     if (doc.workspaceId === undefined) {
       const userId = await getAuthUserId(ctx);
       if (userId === null || userId !== doc.userId) {
-        throw new Error("Not authorized");
+        throw new ConvexError("Not authorized");
       }
     } else {
       await requireWorkspaceRole(ctx, doc.workspaceId, "viewer");
@@ -178,9 +178,9 @@ export const create = mutation({
       args.workspaceId,
       "editor",
     );
-    if (args.title.trim().length === 0) throw new Error("Title required");
+    if (args.title.trim().length === 0) throw new ConvexError("Title required");
     if (args.content.length > CONTENT_MAX_CHARS) {
-      throw new Error(
+      throw new ConvexError(
         `Content too long (${CONTENT_MAX_CHARS} chars max — truncate before saving)`,
       );
     }
@@ -188,7 +188,7 @@ export const create = mutation({
     if (args.documentId !== undefined) {
       const doc = await ctx.db.get(args.documentId);
       if (doc === null || doc.workspaceId !== args.workspaceId) {
-        throw new Error("Document not in that workspace");
+        throw new ConvexError("Document not in that workspace");
       }
     }
     return await ctx.db.insert("researchSources", {
@@ -208,7 +208,7 @@ export const remove = mutation({
   returns: v.null(),
   handler: async (ctx, { id }) => {
     const row = await ctx.db.get(id);
-    if (row === null) throw new Error("Source not found");
+    if (row === null) throw new ConvexError("Source not found");
     await requireWorkspaceRole(ctx, row.workspaceId, "editor");
     // Cascade claimEvidence + chunks so nothing dangles; oversized
     // cascades finish in a scheduled continuation.
@@ -336,7 +336,7 @@ async function saveNormalizedImpl(
   if (args.documentId !== undefined) {
     const doc = await ctx.db.get(args.documentId);
     if (doc === null || doc.workspaceId !== args.workspaceId) {
-      throw new Error("Document not in that workspace");
+      throw new ConvexError("Document not in that workspace");
     }
   }
   // Abstract-sized, never full text (see schema).

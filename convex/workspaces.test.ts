@@ -349,7 +349,8 @@ describe("workspaces — RBAC on documents", () => {
         .collect(),
     );
     expect(remainingMembers).toHaveLength(0);
-    // Personal workspaces can't be deleted.
+    // Personal workspaces can't be deleted. The refusal is a ConvexError
+    // carrying the text, so production clients see it (not "Server Error").
     const personalId = await asAlice.mutation(
       api.workspaces.ensureMinePersonal,
       {},
@@ -358,7 +359,7 @@ describe("workspaces — RBAC on documents", () => {
       asAlice.mutation(api.workspaces.deleteWorkspace, {
         workspaceId: personalId,
       }),
-    ).rejects.toThrow(/personal/i);
+    ).rejects.toMatchObject({ data: expect.stringMatching(/personal/i) });
   });
 
   test("deleteWorkspace sweeps >1 batch of children via scheduled continuations", async () => {
