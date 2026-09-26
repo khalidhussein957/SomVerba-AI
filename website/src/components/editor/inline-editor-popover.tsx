@@ -5,6 +5,7 @@ import { X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { onEditorDom } from "./editor-dom";
 
 /**
  * Shared modal that hosts inline editing for math + footnote nodes.
@@ -43,7 +44,6 @@ export function InlineEditorPopover({ editor }: { editor: Editor | null }) {
   // `editor?.view.dom` can change identity across re-renders.
   useEffect(() => {
     if (!editor) return;
-    const root = editor.view.dom;
     const onMath = (ev: Event) => {
       const detail = (ev as CustomEvent<MathTarget>).detail;
       setTarget({
@@ -59,12 +59,10 @@ export function InlineEditorPopover({ editor }: { editor: Editor | null }) {
       setTarget({ kind: "footnote", refId: detail.refId, body: detail.body });
       setDraft(detail.body);
     };
-    root.addEventListener("somverba:edit-math", onMath);
-    root.addEventListener("somverba:edit-footnote", onFootnote);
-    return () => {
-      root.removeEventListener("somverba:edit-math", onMath);
-      root.removeEventListener("somverba:edit-footnote", onFootnote);
-    };
+    return onEditorDom(editor, {
+      "somverba:edit-math": onMath,
+      "somverba:edit-footnote": onFootnote,
+    });
   }, [editor]);
 
   useEffect(() => {
