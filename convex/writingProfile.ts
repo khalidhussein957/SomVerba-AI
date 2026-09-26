@@ -1,5 +1,5 @@
 import { getAuthUserId } from "@convex-dev/auth/server";
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import { buildContextPreamble } from "./ai/context";
 import { mutation, query } from "./_generated/server";
 
@@ -95,12 +95,12 @@ export const upsertMine = mutation({
   returns: v.id("writingProfiles"),
   handler: async (ctx, args) => {
     const userId = await getAuthUserId(ctx);
-    if (userId === null) throw new Error("Not authenticated");
+    if (userId === null) throw new ConvexError("Not authenticated");
     if (
       typeof args.customInstructions === "string" &&
       args.customInstructions.length > CUSTOM_INSTRUCTIONS_MAX
     ) {
-      throw new Error(
+      throw new ConvexError(
         `Custom instructions too long (${CUSTOM_INSTRUCTIONS_MAX} chars max)`,
       );
     }

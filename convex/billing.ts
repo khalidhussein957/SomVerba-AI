@@ -1,5 +1,5 @@
 import { getAuthUserId } from "@convex-dev/auth/server";
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
 import {
@@ -218,7 +218,7 @@ export const switchToFree = mutation({
   returns: v.null(),
   handler: async (ctx) => {
     const userId = await getAuthUserId(ctx);
-    if (userId === null) throw new Error("Not authenticated");
+    if (userId === null) throw new ConvexError("Not authenticated");
     const existing = await ctx.db
       .query("userSubscriptions")
       .withIndex("by_user", (q) => q.eq("userId", userId))
@@ -255,14 +255,14 @@ export const startCheckout = action({
   }),
   handler: async (ctx, { planKey, interval, successUrl, cancelUrl }) => {
     const userId = await getAuthUserId(ctx);
-    if (userId === null) throw new Error("Not authenticated");
+    if (userId === null) throw new ConvexError("Not authenticated");
     if (planKey === "free") {
-      throw new Error("Free plan does not require checkout");
+      throw new ConvexError("Free plan does not require checkout");
     }
     const plan = await ctx.runQuery(internal.billing.getPlanForAction, {
       planKey,
     });
-    if (plan === null) throw new Error(`Unknown plan: ${planKey}`);
+    if (plan === null) throw new ConvexError(`Unknown plan: ${planKey}`);
     const priceCents =
       interval === "month" ? plan.priceMonthlyCents : plan.priceYearlyCents;
     const snapPriceId =
@@ -270,7 +270,7 @@ export const startCheckout = action({
         ? plan.snapPriceIdMonthly
         : plan.snapPriceIdYearly;
     if (priceCents === undefined || priceCents <= 0) {
-      throw new Error(
+      throw new ConvexError(
         `Plan ${plan.displayName} has no price configured for ${interval}. Set priceMonthlyCents / priceYearlyCents in /admin/subscriptions.`,
       );
     }
@@ -278,7 +278,7 @@ export const startCheckout = action({
     // subscription on the SNAP side. Without it, checkout would run
     // as a one-off payment. Refuse before the network call.
     if (snapPriceId === undefined || snapPriceId.length === 0) {
-      throw new Error(
+      throw new ConvexError(
         `Plan ${plan.displayName} has no SNAP ${interval}ly price id configured. Paste one from the SNAP dashboard into /admin/subscriptions.`,
       );
     }
@@ -310,12 +310,12 @@ export const cancel = action({
   returns: v.null(),
   handler: async (ctx, { immediate }) => {
     const userId = await getAuthUserId(ctx);
-    if (userId === null) throw new Error("Not authenticated");
+    if (userId === null) throw new ConvexError("Not authenticated");
     const sub = await ctx.runQuery(internal.billing.getUserSubForAction, {
       userId,
     });
     if (sub === null || !sub.snapSubscriptionId) {
-      throw new Error("No paid subscription to cancel");
+      throw new ConvexError("No paid subscription to cancel");
     }
     // No fixed idempotency key: a stable one would make SNAP replay the
     // first cancel after a cancel → resume → cancel sequence. snapFetch
@@ -337,12 +337,12 @@ export const resume = action({
   returns: v.null(),
   handler: async (ctx) => {
     const userId = await getAuthUserId(ctx);
-    if (userId === null) throw new Error("Not authenticated");
+    if (userId === null) throw new ConvexError("Not authenticated");
     const sub = await ctx.runQuery(internal.billing.getUserSubForAction, {
       userId,
     });
     if (sub === null || !sub.snapSubscriptionId) {
-      throw new Error("No subscription to resume");
+      throw new ConvexError("No subscription to resume");
     }
     await resumeSubscription(sub.snapSubscriptionId);
     await ctx.runMutation(internal.billing.patchCancelIntent, {
@@ -358,12 +358,12 @@ export const openPortal = action({
   returns: v.object({ portalUrl: v.string() }),
   handler: async (ctx, { returnUrl }) => {
     const userId = await getAuthUserId(ctx);
-    if (userId === null) throw new Error("Not authenticated");
+    if (userId === null) throw new ConvexError("Not authenticated");
     const sub = await ctx.runQuery(internal.billing.getUserSubForAction, {
       userId,
     });
     if (sub === null || !sub.snapCustomerId) {
-      throw new Error("Complete a checkout first to enable the customer portal");
+      throw new ConvexError("Complete a checkout first to enable the customer portal");
     }
     const session = await createPortalSession({
       customerId: sub.snapCustomerId,

@@ -1,5 +1,5 @@
 import { getAuthUserId } from "@convex-dev/auth/server";
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import type { Doc } from "./_generated/dataModel";
 import {
   formatBibliographyEntry,
@@ -80,11 +80,11 @@ export const renderForDocument = query({
   returns: v.array(renderedShape),
   handler: async (ctx, { documentId, style }) => {
     const userId = await getAuthUserId(ctx);
-    if (userId === null) throw new Error("Not authenticated");
+    if (userId === null) throw new ConvexError("Not authenticated");
     const doc = await ctx.db.get(documentId);
-    if (doc === null) throw new Error("Document not found");
+    if (doc === null) throw new ConvexError("Document not found");
     if (doc.workspaceId === undefined) {
-      if (doc.userId !== userId) throw new Error("Not authorized");
+      if (doc.userId !== userId) throw new ConvexError("Not authorized");
       // Legacy doc has no workspace scope; no citations possible.
       return [];
     }
@@ -165,11 +165,11 @@ export const audit = query({
   returns: auditShape,
   handler: async (ctx, { documentId }) => {
     const userId = await getAuthUserId(ctx);
-    if (userId === null) throw new Error("Not authenticated");
+    if (userId === null) throw new ConvexError("Not authenticated");
     const doc = await ctx.db.get(documentId);
-    if (doc === null) throw new Error("Document not found");
+    if (doc === null) throw new ConvexError("Document not found");
     if (doc.workspaceId === undefined) {
-      if (doc.userId !== userId) throw new Error("Not authorized");
+      if (doc.userId !== userId) throw new ConvexError("Not authorized");
     } else {
       await requireWorkspaceRoleFor(ctx, doc.workspaceId, userId, "viewer");
     }

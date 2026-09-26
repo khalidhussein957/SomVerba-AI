@@ -1,6 +1,7 @@
 import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
 import { resolveEffectiveWorkspaceRole } from "../workspaces";
+import { ConvexError } from "convex/values";
 
 /**
  * Server-side context injection for AI actions.
@@ -63,12 +64,12 @@ async function authorizeAnchors(
   let doc: Doc<"documents"> | null = null;
   if (opts.documentId !== undefined) {
     doc = await ctx.db.get(opts.documentId);
-    if (doc === null) throw new Error("Not found");
+    if (doc === null) throw new ConvexError("Not found");
     if (workspaceId !== undefined && doc.workspaceId !== workspaceId) {
-      throw new Error("Not found");
+      throw new ConvexError("Not found");
     }
     if (doc.workspaceId === undefined && doc.userId !== userId) {
-      throw new Error("Not found");
+      throw new ConvexError("Not found");
     }
     workspaceId = doc.workspaceId;
   }
@@ -76,7 +77,7 @@ async function authorizeAnchors(
     workspaceId !== undefined &&
     (await resolveEffectiveWorkspaceRole(ctx, workspaceId, userId)) === null
   ) {
-    throw new Error("Not found");
+    throw new ConvexError("Not found");
   }
   return { workspaceId, doc };
 }

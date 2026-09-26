@@ -1,5 +1,5 @@
 import { getAuthUserId } from "@convex-dev/auth/server";
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id, TableNames } from "./_generated/dataModel";
 import {
@@ -201,7 +201,7 @@ export async function requireWorkspaceRole(
   membership: Doc<"workspaceMembers"> | null;
 }> {
   const userId = await getAuthUserId(ctx);
-  if (userId === null) throw new Error("Not authenticated");
+  if (userId === null) throw new ConvexError("Not authenticated");
   return await requireWorkspaceRoleFor(ctx, workspaceId, userId, minimum);
 }
 
@@ -225,9 +225,9 @@ export async function requireWorkspaceRoleFor(
     workspaceId,
     userId,
   );
-  if (effective === null) throw new Error("Not authorized");
+  if (effective === null) throw new ConvexError("Not authorized");
   if (!roleAtLeast(effective.role, minimum)) {
-    throw new Error(`Requires ${minimum} role`);
+    throw new ConvexError(`Requires ${minimum} role`);
   }
   return { userId, role: effective.role, membership: effective.membership };
 }
@@ -279,7 +279,7 @@ export async function ensurePersonalWorkspace(
   await ensureAdminMembership(ctx, workspaceId, userId);
   await backfillLegacyDocumentsIfNeeded(ctx, userId, workspaceId);
   const created = await ctx.db.get(workspaceId);
-  if (created === null) throw new Error("Failed to create workspace");
+  if (created === null) throw new ConvexError("Failed to create workspace");
   return created;
 }
 
@@ -428,7 +428,7 @@ export const ensureMinePersonal = mutation({
   returns: v.id("workspaces"),
   handler: async (ctx) => {
     const userId = await getAuthUserId(ctx);
-    if (userId === null) throw new Error("Not authenticated");
+    if (userId === null) throw new ConvexError("Not authenticated");
     const ws = await ensurePersonalWorkspace(ctx, userId);
     return ws._id;
   },
@@ -471,11 +471,11 @@ export const setMemberRole = mutation({
         )
         .first();
       if (otherAdmin === null) {
-        throw new Error("Cannot remove the last admin from the workspace");
+        throw new ConvexError("Cannot remove the last admin from the workspace");
       }
     }
     const target = await getMembership(ctx, workspaceId, userId);
-    if (target === null) throw new Error("Member not found");
+    if (target === null) throw new ConvexError("Member not found");
     await ctx.db.patch(target._id, { role });
     return null;
   },
@@ -488,11 +488,11 @@ export const createWorkspace = mutation({
   returns: v.id("workspaces"),
   handler: async (ctx, { name }) => {
     const userId = await getAuthUserId(ctx);
-    if (userId === null) throw new Error("Not authenticated");
+    if (userId === null) throw new ConvexError("Not authenticated");
     const trimmed = name.trim();
-    if (trimmed.length === 0) throw new Error("Workspace name required");
+    if (trimmed.length === 0) throw new ConvexError("Workspace name required");
     if (trimmed.length > 80) {
-      throw new Error("Workspace name too long (max 80 chars)");
+      throw new ConvexError("Workspace name too long (max 80 chars)");
     }
     const workspaceId = await ctx.db.insert("workspaces", {
       name: trimmed,
@@ -536,7 +536,7 @@ export const inviteByEmail = mutation({
     );
     const normalized = email.trim().toLowerCase();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalized)) {
-      throw new Error("Enter a valid email address.");
+      throw new ConvexError("Enter a valid email address.");
     }
     const target = await ctx.db
       .query("users")
@@ -615,7 +615,7 @@ export const removeMember = mutation({
       "admin",
     );
     const target = await getMembership(ctx, workspaceId, userId);
-    if (target === null) throw new Error("Member not found");
+    if (target === null) throw new ConvexError("Member not found");
     // Same last-admin guard as setMemberRole: refuse to remove the
     // only admin. Prevents accidental lockout.
     if (target.role === "admin") {
@@ -630,7 +630,7 @@ export const removeMember = mutation({
         )
         .first();
       if (otherAdmin === null) {
-        throw new Error("Cannot remove the last admin from the workspace");
+        throw new ConvexError("Cannot remove the last admin from the workspace");
       }
     }
     // Allowed to remove yourself unless you're the last admin.
@@ -653,9 +653,9 @@ export const deleteWorkspace = mutation({
   handler: async (ctx, { workspaceId }) => {
     await requireWorkspaceRole(ctx, workspaceId, "admin");
     const ws = await ctx.db.get(workspaceId);
-    if (ws === null) throw new Error("Workspace not found");
+    if (ws === null) throw new ConvexError("Workspace not found");
     if (ws.personal) {
-      throw new Error("Personal workspaces can't be deleted");
+      throw new ConvexError("Personal workspaces can't be deleted");
     }
     const sub = await ctx.db
       .query("workspaceSubscriptions")
@@ -666,7 +666,7 @@ export const deleteWorkspace = mutation({
       sub.status !== "canceled" &&
       sub.status !== "incomplete_expired"
     ) {
-      throw new Error(
+      throw new ConvexError(
         "Cancel the workspace subscription first — deleting the workspace would leave it billing.",
       );
     }
@@ -901,7 +901,7 @@ export const updateSystemPrompt = mutation({
     await requireWorkspaceRole(ctx, workspaceId, "admin");
     const trimmed = systemPrompt.trim();
     if (trimmed.length > WORKSPACE_SYSTEM_PROMPT_MAX) {
-      throw new Error(
+      throw new ConvexError(
         `System prompt too long (${WORKSPACE_SYSTEM_PROMPT_MAX} chars max)`,
       );
     }

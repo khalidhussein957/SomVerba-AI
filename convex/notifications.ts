@@ -1,5 +1,5 @@
 import { getAuthUserId } from "@convex-dev/auth/server";
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { loadDocumentWithRole } from "./documents";
@@ -160,7 +160,7 @@ export const markRead = mutation({
   returns: v.null(),
   handler: async (ctx, { ids }) => {
     const userId = await getAuthUserId(ctx);
-    if (userId === null) throw new Error("Not authenticated");
+    if (userId === null) throw new ConvexError("Not authenticated");
     const now = Date.now();
     for (const id of ids) {
       const row = await ctx.db.get(id);

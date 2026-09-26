@@ -1,5 +1,5 @@
 import { getAuthUserId } from "@convex-dev/auth/server";
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import { mutation, query } from "./_generated/server";
 import { loadDocumentWithRole } from "./documents";
@@ -113,7 +113,7 @@ export const addReply = mutation({
   returns: v.null(),
   handler: async (ctx, { threadRowId, body }) => {
     const thread = await ctx.db.get(threadRowId);
-    if (thread === null) throw new Error("Thread not found");
+    if (thread === null) throw new ConvexError("Thread not found");
     const doc = await loadDocumentWithRole(ctx, thread.documentId, "editor");
     const userId = await requireUserId(ctx);
     await ctx.db.patch(threadRowId, {
@@ -156,7 +156,7 @@ export const assignThread = mutation({
   returns: v.null(),
   handler: async (ctx, { threadRowId, assigneeId }) => {
     const thread = await ctx.db.get(threadRowId);
-    if (thread === null) throw new Error("Thread not found");
+    if (thread === null) throw new ConvexError("Thread not found");
     const doc = await loadDocumentWithRole(ctx, thread.documentId, "editor");
     const userId = await requireUserId(ctx);
     if (assigneeId !== null) {
@@ -169,7 +169,7 @@ export const assignThread = mutation({
               assigneeId,
             )) !== null;
       if (!hasAccess) {
-        throw new Error("Assignee doesn't have access to this document");
+        throw new ConvexError("Assignee doesn't have access to this document");
       }
     }
     await ctx.db.patch(threadRowId, {
@@ -195,7 +195,7 @@ export const resolveThread = mutation({
   returns: v.null(),
   handler: async (ctx, { threadRowId }) => {
     const thread = await ctx.db.get(threadRowId);
-    if (thread === null) throw new Error("Thread not found");
+    if (thread === null) throw new ConvexError("Thread not found");
     await loadDocumentWithRole(ctx, thread.documentId, "editor");
     const userId = await requireUserId(ctx);
     await ctx.db.patch(threadRowId, {
@@ -211,7 +211,7 @@ export const reopenThread = mutation({
   returns: v.null(),
   handler: async (ctx, { threadRowId }) => {
     const thread = await ctx.db.get(threadRowId);
-    if (thread === null) throw new Error("Thread not found");
+    if (thread === null) throw new ConvexError("Thread not found");
     await loadDocumentWithRole(ctx, thread.documentId, "editor");
     await ctx.db.patch(threadRowId, {
       resolvedAt: undefined,
@@ -226,7 +226,7 @@ export const deleteThread = mutation({
   returns: v.null(),
   handler: async (ctx, { threadRowId }) => {
     const thread = await ctx.db.get(threadRowId);
-    if (thread === null) throw new Error("Thread not found");
+    if (thread === null) throw new ConvexError("Thread not found");
     await loadDocumentWithRole(ctx, thread.documentId, "editor");
     await ctx.db.delete(threadRowId);
     return null;
@@ -237,7 +237,7 @@ async function requireUserId(
   ctx: import("./_generated/server").MutationCtx,
 ): Promise<Id<"users">> {
   const userId = await getAuthUserId(ctx);
-  if (userId === null) throw new Error("Not authenticated");
+  if (userId === null) throw new ConvexError("Not authenticated");
   return userId;
 }
 

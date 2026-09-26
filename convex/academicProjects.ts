@@ -1,5 +1,5 @@
 import { getAuthUserId } from "@convex-dev/auth/server";
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internal } from "./_generated/api";
 import {
@@ -85,7 +85,7 @@ async function requireProjectAccess(
   minimum: "viewer" | "editor" | "admin",
 ): Promise<{ project: Doc<"academicProjects">; userId: Id<"users"> }> {
   const project = await ctx.db.get(projectId);
-  if (project === null) throw new Error("Project not found");
+  if (project === null) throw new ConvexError("Project not found");
   const { userId } = await requireWorkspaceRole(
     ctx,
     project.workspaceId,
