@@ -27,6 +27,7 @@ export type EditorRightTab =
   | "insights"
   | "comments"
   | "claims"
+  | "ai-check"
   | "references"
   | "research"
   | "review";

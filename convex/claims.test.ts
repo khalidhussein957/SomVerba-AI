@@ -221,6 +221,60 @@ describe("detect claims (AI)", () => {
   });
 });
 
+describe("AI check", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  });
+
+  test("flags passages found in the text, drops invented ones; paid plans only", async () => {
+    vi.stubEnv("GEMINI_API_KEY", "test-key");
+    const reply = {
+      passages: [
+        { text: "In today's world, technology is everywhere.", reason: "Generic opener." },
+        { text: "Moreover, it changes everything.", reason: "Invented: not in the text." },
+      ],
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json({
+          candidates: [
+            { content: { role: "model", parts: [{ text: JSON.stringify(reply) }] }, finishReason: "STOP" },
+          ],
+          usageMetadata: { promptTokenCount: 50, candidatesTokenCount: 20 },
+        }),
+      ),
+    );
+    const t = setupTest();
+    const a = await docOwnedBy(t, "alice@example.com");
+    const asAlice = t.withIdentity({ subject: a.userId, issuer: "test" });
+    const args = {
+      documentId: a.documentId,
+      text: "In today's world, technology is everywhere. We met on Monday.",
+    };
+
+    // Charged as "ask", which the Free plan doesn't include.
+    await expect(asAlice.action(api.ai.aiCheck.checkPassages, args)).rejects.toThrow(
+      /isn't on your Free plan/,
+    );
+
+    await t.run((ctx) =>
+      ctx.db.insert("userSubscriptions", { userId: a.userId, planKey: "pro", since: 0 }),
+    );
+    expect(await asAlice.action(api.ai.aiCheck.checkPassages, args)).toEqual([
+      { text: "In today's world, technology is everywhere.", reason: "Generic opener." },
+    ]);
+
+    // Someone else's document is off limits.
+    const b = await docOwnedBy(t, "bob@example.com");
+    const asBob = t.withIdentity({ subject: b.userId, issuer: "test" });
+    await expect(asBob.action(api.ai.aiCheck.checkPassages, args)).rejects.toThrow(
+      /Not found/,
+    );
+  });
+});
+
 describe("orphan claim sweep", () => {
   test("deletes old claims whose mark left the doc; keeps the rest", async () => {
     const t = setupTest();
