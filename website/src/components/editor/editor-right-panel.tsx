@@ -30,6 +30,8 @@ import {
   ScanSearch,
   Search,
   Sparkles,
+  ThumbsDown,
+  ThumbsUp,
   Type,
   UserRound,
   Wand2,
@@ -90,6 +92,8 @@ export type ActiveSuggestion = {
   rewritten: string;
   from: number;
   to: number;
+  /** Set once the stream is done; feedback is keyed on it. */
+  requestId?: string;
 };
 
 // Single source of truth lives in stores/ui.ts so the persisted
@@ -128,6 +132,7 @@ type Props = {
   activeSuggestion: ActiveSuggestion | null;
   onAcceptSuggestion: () => void;
   onRejectSuggestion: () => void;
+  onRateSuggestion: (rating: "up" | "down") => void;
 
   // History tab
   versions: VersionSummary[] | undefined;
@@ -324,6 +329,7 @@ export function EditorRightPanel(props: Props) {
     activeSuggestion,
     onAcceptSuggestion,
     onRejectSuggestion,
+    onRateSuggestion,
     versions,
     onSaveVersion,
     onRestoreVersion,
@@ -424,6 +430,7 @@ export function EditorRightPanel(props: Props) {
               active={activeSuggestion}
               onAccept={onAcceptSuggestion}
               onReject={onRejectSuggestion}
+              onRate={onRateSuggestion}
             />
           )}
           {activeTab === "history" && (
@@ -1794,6 +1801,7 @@ function AiTab({
   active,
   onAccept,
   onReject,
+  onRate,
 }: {
   hasSelection: boolean;
   loading: RewriteIntent | null;
@@ -1803,7 +1811,12 @@ function AiTab({
   active: ActiveSuggestion | null;
   onAccept: () => void;
   onReject: () => void;
+  onRate: (rating: "up" | "down") => void;
 }) {
+  // Which thumb was pressed for the current suggestion; resets when a
+  // new request arrives.
+  const [rated, setRated] = useState<{ id: string; rating: "up" | "down" }>();
+  const rating = rated?.id === active?.requestId ? rated?.rating : undefined;
   return (
     <div className="grid gap-4 p-4">
       <div>
@@ -1918,6 +1931,29 @@ function AiTab({
             <Button size="sm" variant="outline" onClick={onReject}>
               <X className="size-3.5" /> Reject
             </Button>
+            {active.requestId && (
+              <div className="ms-auto flex gap-1">
+                {(["up", "down"] as const).map((r) => {
+                  const Icon = r === "up" ? ThumbsUp : ThumbsDown;
+                  return (
+                    <Button
+                      key={r}
+                      size="icon-sm"
+                      variant="ghost"
+                      aria-label={r === "up" ? "Good suggestion" : "Bad suggestion"}
+                      aria-pressed={rating === r}
+                      className={rating === r ? "text-primary" : undefined}
+                      onClick={() => {
+                        setRated({ id: active.requestId!, rating: r });
+                        onRate(r);
+                      }}
+                    >
+                      <Icon className="size-3.5" />
+                    </Button>
+                  );
+                })}
+              </div>
+            )}
           </div>
         </div>
       )}

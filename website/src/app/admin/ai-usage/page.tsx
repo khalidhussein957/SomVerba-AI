@@ -19,6 +19,7 @@ function formatCost(microUsd: number | undefined): string {
 export default function AdminAiUsagePage() {
   const stats = useQuery(api.admin.getDashboardStats);
   const errors = useQuery(api.admin.recentAiErrors, { limit: 50 });
+  const feedback = useQuery(api.admin.aiFeedbackSummary);
   const workspaces = useQuery(api.admin.listWorkspacesWithPrompts);
   const workspacesWithPrompts =
     workspaces?.filter((w) => w.systemPrompt) ?? [];
@@ -75,6 +76,65 @@ export default function AdminAiUsagePage() {
             </p>
           </div>
         ))}
+      </div>
+
+      <div>
+        <div className="mb-3 flex items-center justify-between">
+          <h2 className="text-lg font-semibold">Suggestion feedback</h2>
+          <span className="text-xs text-muted-foreground">
+            Last 30 days, per model and prompt
+          </span>
+        </div>
+        {feedback === undefined ? (
+          <div className="flex items-center gap-2 text-sm text-muted-foreground">
+            <Loader2 className="size-4 animate-spin" /> Loading…
+          </div>
+        ) : feedback.length === 0 ? (
+          <p className="rounded-xl border border-border bg-card p-4 text-sm text-muted-foreground">
+            No AI requests yet.
+          </p>
+        ) : (
+          <div className="overflow-x-auto rounded-xl border border-border bg-card">
+            <table className="w-full text-xs">
+              <thead className="bg-muted/50 text-left text-muted-foreground">
+                <tr>
+                  {["Model", "Prompt", "Requests", "Accepted", "👍 / 👎"].map(
+                    (h) => (
+                      <th key={h} className="px-3 py-2 font-semibold">
+                        {h}
+                      </th>
+                    ),
+                  )}
+                </tr>
+              </thead>
+              <tbody>
+                {feedback.map((f) => {
+                  const decided = f.accepted + f.rejected;
+                  return (
+                    <tr
+                      key={`${f.model}|${f.promptId}`}
+                      className="border-t border-border"
+                    >
+                      <td className="px-3 py-2 font-mono">{f.model}</td>
+                      <td className="px-3 py-2 font-mono text-muted-foreground">
+                        {f.promptId ?? "—"}
+                      </td>
+                      <td className="px-3 py-2">{f.requests}</td>
+                      <td className="px-3 py-2">
+                        {decided === 0
+                          ? "—"
+                          : `${Math.round((f.accepted / decided) * 100)}% (${f.accepted}/${decided})`}
+                      </td>
+                      <td className="px-3 py-2">
+                        {f.up} / {f.down}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
 
       <div>

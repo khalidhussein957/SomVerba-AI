@@ -9,6 +9,7 @@ export type SsePayload = {
   done?: boolean;
   error?: string;
   model?: string;
+  requestId?: string;
   inputTokens?: number;
   outputTokens?: number;
   latencyMs?: number;

@@ -322,3 +322,46 @@ describe("streaming fallback", () => {
     expect(classifyProviderError(err)).toBe("timeout");
   });
 });
+
+describe("suggestion feedback", () => {
+  test("the requester can record outcome + rating; others can't", async () => {
+    vi.stubEnv("OPENROUTER_API_KEY", "test-key");
+    vi.stubGlobal("fetch", vi.fn(async () => sseReply()));
+    const t = setupTest();
+    const alice = await newUser(t, "alice@example.com");
+    const bob = await newUser(t, "bob@example.com");
+
+    const body = await (
+      await alice.as.fetch("/ai/rewrite/stream", rewrite({}))
+    ).text();
+    const done = body
+      .split("\n\n")
+      .filter(Boolean)
+      .map((f) => JSON.parse(f.replace(/^data: /, "")))
+      .find((f) => f.done);
+    expect(typeof done.requestId).toBe("string");
+
+    await alice.as.mutation(api.ai.feedback.record, {
+      requestId: done.requestId,
+      outcome: "accepted",
+    });
+    await alice.as.mutation(api.ai.feedback.record, {
+      requestId: done.requestId,
+      rating: "up",
+    });
+    const row = await t.run(async (ctx) =>
+      ctx.db
+        .query("aiRequests")
+        .withIndex("by_request", (q) => q.eq("requestId", done.requestId))
+        .first(),
+    );
+    expect(row).toMatchObject({ outcome: "accepted", rating: "up" });
+
+    await expect(
+      bob.as.mutation(api.ai.feedback.record, {
+        requestId: done.requestId,
+        rating: "down",
+      }),
+    ).rejects.toThrow(/Request not found/);
+  });
+});
