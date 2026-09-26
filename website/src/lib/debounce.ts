@@ -6,6 +6,7 @@ import { useEffect, useMemo, useRef } from "react";
  *   - `call(args)`: schedule/reset the timer with the given args
  *   - `flush()`  : if a call is pending, run it now (and clear the timer)
  *   - `cancel()` : if a call is pending, drop it
+ *   - `pending()`: whether a call is scheduled
  *
  * Both flush and cancel let callers (e.g. the editor's restore flow)
  * ensure a pending save has landed — or been thrown away — before
@@ -15,6 +16,7 @@ export type DebouncedCallable<Args extends unknown[]> = {
   (...args: Args): void;
   flush: () => void;
   cancel: () => void;
+  pending: () => boolean;
 };
 
 export function useDebouncedCallback<Args extends unknown[]>(
@@ -70,6 +72,7 @@ export function useDebouncedCallback<Args extends unknown[]>(
       }
       pendingArgsRef.current = null;
     };
+    debounced.pending = () => pendingArgsRef.current !== null;
     return debounced;
   }, [waitMs]);
 }
