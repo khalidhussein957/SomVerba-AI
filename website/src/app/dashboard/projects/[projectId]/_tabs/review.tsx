@@ -7,7 +7,7 @@ import { ClipboardCheck, Loader2, Sparkles, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { cn } from "@/lib/utils";
+import { cn, errorMessage } from "@/lib/utils";
 
 /**
  * Review tab. One button to trigger a review, latest report at the
@@ -30,7 +30,7 @@ export function ReviewTab({
       await generate({ projectId });
       toast.success("Review generated.");
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Review failed.");
+      toast.error(errorMessage(err, "Review failed."));
     } finally {
       setGenerating(false);
     }

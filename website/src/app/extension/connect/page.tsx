@@ -8,6 +8,7 @@ import { useSearchParams } from "next/navigation";
 import { useCallback, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { errorMessage } from "@/lib/utils";
 
 type ChromeRuntime = {
   sendMessage?: (
@@ -77,7 +78,7 @@ export default function ExtensionConnectPage() {
       setState({ kind: "copy-only", token });
     } catch (err) {
       toast.error(
-        err instanceof Error ? err.message : "Could not create token.",
+        errorMessage(err, "Could not create token."),
       );
       setState({ kind: "idle" });
     }

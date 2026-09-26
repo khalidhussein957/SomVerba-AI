@@ -19,7 +19,7 @@ import { use, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { cn } from "@/lib/utils";
+import { cn, errorMessage } from "@/lib/utils";
 import { ConfigTab } from "./_tabs/config";
 import { OutlineTab } from "./_tabs/outline";
 import { EvidenceTab } from "./_tabs/evidence";
@@ -71,7 +71,7 @@ export default function ProjectDetailPage({
       await remove({ projectId });
       router.replace("/dashboard/projects");
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Delete failed.");
+      toast.error(errorMessage(err, "Delete failed."));
     }
   };
 
@@ -273,7 +273,7 @@ function OverviewPanel({
       const res = await generateOutline({ projectId: project._id });
       toast.success(`Generated ${res.sectionCount} sections.`);
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Generation failed.");
+      toast.error(errorMessage(err, "Generation failed."));
     } finally {
       setOutlining(false);
     }

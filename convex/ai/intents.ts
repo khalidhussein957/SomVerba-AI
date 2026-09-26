@@ -1,4 +1,4 @@
-import { v } from "convex/values";
+import { type Infer, v } from "convex/values";
 
 /**
  * Single source of truth for the union of AI intents accepted by the
@@ -50,3 +50,5 @@ export const intentLiteral = v.union(
   rewriteIntentLiteral,
   v.literal("chat"),
 );
+
+export type Intent = Infer<typeof intentLiteral>;

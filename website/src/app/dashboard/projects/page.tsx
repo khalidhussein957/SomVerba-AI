@@ -17,7 +17,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useUIStore } from "@/stores/ui";
-import { cn } from "@/lib/utils";
+import { cn, errorMessage } from "@/lib/utils";
 
 export default function ProjectsPage() {
   const activeWorkspaceId = useUIStore((s) => s.activeWorkspaceId);
@@ -59,7 +59,7 @@ export default function ProjectsPage() {
       setNewName("");
       router.push(`/dashboard/projects/${id}`);
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Create failed.");
+      toast.error(errorMessage(err, "Create failed."));
     } finally {
       setCreating(false);
     }
@@ -193,7 +193,7 @@ export default function ProjectsPage() {
                           );
                         } catch (err) {
                           toast.error(
-                            err instanceof Error ? err.message : "Failed.",
+                            errorMessage(err, "Failed."),
                           );
                         }
                       }}
@@ -215,7 +215,7 @@ export default function ProjectsPage() {
                           router.push(`/dashboard/projects/${newId}`);
                         } catch (err) {
                           toast.error(
-                            err instanceof Error ? err.message : "Failed.",
+                            errorMessage(err, "Failed."),
                           );
                         }
                       }}

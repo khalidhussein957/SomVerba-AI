@@ -10,6 +10,7 @@ import { toast } from "sonner";
 import { UsageCard } from "@/components/dashboard/usage-card";
 import { Button } from "@/components/ui/button";
 import { useUIStore } from "@/stores/ui";
+import { errorMessage } from "@/lib/utils";
 
 export default function DashboardPage() {
   const router = useRouter();
@@ -45,7 +46,7 @@ export default function DashboardPage() {
       );
       router.push(`/dashboard/documents/${id}`);
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Could not create.");
+      toast.error(errorMessage(err, "Could not create."));
       setCreating(false);
     }
   };

@@ -86,7 +86,7 @@ import {
   DropdownMenuShortcut,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { cn } from "@/lib/utils";
+import { cn, errorMessage } from "@/lib/utils";
 import { useUIStore, type StyleOverride } from "@/stores/ui";
 
 /**
@@ -2493,7 +2493,7 @@ function AddCommentTile({
         }).catch((err) => {
           // Roll back the mark if the server rejects the thread.
           editor.chain().focus().unsetComment(threadId).run();
-          toast.error(err instanceof Error ? err.message : "Comment failed.");
+          toast.error(errorMessage(err, "Comment failed."));
         });
         toast.success("Comment added.");
       }}
@@ -2553,7 +2553,7 @@ function CitationImportTile({
             );
           } catch (err) {
             toast.error(
-              err instanceof Error ? err.message : "Import failed.",
+              errorMessage(err, "Import failed."),
               { id: t },
             );
           }

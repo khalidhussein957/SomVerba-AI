@@ -16,6 +16,7 @@ import {
   verifyEmailSchema,
   type VerifyEmailValues,
 } from "@/validations/auth";
+import { errorMessage } from "@/lib/utils";
 
 export function VerifyEmailForm() {
   const router = useRouter();
@@ -51,7 +52,7 @@ export function VerifyEmailForm() {
     } catch (err) {
       console.error("verify email error:", err);
       const raw =
-        err instanceof Error ? err.message : "Unknown error, please try again.";
+        errorMessage(err, "Unknown error, please try again.");
       const lower = raw.toLowerCase();
       if (lower.includes("invalid") || lower.includes("code")) {
         toast.error(

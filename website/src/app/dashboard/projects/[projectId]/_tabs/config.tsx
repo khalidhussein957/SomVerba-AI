@@ -9,6 +9,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { errorMessage } from "@/lib/utils";
 
 type AcademicLevel =
   | "high-school"
@@ -57,7 +58,7 @@ export function ConfigTab({ project }: { project: Project }) {
           await update({ projectId: project._id, patch });
           toast.success("Saved.");
         } catch (err) {
-          toast.error(err instanceof Error ? err.message : "Save failed.");
+          toast.error(errorMessage(err, "Save failed."));
         }
       }}
     />

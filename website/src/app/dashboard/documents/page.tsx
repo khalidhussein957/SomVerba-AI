@@ -9,6 +9,7 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { useUIStore } from "@/stores/ui";
+import { errorMessage } from "@/lib/utils";
 
 export default function DocumentsPage() {
   const router = useRouter();
@@ -25,7 +26,7 @@ export default function DocumentsPage() {
       );
       router.push(`/dashboard/documents/${id}`);
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Could not create.");
+      toast.error(errorMessage(err, "Could not create."));
       setCreating(false);
     }
   };

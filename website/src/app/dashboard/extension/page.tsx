@@ -7,6 +7,7 @@ import Link from "next/link";
 import { useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { errorMessage } from "@/lib/utils";
 
 export default function ExtensionPage() {
   const revokeAll = useMutation(api.extension.revokeAllForCurrentUser);
@@ -22,7 +23,7 @@ export default function ExtensionPage() {
           : "No active sessions to revoke.",
       );
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Failed.");
+      toast.error(errorMessage(err, "Failed."));
     } finally {
       setRevoking(false);
     }
