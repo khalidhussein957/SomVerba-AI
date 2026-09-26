@@ -11,6 +11,8 @@ const rateLimiterModules = import.meta.glob(
   "../node_modules/@convex-dev/rate-limiter/src/component/**/*.ts",
 );
 
+const firstPage = { numItems: 10, cursor: null };
+
 function setupTest() {
   const t = convexTest(schema, appModules);
   t.registerComponent("rateLimiter", rateLimiterSchema, rateLimiterModules);
@@ -26,19 +28,22 @@ describe("chat conversations", () => {
     );
     const asAlice = t.withIdentity({ subject: alice, issuer: "test" });
     const id = await asAlice.mutation(api.chat.createConversation, {});
-    let list = await asAlice.query(api.chat.listConversations, {});
+    const listAll = async () =>
+      (await asAlice.query(api.chat.listConversations, { paginationOpts: firstPage }))
+        .page;
+    let list = await listAll();
     expect(list).toHaveLength(1);
     expect(list[0].title).toBe("New chat");
     await asAlice.mutation(api.chat.renameConversation, {
       conversationId: id,
       title: "About novellas",
     });
-    list = await asAlice.query(api.chat.listConversations, {});
+    list = await listAll();
     expect(list[0].title).toBe("About novellas");
     await asAlice.mutation(api.chat.deleteConversation, {
       conversationId: id,
     });
-    list = await asAlice.query(api.chat.listConversations, {});
+    list = await listAll();
     expect(list).toHaveLength(0);
   });
 
@@ -54,7 +59,10 @@ describe("chat conversations", () => {
     const asBob = t.withIdentity({ subject: bob, issuer: "test" });
     const id = await asAlice.mutation(api.chat.createConversation, {});
     await expect(
-      asBob.query(api.chat.listMessages, { conversationId: id }),
+      asBob.query(api.chat.listMessages, {
+        conversationId: id,
+        paginationOpts: firstPage,
+      }),
     ).rejects.toThrow(/authorized/);
     await expect(
       asBob.mutation(api.chat.deleteConversation, { conversationId: id }),
@@ -86,10 +94,12 @@ describe("chat conversations", () => {
         content: "hello",
       });
     });
-    let messages = await asAlice.query(api.chat.listMessages, {
+    // Newest first: the chat pane reverses for display.
+    const messages = await asAlice.query(api.chat.listMessages, {
       conversationId,
+      paginationOpts: firstPage,
     });
-    expect(messages).toHaveLength(2);
+    expect(messages.page.map((m) => m.content)).toEqual(["hello", "hi"]);
     await asAlice.mutation(api.chat.deleteConversation, {
       conversationId,
     });
@@ -97,6 +107,33 @@ describe("chat conversations", () => {
       ctx.db.query("chatMessages").collect(),
     );
     expect(remaining).toHaveLength(0);
+  });
+
+  test("listConversations pages newest first with a continuation cursor", async () => {
+    const t = setupTest();
+    const alice = await t.run(async (ctx) =>
+      ctx.db.insert("users", { email: "alice-page@example.com" }),
+    );
+    const asAlice = t.withIdentity({ subject: alice, issuer: "test" });
+    await t.run(async (ctx) => {
+      for (let i = 0; i < 5; i++) {
+        await ctx.db.insert("conversations", {
+          userId: alice,
+          title: `c${i}`,
+          updatedAt: i,
+        });
+      }
+    });
+    const first = await asAlice.query(api.chat.listConversations, {
+      paginationOpts: { numItems: 3, cursor: null },
+    });
+    expect(first.page.map((c) => c.title)).toEqual(["c4", "c3", "c2"]);
+    expect(first.isDone).toBe(false);
+    const second = await asAlice.query(api.chat.listConversations, {
+      paginationOpts: { numItems: 3, cursor: first.continueCursor },
+    });
+    expect(second.page.map((c) => c.title)).toEqual(["c1", "c0"]);
+    expect(second.isDone).toBe(true);
   });
 });
 
