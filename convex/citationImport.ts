@@ -1,4 +1,4 @@
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import { mutation } from "./_generated/server";
 import { requireWorkspaceRole } from "./workspaces";
 
@@ -45,7 +45,7 @@ export const importRefs = mutation({
   handler: async (ctx, { workspaceId, text }) => {
     const { userId } = await requireWorkspaceRole(ctx, workspaceId, "editor");
     if (text.length > 500_000) {
-      throw new Error("Import payload too large (500 KB max).");
+      throw new ConvexError("Import payload too large (500 KB max).");
     }
 
     const format = detectFormat(text);

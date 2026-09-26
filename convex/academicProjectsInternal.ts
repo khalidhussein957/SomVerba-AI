@@ -1,4 +1,4 @@
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import type { Doc } from "./_generated/dataModel";
 import { internalMutation, internalQuery } from "./_generated/server";
 import {
@@ -264,7 +264,7 @@ export const setSectionDraft = internalMutation({
   returns: v.null(),
   handler: async (ctx, { sectionId, text }) => {
     const section = await ctx.db.get(sectionId);
-    if (section === null) throw new Error("Section not found");
+    if (section === null) throw new ConvexError("Section not found");
     await ctx.db.patch(sectionId, {
       generatedText: text,
       status: "drafted",
@@ -293,7 +293,7 @@ export const saveEvidence = internalMutation({
   returns: v.id("claimEvidence"),
   handler: async (ctx, args) => {
     const project = await ctx.db.get(args.projectId);
-    if (project === null) throw new Error("Project not found");
+    if (project === null) throw new ConvexError("Project not found");
     return await ctx.db.insert("claimEvidence", {
       projectId: args.projectId,
       workspaceId: project.workspaceId,
@@ -325,7 +325,7 @@ export const saveReview = internalMutation({
   returns: v.id("projectReviews"),
   handler: async (ctx, args) => {
     const project = await ctx.db.get(args.projectId);
-    if (project === null) throw new Error("Project not found");
+    if (project === null) throw new ConvexError("Project not found");
     return await ctx.db.insert("projectReviews", {
       projectId: args.projectId,
       workspaceId: project.workspaceId,

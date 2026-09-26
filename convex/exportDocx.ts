@@ -1,6 +1,6 @@
 "use node";
 
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import {
   AlignmentType,
   Bookmark,
@@ -87,7 +87,7 @@ export const run = action({
       title: string;
       contentJson: string;
     } | null = await ctx.runQuery(api.documents.get, { id: documentId });
-    if (doc === null) throw new Error("Document not found");
+    if (doc === null) throw new ConvexError("Document not found");
     let json: PMNode;
     try {
       json = JSON.parse(doc.contentJson) as PMNode;
@@ -128,7 +128,7 @@ export const run = action({
 
     const buffer = await Packer.toBuffer(dx);
     if (buffer.byteLength > MAX_DOCX_BYTES) {
-      throw new Error(
+      throw new ConvexError(
         `Exported DOCX is ${(buffer.byteLength / 1024 / 1024).toFixed(1)} MB, above the ${(MAX_DOCX_BYTES / 1024 / 1024).toFixed(0)} MB inline limit. Split the document or use the storage-based export (coming soon).`,
       );
     }

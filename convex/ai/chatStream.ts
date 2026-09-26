@@ -4,7 +4,7 @@ import type { Id } from "../_generated/dataModel";
 import { httpAction } from "../_generated/server";
 import {
   AiRunError,
-  corsHeaders,
+  CORS_HEADERS,
   jsonError,
   startAiRun,
   streamAiRun,
@@ -23,7 +23,7 @@ import { type ChatMessage, streamChat } from "./providerStreams";
  */
 export const chatStream = httpAction(async (ctx, request) => {
   if (request.method === "OPTIONS") {
-    return new Response(null, { status: 204, headers: corsHeaders() });
+    return new Response(null, { status: 204, headers: CORS_HEADERS });
   }
   const userId = await getAuthUserId(ctx);
   if (userId === null) return jsonError(401, "Not authenticated");

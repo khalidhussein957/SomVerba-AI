@@ -9,9 +9,7 @@
  * those SDKs.
  *
  * This module implements the same streaming logic via plain `fetch`
- * against each provider's public REST API. Same async-iterable +
- * finalize shape as `providers.generateTextStream` so the httpAction
- * handlers don't have to change beyond swapping the import.
+ * against each provider's public REST API.
  *
  * Also the single home of the provider routing helpers
  * (`providerForModel`, `requireKey`, Gemini generation config) — the

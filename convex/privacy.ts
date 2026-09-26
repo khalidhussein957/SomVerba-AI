@@ -1,5 +1,5 @@
 import { getAuthUserId } from "@convex-dev/auth/server";
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Id, TableNames } from "./_generated/dataModel";
 import {
@@ -228,14 +228,14 @@ export const deleteMyAccount = mutation({
   returns: v.null(),
   handler: async (ctx, { emailConfirmation }) => {
     const userId = await getAuthUserId(ctx);
-    if (userId === null) throw new Error("Not authenticated");
+    if (userId === null) throw new ConvexError("Not authenticated");
     const user = await ctx.db.get(userId);
-    if (user === null) throw new Error("User not found");
+    if (user === null) throw new ConvexError("User not found");
     if (
       !user.email ||
       user.email.trim().toLowerCase() !== emailConfirmation.trim().toLowerCase()
     ) {
-      throw new Error("Email confirmation does not match your account email");
+      throw new ConvexError("Email confirmation does not match your account email");
     }
 
     const sub = await ctx.db
@@ -247,7 +247,7 @@ export const deleteMyAccount = mutation({
       sub.status !== "canceled" &&
       sub.status !== "incomplete_expired"
     ) {
-      throw new Error(
+      throw new ConvexError(
         "Cancel your paid subscription first — deleting your account leaves an orphaned billing customer otherwise.",
       );
     }
@@ -262,7 +262,7 @@ export const deleteMyAccount = mutation({
         (await countOrgAdmins(ctx, m.organizationId, userId)) === 0
       ) {
         const org = await ctx.db.get(m.organizationId);
-        throw new Error(
+        throw new ConvexError(
           `You're the last admin of "${org?.name ?? "an organization"}". Promote another admin or delete the organization first.`,
         );
       }
@@ -283,7 +283,7 @@ export const deleteMyAccount = mutation({
         .first();
       const assignment = link && (await ctx.db.get(link.assignmentId));
       if (!assignment) {
-        throw new Error(
+        throw new ConvexError(
           `You own a shared workspace ("${ws.name}"). Transfer ownership or delete the workspace before deleting your account.`,
         );
       }

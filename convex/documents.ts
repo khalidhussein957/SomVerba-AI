@@ -1,5 +1,5 @@
 import { getAuthUserId } from "@convex-dev/auth/server";
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import {
   mutation,
@@ -42,7 +42,7 @@ const EMPTY_DOC = JSON.stringify({
 
 async function requireUser(ctx: QueryCtx | MutationCtx): Promise<Id<"users">> {
   const userId = await getAuthUserId(ctx);
-  if (userId === null) throw new Error("Not authenticated");
+  if (userId === null) throw new ConvexError("Not authenticated");
   return userId;
 }
 
@@ -57,11 +57,11 @@ export async function loadDocumentWithRole(
   minimum: Role,
 ): Promise<Doc<"documents">> {
   const doc = await ctx.db.get(docId);
-  if (doc === null) throw new Error("Document not found");
+  if (doc === null) throw new ConvexError("Document not found");
   const userId = await requireUser(ctx);
   if (doc.workspaceId === undefined) {
     // Legacy pre-Phase-3 row: fall back to direct-owner check.
-    if (doc.userId !== userId) throw new Error("Not authorized");
+    if (doc.userId !== userId) throw new ConvexError("Not authorized");
     return doc;
   }
   await requireWorkspaceRoleFor(ctx, doc.workspaceId, userId, minimum);

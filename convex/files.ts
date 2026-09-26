@@ -1,5 +1,5 @@
 import { getAuthUserId } from "@convex-dev/auth/server";
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internal } from "./_generated/api";
 import {
@@ -125,11 +125,11 @@ export const saveUpload = mutation({
     // budget with 200 concurrent extractions.
     await rateLimiter.limit(ctx, "fileUpload", { key: userId, throws: true });
     const meta = await ctx.db.system.get(args.storageId);
-    if (meta === null) throw new Error("Uploaded file is missing.");
+    if (meta === null) throw new ConvexError("Uploaded file is missing.");
     // A blob another row already owns can't be adopted — and must never
     // reach the delete-on-reject paths below.
     if (await isStorageReferenced(ctx, args.storageId)) {
-      throw new Error("This upload is already registered.");
+      throw new ConvexError("This upload is already registered.");
     }
     // Storage-recorded type wins; the extractor's magic-byte sniff is
     // the final gate either way.
@@ -141,13 +141,13 @@ export const saveUpload = mutation({
       await ctx.storage.delete(args.storageId).catch(() => {
         /* best effort */
       });
-      throw new Error(
+      throw new ConvexError(
         `Unsupported file type: ${contentType}. Only PDF and DOCX are allowed.`,
       );
     }
     if (size > MAX_FILE_SIZE_BYTES) {
       await ctx.storage.delete(args.storageId).catch(() => {});
-      throw new Error(
+      throw new ConvexError(
         `File too large: ${size} bytes (limit: ${MAX_FILE_SIZE_BYTES} bytes).`,
       );
     }
@@ -250,10 +250,10 @@ export const retryProcessing = mutation({
   returns: v.null(),
   handler: async (ctx, { fileId }) => {
     const file = await ctx.db.get(fileId);
-    if (file === null) throw new Error("File not found");
+    if (file === null) throw new ConvexError("File not found");
     await requireWorkspaceRole(ctx, file.workspaceId, "editor");
     if (file.processingStatus === "processing") {
-      throw new Error(
+      throw new ConvexError(
         "Already processing. Wait for the current run to finish before retrying.",
       );
     }
@@ -286,7 +286,7 @@ export const remove = mutation({
   returns: v.null(),
   handler: async (ctx, { fileId }) => {
     const file = await ctx.db.get(fileId);
-    if (file === null) throw new Error("File not found");
+    if (file === null) throw new ConvexError("File not found");
     await requireWorkspaceRole(ctx, file.workspaceId, "editor");
     await ctx.db.delete(file._id);
     // Derived rows (chunks, sources + their claimEvidence): one bounded

@@ -6,9 +6,8 @@ import OpenAI from "openai";
 import {
   classifyProviderError,
   friendlyErrorMessage,
-  type ProviderFailureKind,
 } from "./providerErrors";
-import type { FallbackAttempt } from "./pipeline";
+import type { AiRun, FallbackAttempt } from "./pipeline";
 import {
   geminiGenerationConfig,
   geminiOutputTokens,
@@ -106,8 +105,6 @@ function safeProviderForModel(model: string): Provider | null {
   }
 }
 
-export type { ChatMessage, FallbackAttempt };
-
 /**
  * Same signature as generateText but transparently falls through to
  * other providers on failure. `attempts` is populated with each failed
@@ -157,12 +154,48 @@ export async function generateTextWithFallback(args: {
     // chain attached for the caller to log.
     const wrapper = new Error(friendlyErrorMessage(kind)) as Error & {
       attempts: FallbackAttempt[];
-      kind: ProviderFailureKind;
     };
     wrapper.attempts = attempts;
-    wrapper.kind = kind;
     throw wrapper;
   }
+}
+
+/**
+ * Run a pipeline request through the fallback chain, then `finish`
+ * (parse + save). Provider failure or a failed finish (unparseable
+ * output, save error) refunds the slot — the user got nothing. Logged
+ * as a success only once `finish` returned. Lives here, not in
+ * pipeline.ts, because the provider SDKs need the Node runtime.
+ */
+export async function generateAndFinish<T = string>(
+  run: AiRun,
+  req: {
+    system: string;
+    prompt?: string;
+    messages?: ChatMessage[];
+    maxTokens: number;
+  },
+  finish: (text: string) => Promise<T> = async (text) => text as T,
+): Promise<{ value: T; result: GenerateResult; latencyMs: number }> {
+  let result;
+  try {
+    result = await generateTextWithFallback({
+      ...req,
+      system: run.preamble + req.system,
+      model: run.model,
+      planKey: run.planKey,
+    });
+  } catch (err) {
+    throw await run.fail(err);
+  }
+  let value: T;
+  try {
+    value = await finish(result.text);
+  } catch (err) {
+    throw await run.fail(err, result);
+  }
+  const latencyMs = await run.succeed(result, result.attempts);
+  return { value, result, latencyMs };
 }
 
 export async function generateText(args: {

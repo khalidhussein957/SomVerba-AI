@@ -1,5 +1,5 @@
 import { getAuthUserId } from "@convex-dev/auth/server";
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import { internal } from "./_generated/api";
 import { action, internalMutation, mutation } from "./_generated/server";
 import { loadDocumentWithRole } from "./documents";
@@ -138,13 +138,13 @@ export const saveEditorImage = action({
       await ctx.storage.delete(storageId).catch((err) => {
         console.error("editorImages: cleanup after bad content type failed", err);
       });
-      throw new Error(`Unsupported image type: ${contentType}`);
+      throw new ConvexError(`Unsupported image type: ${contentType}`);
     }
     if (size > MAX_IMAGE_BYTES) {
       await ctx.storage.delete(storageId).catch((err) => {
         console.error("editorImages: cleanup after oversize upload failed", err);
       });
-      throw new Error(
+      throw new ConvexError(
         `Image too large: ${size} bytes (limit ${MAX_IMAGE_BYTES}).`,
       );
     }
@@ -154,7 +154,7 @@ export const saveEditorImage = action({
     // WebP that's 12 bytes.
     const blob = await ctx.storage.get(storageId);
     if (blob === null) {
-      throw new Error("Uploaded image is missing from storage.");
+      throw new ConvexError("Uploaded image is missing from storage.");
     }
     const head = new Uint8Array(
       await blob.slice(0, Math.min(blob.size, 256)).arrayBuffer(),
@@ -163,14 +163,14 @@ export const saveEditorImage = action({
       await ctx.storage.delete(storageId).catch((err) => {
         console.error("editorImages: cleanup after failed sniff failed", err);
       });
-      throw new Error(
+      throw new ConvexError(
         `Uploaded bytes don't match declared type "${contentType}".`,
       );
     }
 
     const url = await ctx.storage.getUrl(storageId);
     if (url === null) {
-      throw new Error("Image storage entry is missing.");
+      throw new ConvexError("Image storage entry is missing.");
     }
 
     // Record the image row so a future sweeper can find orphans when
@@ -193,7 +193,7 @@ export const assertCanAttachUpload = internalMutation({
   handler: async (ctx, { documentId, storageId }) => {
     await loadDocumentWithRole(ctx, documentId, "editor");
     if (await isStorageReferenced(ctx, storageId)) {
-      throw new Error("This upload is already registered.");
+      throw new ConvexError("This upload is already registered.");
     }
     return null;
   },
@@ -219,9 +219,9 @@ export const recordUploadedImage = internalMutation({
     // if we skipped this.
     const doc = await loadDocumentWithRole(ctx, args.documentId, "editor");
     const userId = await getAuthUserId(ctx);
-    if (userId === null) throw new Error("Not authenticated");
+    if (userId === null) throw new ConvexError("Not authenticated");
     const meta = await ctx.db.system.get(args.storageId);
-    if (meta === null) throw new Error("Image storage entry is missing.");
+    if (meta === null) throw new ConvexError("Image storage entry is missing.");
     await ctx.db.insert("editorImages", {
       documentId: args.documentId,
       workspaceId: doc.workspaceId,

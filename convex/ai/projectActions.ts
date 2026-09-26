@@ -5,10 +5,9 @@ import { ConvexError, v } from "convex/values";
 import { internal } from "../_generated/api";
 import { action } from "../_generated/server";
 import type { Id } from "../_generated/dataModel";
-import type { ActionCtx } from "../_generated/server";
-import { type AiRun, startAiRun } from "./pipeline";
-import { generateTextWithFallback } from "./providers";
-import { getPrompt, type PromptEntry } from "./prompts";
+import { startAiRun } from "./pipeline";
+import { generateAndFinish } from "./providers";
+import { getPrompt } from "./prompts";
 import {
   parseEvidenceJson,
   parseOutlineJson,
@@ -26,7 +25,7 @@ import {
  *   - generateReview: produce a multi-dimensional quality report
  *
  * All four run through the shared AI pipeline (ai/pipeline.ts) via
- * `generateAndFinish`. They read project + source data via internal
+ * `generateAndFinish` (providers.ts). They read project + source data via internal
  * queries to keep the ctx.db access on the default runtime.
  */
 
@@ -96,64 +95,6 @@ function buildProjectSpec(project: {
   return bits.join("\n\n");
 }
 
-/**
- * Call the provider, then `finish` (parse + save). Provider failure or
- * a failed finish (unparseable output, save error) refunds the slot —
- * the user got nothing. The request is logged as a success only once
- * `finish` has stored the result.
- */
-async function generateAndFinish<T>(
-  run: AiRun,
-  prompt: PromptEntry,
-  input: string,
-  maxTokens: number,
-  finish: (text: string) => Promise<T>,
-): Promise<{ value: T; model: string; latencyMs: number }> {
-  let result;
-  try {
-    result = await generateTextWithFallback({
-      system: run.preamble + prompt.system,
-      prompt: prompt.user(input),
-      model: run.model,
-      planKey: run.planKey,
-      maxTokens,
-    });
-  } catch (err) {
-    throw await run.fail(err);
-  }
-  let value: T;
-  try {
-    value = await finish(result.text);
-  } catch (err) {
-    throw await run.fail(err, result);
-  }
-  const latencyMs = await run.succeed(result, result.attempts);
-  return { value, model: result.model, latencyMs };
-}
-
-function startProjectRun(
-  ctx: ActionCtx,
-  args: {
-    userId: Id<"users">;
-    workspaceId: Id<"workspaces">;
-    feature: string;
-    intent: "outline" | "expand" | "ask";
-    prompt: PromptEntry;
-    spec: string;
-    includeResearch?: boolean;
-  },
-): Promise<AiRun> {
-  return startAiRun(ctx, {
-    userId: args.userId,
-    feature: args.feature,
-    intent: args.intent,
-    textLength: args.spec.length,
-    workspaceId: args.workspaceId,
-    prompt: args.prompt,
-    context: { includeResearch: args.includeResearch },
-  });
-}
-
 // ─── generateOutline ────────────────────────────────────────────────
 
 export const generateOutline = action({
@@ -177,19 +118,22 @@ export const generateOutline = action({
 
     const spec = buildProjectSpec(project);
     const prompt = getPrompt("project.outline.v1");
-    const run = await startProjectRun(ctx, {
+    const run = await startAiRun(ctx, {
       userId,
       workspaceId: project.workspaceId,
       feature: "project-outline",
       intent: "outline",
       prompt,
-      spec,
+      textLength: spec.length,
+      context: {},
     });
-    const { value, model, latencyMs } = await generateAndFinish(
+    const { value, result, latencyMs } = await generateAndFinish(
       run,
-      prompt,
-      spec,
-      2000,
+      {
+        system: prompt.system,
+        prompt: prompt.user(spec),
+        maxTokens: 2000,
+      },
       async (text): Promise<number> => {
         const parsed = parseOutlineJson(text);
         if (parsed.length === 0) throw new ConvexError("Model returned no sections");
@@ -200,7 +144,7 @@ export const generateOutline = action({
         });
       },
     );
-    return { sectionCount: value, model, latencyMs };
+    return { sectionCount: value, model: result.model, latencyMs };
   },
 });
 
@@ -244,20 +188,22 @@ export const draftSection = action({
       .join("\n");
 
     const prompt = getPrompt("project.section.v1");
-    const run = await startProjectRun(ctx, {
+    const run = await startAiRun(ctx, {
       userId,
       workspaceId: project.workspaceId,
       feature: "project-section",
       intent: "expand",
       prompt,
-      spec,
-      includeResearch: true,
+      textLength: spec.length,
+      context: { includeResearch: true },
     });
-    const { value, model, latencyMs } = await generateAndFinish(
+    const { value, result, latencyMs } = await generateAndFinish(
       run,
-      prompt,
-      spec,
-      Math.min(4000, (section.targetWordCount ?? 500) * 6),
+      {
+        system: prompt.system,
+        prompt: prompt.user(spec),
+        maxTokens: Math.min(4000, (section.targetWordCount ?? 500) * 6),
+      },
       async (text): Promise<number> => {
         await ctx.runMutation(
           internal.academicProjectsInternal.setSectionDraft,
@@ -266,7 +212,7 @@ export const draftSection = action({
         return text.trim().split(/\s+/).length;
       },
     );
-    return { words: value, model, latencyMs };
+    return { words: value, model: result.model, latencyMs };
   },
 });
 
@@ -330,19 +276,22 @@ export const extractEvidence = action({
       .join("\n");
 
     const prompt = getPrompt("project.evidence.v1");
-    const run = await startProjectRun(ctx, {
+    const run = await startAiRun(ctx, {
       userId,
       workspaceId: project.workspaceId,
       feature: "project-evidence",
       intent: "ask",
       prompt,
-      spec,
+      textLength: spec.length,
+      context: {},
     });
     const { value } = await generateAndFinish(
       run,
-      prompt,
-      spec,
-      512,
+      {
+        system: prompt.system,
+        prompt: prompt.user(spec),
+        maxTokens: 512,
+      },
       async (text): Promise<EvidenceResult> => {
         const parsed = parseEvidenceJson(text);
         if (parsed.role === "unrelated") {
@@ -415,19 +364,22 @@ export const generateReview = action({
     ].join("\n");
 
     const prompt = getPrompt("project.review.v1");
-    const run = await startProjectRun(ctx, {
+    const run = await startAiRun(ctx, {
       userId,
       workspaceId: project.workspaceId,
       feature: "project-review",
       intent: "ask",
       prompt,
-      spec,
+      textLength: spec.length,
+      context: {},
     });
     const { value } = await generateAndFinish(
       run,
-      prompt,
-      spec,
-      2000,
+      {
+        system: prompt.system,
+        prompt: prompt.user(spec),
+        maxTokens: 2000,
+      },
       async (text): Promise<Id<"projectReviews">> => {
         const parsed = parseReviewJson(text);
         return await ctx.runMutation(

@@ -1,5 +1,5 @@
 import { getAuthUserId } from "@convex-dev/auth/server";
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import {
@@ -114,11 +114,11 @@ export async function requireOrgRole(
   membership: Doc<"organizationMembers">;
 }> {
   const userId = await getAuthUserId(ctx);
-  if (userId === null) throw new Error("Not authenticated");
+  if (userId === null) throw new ConvexError("Not authenticated");
   const membership = await getOrgMembership(ctx, organizationId, userId);
-  if (membership === null) throw new Error("Not an org member");
+  if (membership === null) throw new ConvexError("Not an org member");
   if (!orgRoleAtLeast(membership.role, minimum)) {
-    throw new Error(`Requires ${minimum} role`);
+    throw new ConvexError(`Requires ${minimum} role`);
   }
   return { userId, membership };
 }
@@ -279,10 +279,10 @@ export const createOrganization = mutation({
   returns: v.id("organizations"),
   handler: async (ctx, { name, slug, emailDomain }) => {
     const userId = await getAuthUserId(ctx);
-    if (userId === null) throw new Error("Not authenticated");
+    if (userId === null) throw new ConvexError("Not authenticated");
     const trimmedName = name.trim();
     if (trimmedName.length === 0 || trimmedName.length > 80) {
-      throw new Error("Name must be 1–80 characters.");
+      throw new ConvexError("Name must be 1–80 characters.");
     }
     const normSlug = normalizeSlug(slug);
     if (normSlug !== undefined) {
@@ -290,7 +290,7 @@ export const createOrganization = mutation({
         .query("organizations")
         .withIndex("by_slug", (q) => q.eq("slug", normSlug))
         .unique();
-      if (existing !== null) throw new Error("That slug is already taken.");
+      if (existing !== null) throw new ConvexError("That slug is already taken.");
     }
     const normDomain = normalizeEmailDomain(emailDomain);
     if (normDomain !== undefined) {
@@ -301,7 +301,7 @@ export const createOrganization = mutation({
         .withIndex("by_domain", (q) => q.eq("emailDomain", normDomain))
         .unique();
       if (existing !== null) {
-        throw new Error("That email domain is already claimed by another organization.");
+        throw new ConvexError("That email domain is already claimed by another organization.");
       }
     }
     const orgId = await ctx.db.insert("organizations", {
@@ -343,7 +343,7 @@ export const inviteMember = mutation({
     );
     const normalized = email.trim().toLowerCase();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalized)) {
-      throw new Error("Enter a valid email address.");
+      throw new ConvexError("Enter a valid email address.");
     }
     const target = await ctx.db
       .query("users")
@@ -365,7 +365,7 @@ export const inviteMember = mutation({
           target._id,
         );
         if (otherAdmins === 0) {
-          throw new Error("Can't demote the last organization admin.");
+          throw new ConvexError("Can't demote the last organization admin.");
         }
       }
       await ctx.db.patch(existing._id, { role });
@@ -489,21 +489,21 @@ export const acceptInvitation = mutation({
   }),
   handler: async (ctx, { invitationId }) => {
     const userId = await getAuthUserId(ctx);
-    if (userId === null) throw new Error("Not authenticated");
+    if (userId === null) throw new ConvexError("Not authenticated");
     const inv = await ctx.db.get(invitationId);
-    if (inv === null) throw new Error("Invitation not found");
+    if (inv === null) throw new ConvexError("Invitation not found");
     if (inv.expiresAt <= Date.now()) {
-      throw new Error("This invitation has expired.");
+      throw new ConvexError("This invitation has expired.");
     }
     const me = await ctx.db.get(userId);
-    if (me === null || !me.email) throw new Error("Missing user record");
+    if (me === null || !me.email) throw new ConvexError("Missing user record");
     if (me.email.toLowerCase() !== inv.email) {
-      throw new Error("Invitation was sent to a different email address.");
+      throw new ConvexError("Invitation was sent to a different email address.");
     }
     const org = await ctx.db.get(inv.organizationId);
     if (org === null) {
       await ctx.db.delete(invitationId);
-      throw new Error("That organization no longer exists.");
+      throw new ConvexError("That organization no longer exists.");
     }
     // Idempotent: an existing member keeps their current role.
     if ((await getOrgMembership(ctx, inv.organizationId, userId)) === null) {
@@ -541,7 +541,7 @@ export const declineInvitation = mutation({
   returns: v.null(),
   handler: async (ctx, { invitationId }) => {
     const userId = await getAuthUserId(ctx);
-    if (userId === null) throw new Error("Not authenticated");
+    if (userId === null) throw new ConvexError("Not authenticated");
     const inv = await ctx.db.get(invitationId);
     if (inv === null) return null;
     const me = await ctx.db.get(userId);
@@ -562,11 +562,11 @@ export const setMemberRole = mutation({
   handler: async (ctx, { organizationId, userId, role }) => {
     await requireOrgRole(ctx, organizationId, "orgAdmin");
     const target = await getOrgMembership(ctx, organizationId, userId);
-    if (target === null) throw new Error("Member not found");
+    if (target === null) throw new ConvexError("Member not found");
     if (target.role === "orgAdmin" && role !== "orgAdmin") {
       const otherAdmins = await countOrgAdmins(ctx, organizationId, userId);
       if (otherAdmins === 0) {
-        throw new Error("Can't demote the last organization admin.");
+        throw new ConvexError("Can't demote the last organization admin.");
       }
     }
     await ctx.db.patch(target._id, { role });
@@ -583,11 +583,11 @@ export const removeMember = mutation({
   handler: async (ctx, { organizationId, userId }) => {
     await requireOrgRole(ctx, organizationId, "orgAdmin");
     const target = await getOrgMembership(ctx, organizationId, userId);
-    if (target === null) throw new Error("Member not found");
+    if (target === null) throw new ConvexError("Member not found");
     if (target.role === "orgAdmin") {
       const otherAdmins = await countOrgAdmins(ctx, organizationId, userId);
       if (otherAdmins === 0) {
-        throw new Error("Can't remove the last organization admin.");
+        throw new ConvexError("Can't remove the last organization admin.");
       }
     }
     await ctx.db.delete(target._id);
@@ -613,7 +613,7 @@ export const updateOrganization = mutation({
     if (name !== undefined) {
       const trimmed = name.trim();
       if (trimmed.length === 0 || trimmed.length > 80) {
-        throw new Error("Name must be 1–80 characters.");
+        throw new ConvexError("Name must be 1–80 characters.");
       }
       patch.name = trimmed;
     }
@@ -623,7 +623,7 @@ export const updateOrganization = mutation({
       // the trimmed value (or undefined if it's now empty).
       const trimmed = systemPrompt.trim();
       if (trimmed.length > ORG_SYSTEM_PROMPT_MAX) {
-        throw new Error(`System prompt max ${ORG_SYSTEM_PROMPT_MAX} chars.`);
+        throw new ConvexError(`System prompt max ${ORG_SYSTEM_PROMPT_MAX} chars.`);
       }
       patch.systemPrompt = trimmed.length === 0 ? undefined : trimmed;
     }
@@ -639,7 +639,7 @@ export const updateOrganization = mutation({
           .withIndex("by_domain", (q) => q.eq("emailDomain", norm))
           .unique();
         if (existing !== null && existing._id !== organizationId) {
-          throw new Error("That email domain is already claimed by another organization.");
+          throw new ConvexError("That email domain is already claimed by another organization.");
         }
         patch.emailDomain = norm;
       }
@@ -673,9 +673,9 @@ export const attachWorkspace = mutation({
       "orgAdmin",
     );
     const workspace = await ctx.db.get(workspaceId);
-    if (workspace === null) throw new Error("Workspace not found");
+    if (workspace === null) throw new ConvexError("Workspace not found");
     if (workspace.personal) {
-      throw new Error("Personal workspaces can't be attached to an org.");
+      throw new ConvexError("Personal workspaces can't be attached to an org.");
     }
     const membership = await ctx.db
       .query("workspaceMembers")
@@ -684,13 +684,13 @@ export const attachWorkspace = mutation({
       )
       .unique();
     if (membership === null || membership.role !== "admin") {
-      throw new Error(
+      throw new ConvexError(
         "You must be an admin of the workspace to attach it to an org.",
       );
     }
     if (workspace.organizationId === organizationId) return null;
     if (workspace.organizationId !== undefined) {
-      throw new Error(
+      throw new ConvexError(
         "Workspace already belongs to another organization — detach first.",
       );
     }
@@ -705,9 +705,9 @@ export const detachWorkspace = mutation({
   returns: v.null(),
   handler: async (ctx, { workspaceId }) => {
     const userId = await getAuthUserId(ctx);
-    if (userId === null) throw new Error("Not authenticated");
+    if (userId === null) throw new ConvexError("Not authenticated");
     const workspace = await ctx.db.get(workspaceId);
-    if (workspace === null) throw new Error("Workspace not found");
+    if (workspace === null) throw new ConvexError("Workspace not found");
     if (workspace.organizationId === undefined) return null;
     const orgId = workspace.organizationId;
     const orgMembership = await getOrgMembership(ctx, orgId, userId);
@@ -720,7 +720,7 @@ export const detachWorkspace = mutation({
     const isOrgAdmin = orgMembership?.role === "orgAdmin";
     const isWorkspaceAdmin = wsMembership?.role === "admin";
     if (!isOrgAdmin && !isWorkspaceAdmin) {
-      throw new Error("Must be an org admin OR workspace admin to detach.");
+      throw new ConvexError("Must be an org admin OR workspace admin to detach.");
     }
     await ctx.db.patch(workspaceId, { organizationId: undefined });
     await incrementOrgWorkspaceCount(ctx, orgId, -1);
@@ -839,7 +839,7 @@ function normalizeSlug(raw: string | undefined): string | undefined {
   const trimmed = raw.trim().toLowerCase();
   if (trimmed.length === 0) return undefined;
   if (!SLUG_RX.test(trimmed)) {
-    throw new Error(
+    throw new ConvexError(
       "Slug must be 3–40 lowercase letters/numbers/dashes and can't start or end with a dash.",
     );
   }
@@ -851,7 +851,7 @@ function normalizeEmailDomain(raw: string | undefined): string | undefined {
   const trimmed = raw.trim().toLowerCase();
   if (trimmed.length === 0) return undefined;
   if (!EMAIL_DOMAIN_RX.test(trimmed) || trimmed.length > 253) {
-    throw new Error(
+    throw new ConvexError(
       "Email domain must be a bare host with valid labels, e.g. harvard.edu",
     );
   }

@@ -1,5 +1,5 @@
 import { getAuthUserId } from "@convex-dev/auth/server";
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import {
   mutation,
@@ -201,19 +201,19 @@ export const createAssignment = mutation({
     );
     const trimmedTitle = title.trim();
     if (trimmedTitle.length === 0 || trimmedTitle.length > 120) {
-      throw new Error("Title must be 1–120 characters.");
+      throw new ConvexError("Title must be 1–120 characters.");
     }
     if (description !== undefined && description.length > 2000) {
-      throw new Error("Description max 2000 characters.");
+      throw new ConvexError("Description max 2000 characters.");
     }
     if (dueDate !== undefined) {
       if (dueDate < Date.now() - 365 * 24 * 3600_000) {
-        throw new Error("Due date can't be more than a year in the past.");
+        throw new ConvexError("Due date can't be more than a year in the past.");
       }
       // Reject wildly-future dates too — 100 years is a safe upper
       // bound for typos.
       if (dueDate > Date.now() + 100 * 365 * 24 * 3600_000) {
-        throw new Error("Due date can't be more than a century away.");
+        throw new ConvexError("Due date can't be more than a century away.");
       }
     }
     if (templateDocumentId !== undefined) {
@@ -258,7 +258,7 @@ export const addStudent = mutation({
     created: boolean;
   }> => {
     const assignment = await ctx.db.get(assignmentId);
-    if (assignment === null) throw new Error("Assignment not found");
+    if (assignment === null) throw new ConvexError("Assignment not found");
     const { userId: callerId, membership } = await requireOrgRole(
       ctx,
       assignment.organizationId,
@@ -268,13 +268,13 @@ export const addStudent = mutation({
       membership.role !== "orgAdmin" &&
       assignment.ownerUserId !== callerId
     ) {
-      throw new Error(
+      throw new ConvexError(
         "Only the assignment owner or an org admin can add students.",
       );
     }
     const normalized = email.trim().toLowerCase();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalized)) {
-      throw new Error("Enter a valid email address.");
+      throw new ConvexError("Enter a valid email address.");
     }
     // Review fix P0 #2: enforce org.emailDomain when set. Any
     // faculty adding an out-of-domain user needs orgAdmin — a
@@ -287,7 +287,7 @@ export const addStudent = mutation({
       !normalized.endsWith(`@${org.emailDomain}`) &&
       membership.role !== "orgAdmin"
     ) {
-      throw new Error(
+      throw new ConvexError(
         `This org only accepts @${org.emailDomain} addresses — ask an org admin to add out-of-domain students.`,
       );
     }
@@ -366,7 +366,7 @@ export async function enrollStudent(
       );
     }
     const student = await ctx.db.get(studentId);
-    if (student === null) throw new Error("Student not found");
+    if (student === null) throw new ConvexError("Student not found");
     // Provision the child workspace + clone the template.
     const workspaceName = truncate(
       `${assignment.title} — ${student.name ?? student.email ?? "Student"}`,
@@ -465,7 +465,7 @@ export const removeStudent = mutation({
       membership.role !== "orgAdmin" &&
       assignment.ownerUserId !== callerId
     ) {
-      throw new Error(
+      throw new ConvexError(
         "Only the assignment owner or an org admin can remove students.",
       );
     }
@@ -488,11 +488,11 @@ export const updateStatus = mutation({
   returns: v.null(),
   handler: async (ctx, { studentAssignmentId, status }) => {
     const row = await ctx.db.get(studentAssignmentId);
-    if (row === null) throw new Error("Assignment linkage not found");
+    if (row === null) throw new ConvexError("Assignment linkage not found");
     const userId = await getAuthUserId(ctx);
-    if (userId === null) throw new Error("Not authenticated");
+    if (userId === null) throw new ConvexError("Not authenticated");
     const assignment = await ctx.db.get(row.assignmentId);
-    if (assignment === null) throw new Error("Assignment not found");
+    if (assignment === null) throw new ConvexError("Assignment not found");
     const isOwnerOrAdmin = await callerIsOwnerOrOrgAdmin(
       ctx,
       assignment,
@@ -506,16 +506,16 @@ export const updateStatus = mutation({
     //     freely (assigned ↔ in-progress ↔ submitted).
     if (status === "graded") {
       if (!isOwnerOrAdmin) {
-        throw new Error("Only the assignment owner can grade.");
+        throw new ConvexError("Only the assignment owner can grade.");
       }
     } else if (row.status === "graded") {
       if (!isOwnerOrAdmin) {
-        throw new Error(
+        throw new ConvexError(
           "This assignment has been graded — ask the owner to reopen it.",
         );
       }
     } else if (row.studentUserId !== userId) {
-      throw new Error("Only the student can update this status.");
+      throw new ConvexError("Only the student can update this status.");
     }
     const patch: Partial<Doc<"studentAssignments">> = { status };
     if (status === "submitted") {
@@ -548,7 +548,7 @@ export const deleteAssignment = mutation({
       membership.role !== "orgAdmin" &&
       assignment.ownerUserId !== userId
     ) {
-      throw new Error(
+      throw new ConvexError(
         "Only the assignment owner or an org admin can delete.",
       );
     }
@@ -562,7 +562,7 @@ export const deleteAssignment = mutation({
       .withIndex("by_assignment", (q) => q.eq("assignmentId", assignmentId))
       .take(500);
     if (links.length === 500) {
-      throw new Error(
+      throw new ConvexError(
         "Assignment has ≥500 students — remove some manually before deleting so no linkages are stranded.",
       );
     }
@@ -643,10 +643,10 @@ async function assertTemplateAccess(
   userId: Id<"users">,
 ): Promise<void> {
   const doc = await ctx.db.get(templateDocumentId);
-  if (doc === null) throw new Error("Template document not found.");
+  if (doc === null) throw new ConvexError("Template document not found.");
   if (doc.userId === userId) return;
   if (doc.workspaceId === undefined) {
-    throw new Error("You need access to the template document's workspace.");
+    throw new ConvexError("You need access to the template document's workspace.");
   }
   const membership = await ctx.db
     .query("workspaceMembers")
@@ -655,7 +655,7 @@ async function assertTemplateAccess(
     )
     .unique();
   if (membership === null) {
-    throw new Error("You need access to the template document's workspace.");
+    throw new ConvexError("You need access to the template document's workspace.");
   }
 }
 

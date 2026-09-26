@@ -1,5 +1,5 @@
 import { getAuthUserId } from "@convex-dev/auth/server";
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internal } from "./_generated/api";
 import {
@@ -56,11 +56,11 @@ async function requireDocumentRole(
   minimum: Role,
 ): Promise<Doc<"documents">> {
   const userId = await getAuthUserId(ctx);
-  if (userId === null) throw new Error("Not authenticated");
+  if (userId === null) throw new ConvexError("Not authenticated");
   const doc = await ctx.db.get(documentId);
-  if (doc === null) throw new Error("Document not found");
+  if (doc === null) throw new ConvexError("Document not found");
   if (doc.workspaceId === undefined) {
-    if (doc.userId !== userId) throw new Error("Not authorized");
+    if (doc.userId !== userId) throw new ConvexError("Not authorized");
     return doc;
   }
   await requireWorkspaceRoleFor(ctx, doc.workspaceId, userId, minimum);
@@ -194,7 +194,7 @@ export const restore = mutation({
   returns: v.null(),
   handler: async (ctx, { versionId }) => {
     const version = await ctx.db.get(versionId);
-    if (version === null) throw new Error("Version not found");
+    if (version === null) throw new ConvexError("Version not found");
     const doc = await requireDocumentRole(ctx, version.documentId, "editor");
     // Checkpoint the current state before overwriting.
     await snapshotDocument(

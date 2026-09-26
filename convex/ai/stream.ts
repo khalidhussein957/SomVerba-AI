@@ -4,7 +4,7 @@ import { httpAction } from "../_generated/server";
 import { MAX_HINT_CHARS, REWRITE_INTENTS } from "./intents";
 import {
   AiRunError,
-  corsHeaders,
+  CORS_HEADERS,
   jsonError,
   startAiRun,
   streamAiRun,
@@ -20,7 +20,7 @@ import { getPrompt, promptIdForRewriteIntent } from "./prompts";
  */
 export const rewriteStream = httpAction(async (ctx, request) => {
   if (request.method === "OPTIONS") {
-    return new Response(null, { status: 204, headers: corsHeaders() });
+    return new Response(null, { status: 204, headers: CORS_HEADERS });
   }
   const userId = await getAuthUserId(ctx);
   if (userId === null) return jsonError(401, "Not authenticated");
