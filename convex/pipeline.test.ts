@@ -365,3 +365,22 @@ describe("suggestion feedback", () => {
     ).rejects.toThrow(/Request not found/);
   });
 });
+
+describe("AI_FAKE (end-to-end test backend only)", () => {
+  test("answers without calling a provider, through the full pipeline", async () => {
+    vi.stubEnv("AI_FAKE", "1");
+    const fetchSpy = vi.fn(async () => new Response("unreachable", { status: 500 }));
+    vi.stubGlobal("fetch", fetchSpy);
+    const t = setupTest();
+    const alice = await newUser(t, "alice@example.com");
+
+    const text = await (
+      await alice.as.fetch("/ai/rewrite/stream", rewrite({ text: "helo wrld" }))
+    ).text();
+    expect(text).toContain("Improved:");
+    expect(text).toContain('"done":true');
+    expect(fetchSpy).not.toHaveBeenCalled(); // no provider, no key needed
+    const logs = await t.run((ctx) => ctx.db.query("aiRequests").collect());
+    expect(logs).toMatchObject([{ status: "success" }]); // still logged
+  });
+});

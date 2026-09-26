@@ -108,6 +108,36 @@ export function fallbackModels(
   });
 }
 
+/**
+ * AI_FAKE (set only on the local end-to-end test backend): canned
+ * replies instead of provider calls, so tests are free and
+ * deterministic yet still run the whole pipeline. The reply shape
+ * follows the prompt's expected JSON.
+ */
+export function fakeReply(system: string, input: string): string | null {
+  if (!process.env.AI_FAKE) return null;
+  if (system.includes('"results"')) {
+    // claim.evidence.v1: every numbered source supports the claim.
+    const n = input.match(/^Source \d+:/gm)?.length ?? 0;
+    return JSON.stringify({
+      results: Array.from({ length: n }, (_, i) => ({
+        source: i + 1,
+        role: "supporting",
+        confidence: 0.9,
+        quote: "Fake supporting quote.",
+        notes: "Fake verdict.",
+      })),
+    });
+  }
+  if (system.includes('"claims"')) {
+    // claim.detect.v1: the first sentence of the input.
+    const first = input.match(/[^.!?]+[.!?]/)?.[0]?.trim();
+    return JSON.stringify({ claims: first ? [first] : [] });
+  }
+  if (system.includes('"issues"')) return JSON.stringify({ issues: [] });
+  return `Improved: ${input.trim()}`;
+}
+
 export function requireKey(provider: Provider): string {
   const envName = PROVIDER_KEY_ENV[provider];
   const value = process.env[envName];
@@ -194,6 +224,15 @@ export function streamChat(args: {
   maxTokens: number;
 }): StreamHandle {
   const provider = providerForModel(args.model);
+  const fake = fakeReply(args.system, args.history.at(-1)?.content ?? "");
+  if (fake !== null) {
+    return {
+      chunks: (async function* () {
+        yield fake;
+      })(),
+      finalize: async () => ({ text: fake, inputTokens: 0, outputTokens: 0, model: args.model }),
+    };
+  }
   const apiKey = requireKey(provider);
   let text = "";
   let inputTokens = 0;

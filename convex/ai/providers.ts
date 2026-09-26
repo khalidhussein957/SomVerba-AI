@@ -8,6 +8,7 @@ import type { AiRun, FallbackAttempt } from "./pipeline";
 import {
   geminiGenerationConfig,
   geminiOutputTokens,
+  fakeReply,
   fallbackModels,
   HARDCODED_DEFAULT_MODEL,
   providerForModel,
@@ -159,6 +160,10 @@ export async function generateText(args: {
     args.messages ?? [{ role: "user", content: args.prompt ?? "" }];
   const maxTokens = args.maxTokens ?? 1024;
   const provider = providerForModel(model);
+  const fake = fakeReply(args.system, messages.at(-1)?.content ?? "");
+  if (fake !== null) {
+    return { text: fake, inputTokens: 0, outputTokens: 0, model, provider };
+  }
   const apiKey = requireKey(provider);
 
   if (provider === "anthropic") {

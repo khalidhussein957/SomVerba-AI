@@ -12,7 +12,9 @@ export const { auth, signIn, signOut, store, isAuthenticated } = convexAuth({
   providers: [
     Password({
       reset: ResendOTPPasswordReset,
-      verify: ResendOTPEmailVerification,
+      // E2E_TEST (set only on the local end-to-end test backend) skips
+      // the emailed code so Playwright can sign up throwaway users.
+      ...(process.env.E2E_TEST ? {} : { verify: ResendOTPEmailVerification }),
       profile(params) {
         const email = params.email as string;
         const name = params.name as string | undefined;
