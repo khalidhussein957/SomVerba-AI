@@ -11,6 +11,7 @@
 import type * as academicProjects from "../academicProjects.js";
 import type * as academicProjectsInternal from "../academicProjectsInternal.js";
 import type * as admin from "../admin.js";
+import type * as ai_aiCheck from "../ai/aiCheck.js";
 import type * as ai_chat from "../ai/chat.js";
 import type * as ai_chatStream from "../ai/chatStream.js";
 import type * as ai_claimActions from "../ai/claimActions.js";
@@ -88,6 +89,7 @@ declare const fullApi: ApiFromModules<{
   academicProjects: typeof academicProjects;
   academicProjectsInternal: typeof academicProjectsInternal;
   admin: typeof admin;
+  "ai/aiCheck": typeof ai_aiCheck;
   "ai/chat": typeof ai_chat;
   "ai/chatStream": typeof ai_chatStream;
   "ai/claimActions": typeof ai_claimActions;

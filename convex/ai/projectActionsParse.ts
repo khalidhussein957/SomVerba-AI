@@ -89,6 +89,22 @@ export function parseDetectedClaims(raw: string): string[] {
     : [];
 }
 
+/** writing.aiPatterns.v1: flagged passages with a reason each. */
+export function parseAiCheck(raw: string): { text: string; reason: string }[] {
+  let parsed: { passages?: unknown };
+  try {
+    parsed = JSON.parse(stripFences(raw)) as { passages?: unknown };
+  } catch {
+    throw new Error("Model returned invalid JSON for passages");
+  }
+  return Array.isArray(parsed.passages)
+    ? parsed.passages.filter(
+        (p): p is { text: string; reason: string } =>
+          typeof p?.text === "string" && typeof p?.reason === "string",
+      )
+    : [];
+}
+
 function cleanEvidence(parsed: Record<string, unknown>): Evidence {
   const role = String(parsed.role ?? "unrelated");
   const validRoles = new Set([

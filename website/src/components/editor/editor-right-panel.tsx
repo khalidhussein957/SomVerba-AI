@@ -30,6 +30,7 @@ import {
   RotateCcw,
   Save,
   ScanSearch,
+  ScanText,
   Search,
   Sparkles,
   ThumbsDown,
@@ -178,6 +179,7 @@ type Props = {
   onMarkClaimText: (text: string) => void;
   claimScanText: () => string;
   onRemoveClaim: (claimId: Id<"claims">) => void;
+  onSelectText: (text: string) => void;
 
   // References tab
   workspaceId: Id<"workspaces"> | null;
@@ -361,6 +363,7 @@ export function EditorRightPanel(props: Props) {
     onMarkClaim,
     onMarkClaimText,
     claimScanText,
+    onSelectText,
     onRemoveClaim,
     workspaceId,
     citationStyle,
@@ -402,6 +405,7 @@ export function EditorRightPanel(props: Props) {
     { id: "insights", icon: Gauge, label: "Insights" },
     { id: "comments", icon: MessageSquare, label: "Comments" },
     { id: "claims", icon: BadgeCheck, label: "Claims" },
+    { id: "ai-check", icon: ScanText, label: "AI check" },
     { id: "references", icon: BookMarked, label: "References" },
     { id: "research", icon: Search, label: "Research" },
     { id: "review", icon: ScanSearch, label: "Review" },
@@ -498,6 +502,13 @@ export function EditorRightPanel(props: Props) {
             onMarkText={onMarkClaimText}
             scanText={claimScanText}
             onRemove={onRemoveClaim}
+          />
+        )}
+        {activeTab === "ai-check" && (
+          <AiCheckTab
+            documentId={documentId}
+            scanText={claimScanText}
+            onSelect={onSelectText}
           />
         )}
         {activeTab === "research" && (
@@ -1901,6 +1912,87 @@ function GuidedSteps({
           );
         })}
       </ol>
+    </div>
+  );
+}
+
+/**
+ * Passages that show patterns common in AI-generated text, each with
+ * a reason. Hints to review, never a verdict or score.
+ */
+function AiCheckTab({
+  documentId,
+  scanText,
+  onSelect,
+}: {
+  documentId: Id<"documents">;
+  scanText: () => string;
+  onSelect: (text: string) => void;
+}) {
+  const check = useAction(api.ai.aiCheck.checkPassages);
+  const [flags, setFlags] = useState<{ text: string; reason: string }[] | null>(null);
+  const [checking, setChecking] = useState(false);
+  const onCheck = async () => {
+    setChecking(true);
+    try {
+      setFlags(await check({ documentId, text: scanText() }));
+    } catch (err) {
+      toast.error(errorMessage(err, "Couldn't check the writing."));
+    } finally {
+      setChecking(false);
+    }
+  };
+  return (
+    <div className="grid gap-4 p-4">
+      <Button
+        size="sm"
+        onClick={() => void onCheck()}
+        disabled={checking}
+        title="Checks the selection, or the start of the document"
+      >
+        {checking ? (
+          <Loader2 className="size-3.5 animate-spin" />
+        ) : (
+          <ScanText className="size-3.5" />
+        )}
+        Check document
+      </Button>
+      <p className="text-xs text-muted-foreground">
+        Pattern-based hints, not proof. Writing can match these patterns
+        without AI, and AI text can avoid them.
+      </p>
+      {flags !== null && (
+        <div className="grid gap-2">
+          <p className="text-sm font-medium text-foreground">
+            {flags.length === 0
+              ? "Nothing stood out."
+              : `${flags.length} worth reviewing`}
+          </p>
+          {flags.map((f) => (
+            <div
+              key={f.text}
+              className="grid gap-1.5 rounded-lg border border-border bg-background p-3"
+            >
+              <button
+                type="button"
+                className="text-left text-sm text-foreground hover:underline"
+                onClick={() => onSelect(f.text)}
+              >
+                {f.text}
+              </button>
+              <p className="text-xs text-muted-foreground">{f.reason}</p>
+              <Button
+                size="sm"
+                variant="ghost"
+                className="justify-self-start"
+                onClick={() => setFlags((prev) => prev?.filter((x) => x !== f) ?? null)}
+              >
+                Dismiss
+              </Button>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

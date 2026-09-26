@@ -116,6 +116,13 @@ export function fallbackModels(
  */
 export function fakeReply(system: string, input: string): string | null {
   if (!process.env.AI_FAKE) return null;
+  if (system.includes('"passages"')) {
+    // writing.aiPatterns.v1: the first sentence of the input.
+    const first = input.match(/[^.!?]+[.!?]/)?.[0]?.trim();
+    return JSON.stringify({
+      passages: first ? [{ text: first, reason: "Generic phrasing." }] : [],
+    });
+  }
   if (system.includes('"results"')) {
     // claim.evidence.v1: every numbered source supports the claim.
     const n = input.match(/^Source \d+:/gm)?.length ?? 0;

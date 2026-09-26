@@ -40,7 +40,8 @@ export type PromptId =
   | "project.evidence.v1"
   | "project.review.v1"
   | "claim.evidence.v1"
-  | "claim.detect.v1";
+  | "claim.detect.v1"
+  | "writing.aiPatterns.v1";
 
 export type PromptEntry = {
   id: PromptId;
@@ -329,6 +330,17 @@ Return ONLY valid JSON:
 { "claims": ["sentence copied EXACTLY as written in the text", ...] }
 
 Copy each sentence verbatim, character for character. At most 15, most important first. Return { "claims": [] } if there are none.`,
+    user: (text) => text,
+  },
+  "writing.aiPatterns.v1": {
+    id: "writing.aiPatterns.v1",
+    version: 1,
+    system: `You are a writing editor. Find passages in the text that show patterns common in AI-generated writing and are worth a second look: generic or empty phrasing, repetitive sentence structure, filler transitions ("Moreover", "In today's world", "It is important to note"), sweeping claims with no support, and uniform sentence rhythm. Do not judge whether the text was written by AI; only point out the patterns.
+
+Return ONLY valid JSON:
+{ "passages": [{ "text": "passage copied EXACTLY as written in the text", "reason": "short reason naming the pattern, under 15 words; never say the text is AI-generated" }] }
+
+Each passage is one sentence or phrase from a single paragraph, copied verbatim, character for character. At most 8, most noticeable first. Return { "passages": [] } if nothing stands out.`,
     user: (text) => text,
   },
   "project.review.v1": {

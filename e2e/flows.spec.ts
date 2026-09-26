@@ -135,6 +135,39 @@ test("research: a claim becomes supported by a source", async ({ page }) => {
   await expect(editor.locator("[data-claim-id]")).toHaveCount(1);
 });
 
+test("ai check: flags a passage worth reviewing", async ({ page }) => {
+  // AI check is a paid-plan feature: the admin picks its own plan.
+  await signInOrUp(page, "e2e-admin@example.test");
+  const convex = await convexAs(page);
+  const me = await convex.query(api.users.currentUser, {});
+  await convex.mutation(api.admin.setUserPlan, {
+    userId: me!._id,
+    planKey: "academic",
+  });
+  const first = "In today's fast-paced world, sleep matters.";
+  await newDocument(page, `${first} Students recall more after rest.`);
+
+  await tool(page, "AI check").click();
+  const panel = page.getByRole("button", { name: "Check document" }).locator("..");
+  await page.getByRole("button", { name: "Check document" }).click();
+  await expect(page.getByText("1 worth reviewing")).toBeVisible();
+  await expect(
+    page.getByText("Pattern-based hints, not proof. Writing can match these patterns"),
+  ).toBeVisible();
+  await expect(page.getByText("Generic phrasing.")).toBeVisible();
+  // Hints only: no score or verdict anywhere in the panel.
+  await expect(panel).not.toContainText(/\d+%|AI-generated|written by AI/i);
+
+  await page.getByRole("button", { name: first, exact: true }).click();
+  await expect
+    .poll(() => page.evaluate(() => window.getSelection()?.toString()))
+    .toBe(first);
+
+  await page.getByRole("button", { name: "Dismiss" }).click();
+  await expect(page.getByRole("button", { name: first, exact: true })).toHaveCount(0);
+  await expect(page.getByText("Generic phrasing.")).toHaveCount(0);
+});
+
 test("projects: one project holds several documents", async ({ page }) => {
   await signUp(page, `student-${digits()}@example.test`);
   await page.goto("/dashboard/projects");

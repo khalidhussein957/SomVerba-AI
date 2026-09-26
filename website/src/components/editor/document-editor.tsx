@@ -1474,6 +1474,12 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
     if (range) void markClaimAt(range.from, range.to);
     else toast.error("That sentence changed since it was suggested.");
   };
+  // Select an AI-check passage so the user sees it in place.
+  const onSelectText = (text: string) => {
+    const range = editor ? findTextRange(editor.state.doc, text) : null;
+    if (editor && range) editor.chain().focus().setTextSelection(range).scrollIntoView().run();
+    else toast.error("That passage changed since the check.");
+  };
   // What "Detect claims" scans: the selection, else the start of the
   // doc, capped at the plan's input limit.
   const claimScanText = () => {
@@ -1719,6 +1725,7 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
               onMarkClaim={onMarkClaim}
               onMarkClaimText={onMarkClaimText}
               claimScanText={claimScanText}
+              onSelectText={onSelectText}
               onRemoveClaim={onRemoveClaim}
               workspaceId={doc?.workspaceId ?? null}
               citationStyle={citationStyle}
