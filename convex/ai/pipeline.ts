@@ -3,6 +3,7 @@ import { ConvexError } from "convex/values";
 import { internal } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
 import type { ActionCtx } from "../_generated/server";
+import type { ContextOptions } from "./context";
 import type { Intent } from "./intents";
 import { estimateCostMicroUsd } from "./pricing";
 import {
@@ -80,7 +81,7 @@ export type AiRunRequest = {
   /** false skips the preamble (extension callers have no anchors). */
   context?:
     | false
-    | { includeResearch?: boolean; documentContextChars?: number };
+    | Omit<ContextOptions, "documentId" | "workspaceId">;
 };
 
 export type AiRun = {
@@ -120,11 +121,10 @@ export async function startAiRun(
   if (req.context !== false) {
     try {
       preamble = await ctx.runQuery(internal.aiContext.buildPreambleForUser, {
+        ...req.context,
         userId: req.userId,
         documentId: req.documentId,
         workspaceId: req.workspaceId,
-        includeResearch: req.context?.includeResearch,
-        documentContextChars: req.context?.documentContextChars,
       });
     } catch {
       throw new AiRunError(404, "Not found");

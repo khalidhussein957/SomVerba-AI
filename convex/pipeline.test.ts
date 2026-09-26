@@ -128,8 +128,7 @@ describe("AI pipeline (via /ai/rewrite/stream)", () => {
 
 // Convex redacts non-ConvexError messages in production, so every
 // user-facing failure must arrive as a ConvexError carrying the text.
-// Longer timeout: these load the Node provider SDKs, slow on a cold run.
-describe("AI pipeline errors reach the client as ConvexError", { timeout: 30_000 }, () => {
+describe("AI pipeline errors reach the client as ConvexError", () => {
   async function caught(p: Promise<unknown>): Promise<unknown> {
     try {
       await p;
@@ -167,5 +166,69 @@ describe("AI pipeline errors reach the client as ConvexError", { timeout: 30_000
     );
     expect(err).toBeInstanceOf(ConvexError);
     expect((err as ConvexError<string>).data).toMatch(/allows up to/);
+  });
+});
+
+describe("document context follows the selection", () => {
+  const para = (text: string) => ({
+    type: "paragraph",
+    content: [{ type: "text", text }],
+  });
+  const heading = (level: number, text: string) => ({
+    type: "heading",
+    attrs: { level },
+    content: [{ type: "text", text }],
+  });
+
+  test("sends the selection's section and neighbours, not the doc opening", async () => {
+    vi.stubEnv("OPENROUTER_API_KEY", "test-key");
+    const fetchSpy = vi.fn(async (_url: string, _init?: RequestInit) =>
+      sseReply(),
+    );
+    vi.stubGlobal("fetch", fetchSpy);
+    const t = setupTest();
+    const alice = await newUser(t, "alice@example.com");
+    const documentId = await t.run(async (ctx) => {
+      const workspaceId = await ctx.db.insert("workspaces", {
+        name: "Thesis",
+        ownerUserId: alice.id,
+        personal: true,
+      });
+      await ctx.db.insert("workspaceMembers", {
+        workspaceId,
+        userId: alice.id,
+        role: "admin",
+      });
+      const content = {
+        type: "doc",
+        content: [
+          heading(1, "Chapter Two"),
+          para("OPENING-PARAGRAPH-FAR-AWAY " + "filler ".repeat(400)),
+          heading(2, "Methods"),
+          para("Paragraph before the selection."),
+          para("We sampled 40 students using a survey."),
+          para("Paragraph after the selection."),
+        ],
+      };
+      return await ctx.db.insert("documents", {
+        userId: alice.id,
+        workspaceId,
+        title: "Thesis",
+        contentJson: JSON.stringify(content),
+        updatedAt: 0,
+      });
+    });
+
+    const res = await alice.as.fetch(
+      "/ai/rewrite/stream",
+      rewrite({ text: "sampled 40 students", documentId }),
+    );
+    await res.text();
+
+    const sent = String(fetchSpy.mock.calls[0][1]?.body);
+    expect(sent).toContain("Section: Chapter Two > Methods");
+    expect(sent).toContain("Paragraph before the selection.");
+    expect(sent).toContain("Paragraph after the selection.");
+    expect(sent).not.toContain("OPENING-PARAGRAPH-FAR-AWAY");
   });
 });

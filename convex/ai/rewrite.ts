@@ -62,6 +62,7 @@ export const run = action({
         args.extensionToken === undefined && {
           includeResearch: args.includeResearch ?? false,
           documentContextChars: args.intent === "continue" ? 0 : undefined,
+          anchorText: text,
         },
     });
 

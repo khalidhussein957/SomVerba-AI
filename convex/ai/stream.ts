@@ -74,6 +74,7 @@ export const rewriteStream = httpAction(async (ctx, request) => {
       context: {
         includeResearch: body.includeResearch === true,
         documentContextChars: intent === "continue" ? 0 : undefined,
+        anchorText: text,
       },
     });
   } catch (err) {

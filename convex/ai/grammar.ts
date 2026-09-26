@@ -112,7 +112,9 @@ export const check = action({
       documentId: args.documentId,
       workspaceId: args.workspaceId,
       prompt: PROMPT,
-      context: args.extensionToken === undefined && {},
+      context: args.extensionToken === undefined && {
+        anchorText: args.text,
+      },
     });
 
     const { result, latencyMs } = await generateAndFinish(run, {

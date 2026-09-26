@@ -18,14 +18,10 @@ export const buildPreambleForUser = internalQuery({
     workspaceId: v.optional(v.id("workspaces")),
     includeResearch: v.optional(v.boolean()),
     documentContextChars: v.optional(v.number()),
+    anchorText: v.optional(v.string()),
   },
   returns: v.string(),
   handler: async (ctx, args) => {
-    return await buildContextPreamble(ctx, args.userId, {
-      documentId: args.documentId,
-      workspaceId: args.workspaceId,
-      includeResearch: args.includeResearch,
-      documentContextChars: args.documentContextChars,
-    });
+    return await buildContextPreamble(ctx, args.userId, args);
   },
 });
