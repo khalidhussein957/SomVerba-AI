@@ -1,5 +1,6 @@
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { ConvexError, v } from "convex/values";
+import { paginationOptsValidator, paginationResultValidator } from "convex/server";
 import { components } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import {
@@ -135,13 +136,41 @@ export const list = query({
     return [...byId.values()]
       .sort((a, b) => b.updatedAt - a.updatedAt)
       .slice(0, 200)
-      .map((r) => ({
-        _id: r._id,
-        _creationTime: r._creationTime,
-        title: r.title,
-        updatedAt: r.updatedAt,
-        workspaceId: r.workspaceId,
-      }));
+      .map(toSummary);
+  },
+});
+
+const toSummary = (r: Doc<"documents">) => ({
+  _id: r._id,
+  _creationTime: r._creationTime,
+  title: r.title,
+  updatedAt: r.updatedAt,
+  workspaceId: r.workspaceId,
+});
+
+/**
+ * One workspace's documents, newest edit first, a page at a time. The
+ * documents page uses this so a large workspace isn't cut off at
+ * `list`'s cap. Silent for signed-out callers, like `list`.
+ */
+export const listForWorkspace = query({
+  args: {
+    workspaceId: v.id("workspaces"),
+    paginationOpts: paginationOptsValidator,
+  },
+  returns: paginationResultValidator(summaryShape),
+  handler: async (ctx, { workspaceId, paginationOpts }) => {
+    const userId = await getAuthUserId(ctx);
+    if (userId === null) return { page: [], isDone: true, continueCursor: "" };
+    await requireWorkspaceRoleFor(ctx, workspaceId, userId, "viewer");
+    const result = await ctx.db
+      .query("documents")
+      .withIndex("by_workspace_and_updated", (q) =>
+        q.eq("workspaceId", workspaceId),
+      )
+      .order("desc")
+      .paginate(paginationOpts);
+    return { ...result, page: result.page.map(toSummary) };
   },
 });
 

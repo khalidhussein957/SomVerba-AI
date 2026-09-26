@@ -227,6 +227,12 @@ function OrganizationDetail({ organization }: { organization: Organization }) {
     canBrowseWorkspaces ? { organizationId: organization._id } : "skip",
   );
   const inviteMember = useMutation(api.organizations.inviteMember);
+  const revokeInvitation = useMutation(api.organizations.revokeInvitation);
+  const now = useNow();
+  const pendingInvites = useQuery(
+    api.organizations.listInvitations,
+    isAdmin ? { organizationId: organization._id, now } : "skip",
+  );
   const setMemberRole = useMutation(api.organizations.setMemberRole);
   const removeMember = useMutation(api.organizations.removeMember);
   const updateOrganization = useMutation(
@@ -261,15 +267,22 @@ function OrganizationDetail({ organization }: { organization: Organization }) {
       );
       setInviteEmail("");
     } catch (err) {
-      // Strip the ERR_NO_ACCOUNT: prefix the server emits so users
-      // don't see the raw error code in their toast. Review fix #21.
-      let msg = errorMessage(err, "Invite failed.");
-      if (msg.startsWith("ERR_NO_ACCOUNT:")) {
-        msg = msg.slice("ERR_NO_ACCOUNT:".length).trim();
-      }
-      toast.error(msg);
+      toast.error(errorMessage(err, "Invite failed."));
     } finally {
       setInviting(false);
+    }
+  };
+
+  const onRevokeInvite = async (
+    invitationId: Id<"organizationInvitations">,
+    email: string,
+  ) => {
+    if (!window.confirm(`Revoke pending invitation to ${email}?`)) return;
+    try {
+      await revokeInvitation({ invitationId });
+      toast.success("Invitation revoked.");
+    } catch (err) {
+      toast.error(errorMessage(err, "Revoke failed."));
     }
   };
 
@@ -390,7 +403,8 @@ function OrganizationDetail({ organization }: { organization: Organization }) {
         <div className="rounded-2xl border border-border bg-card p-5">
           <p className="text-sm font-semibold">Invite members</p>
           <p className="mt-1 text-xs text-muted-foreground">
-            The user must have a SomVerba account already. Roles: student
+            They join once they accept — people without an account yet see
+            the invitation after signing up with that email. Roles: student
             (owns workspaces), faculty (creates them), supervisor
             (read-only across the org), org admin (full control).
           </p>
@@ -421,6 +435,44 @@ function OrganizationDetail({ organization }: { organization: Organization }) {
               Invite
             </Button>
           </div>
+        </div>
+      )}
+
+      {isAdmin && pendingInvites && pendingInvites.length > 0 && (
+        <div className="rounded-2xl border border-border bg-card p-5">
+          <p className="text-sm font-semibold">Pending invitations</p>
+          <ul className="mt-3 grid gap-2">
+            {pendingInvites.map((inv) => {
+              const expiresIn = Math.max(
+                0,
+                Math.round((inv.expiresAt - now) / (24 * 60 * 60 * 1000)),
+              );
+              return (
+                <li
+                  key={inv._id}
+                  className="flex items-center gap-3 rounded-md border border-border bg-background px-3 py-2"
+                >
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-medium">{inv.email}</p>
+                    <p className="text-[11px] text-muted-foreground">
+                      {ROLE_LABEL[inv.role]}
+                      {inv.assignmentTitle ? ` · ${inv.assignmentTitle}` : ""}
+                      {` · expires in ${expiresIn} day${expiresIn === 1 ? "" : "s"}`}
+                      {inv.invitedByName ? ` · from ${inv.invitedByName}` : ""}
+                    </p>
+                  </div>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => void onRevokeInvite(inv._id, inv.email)}
+                  >
+                    <Trash2 className="size-4" />
+                    Revoke
+                  </Button>
+                </li>
+              );
+            })}
+          </ul>
         </div>
       )}
 
@@ -775,11 +827,7 @@ function AssignmentRow({
           : "Student added.",
       );
     } catch (err) {
-      let msg = errorMessage(err, "Add failed.");
-      if (msg.startsWith("ERR_NO_ACCOUNT:")) {
-        msg = msg.slice("ERR_NO_ACCOUNT:".length).trim();
-      }
-      toast.error(msg);
+      toast.error(errorMessage(err, "Add failed."));
     } finally {
       setAdding(false);
     }

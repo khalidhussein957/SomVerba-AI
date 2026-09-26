@@ -52,6 +52,42 @@ describe("documents.list", () => {
   });
 });
 
+describe("documents.listForWorkspace", () => {
+  test("pages newest edit first and is member-gated", async () => {
+    const t = setupTest();
+    const alice = await t.run(async (ctx) =>
+      ctx.db.insert("users", { email: "alice-pages@example.com" }),
+    );
+    const bob = await t.run(async (ctx) =>
+      ctx.db.insert("users", { email: "bob-pages@example.com" }),
+    );
+    const asAlice = t.withIdentity({ subject: alice, issuer: "test" });
+    const asBob = t.withIdentity({ subject: bob, issuer: "test" });
+    for (const title of ["a", "b", "c"]) {
+      await asAlice.mutation(api.documents.create, { title });
+    }
+    const workspaceId = (await asAlice.query(api.documents.list, {}))[0]
+      .workspaceId!;
+    const first = await asAlice.query(api.documents.listForWorkspace, {
+      workspaceId,
+      paginationOpts: { numItems: 2, cursor: null },
+    });
+    expect(first.page.map((d) => d.title)).toEqual(["c", "b"]);
+    const rest = await asAlice.query(api.documents.listForWorkspace, {
+      workspaceId,
+      paginationOpts: { numItems: 2, cursor: first.continueCursor },
+    });
+    expect(rest.page.map((d) => d.title)).toEqual(["a"]);
+    expect(rest.isDone).toBe(true);
+    await expect(
+      asBob.query(api.documents.listForWorkspace, {
+        workspaceId,
+        paginationOpts: { numItems: 2, cursor: null },
+      }),
+    ).rejects.toThrow();
+  });
+});
+
 describe("documents.get", () => {
   test("returns null (not throws) for another user's document", async () => {
     const t = setupTest();

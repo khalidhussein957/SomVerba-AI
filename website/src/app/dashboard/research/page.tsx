@@ -2,7 +2,12 @@
 
 import { api } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
-import { useAction, useMutation, useQuery } from "convex/react";
+import {
+  useAction,
+  useMutation,
+  usePaginatedQuery,
+  useQuery,
+} from "convex/react";
 import {
   BookMarked,
   ExternalLink,
@@ -470,9 +475,12 @@ function SearchSection({ workspaceId }: { workspaceId: Id<"workspaces"> }) {
 // ─── Saved sources list ─────────────────────────────────────────────
 
 function SavedSourcesSection({ workspaceId }: { workspaceId: Id<"workspaces"> }) {
-  const sources = useQuery(api.researchSources.listForWorkspace, {
-    workspaceId,
-  });
+  const { results, status, loadMore } = usePaginatedQuery(
+    api.researchSources.listPageForWorkspace,
+    { workspaceId },
+    { initialNumItems: 25 },
+  );
+  const sources = status === "LoadingFirstPage" ? undefined : results;
   const remove = useMutation(api.researchSources.remove);
 
   return (
@@ -550,6 +558,21 @@ function SavedSourcesSection({ workspaceId }: { workspaceId: Id<"workspaces"> })
             </li>
           ))}
         </ul>
+      )}
+      {(status === "CanLoadMore" || status === "LoadingMore") && (
+        <div className="mt-3 flex justify-center">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => loadMore(25)}
+            disabled={status === "LoadingMore"}
+          >
+            {status === "LoadingMore" && (
+              <Loader2 className="size-3.5 animate-spin" />
+            )}
+            Load more
+          </Button>
+        </div>
       )}
     </section>
   );

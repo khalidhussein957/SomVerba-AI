@@ -592,6 +592,35 @@ button {
   background: var(--primary-softer);
 }
 
+/* ─── Chat ────────────────────────────────────────────────── */
+.chat-log {
+  display: grid;
+  gap: 8px;
+  max-height: 320px;
+  overflow-y: auto;
+}
+.chat-bubble {
+  max-width: 85%;
+  margin: 0;
+  padding: 8px 11px;
+  border-radius: 12px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.chat-bubble.user {
+  justify-self: end;
+  color: white;
+  background: var(--primary);
+}
+.chat-bubble.assistant {
+  justify-self: start;
+  color: var(--ink-strong);
+  border: 1px solid var(--border);
+  background: var(--bg-elev);
+}
+
 /* ─── Connect gate ────────────────────────────────────────── */
 .connect {
   display: grid;

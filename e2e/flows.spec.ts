@@ -374,3 +374,184 @@ test("citations: Suggest offers a matching saved source and cites it", async ({
     "Regular sleep improves memory consolidation in students (Walker, 2020).",
   );
 });
+
+test("documents: the page lists the workspace's documents", async ({ page }) => {
+  await signUp(page, `lister-${digits()}@example.test`);
+  const titles = [1, 2, 3].map((i) => `Paged doc ${i} ${digits()}`);
+  for (const title of titles) {
+    await newDocument(page, "Body.");
+    await page.getByPlaceholder("Untitled").fill(title);
+    await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+  }
+  const workspaces = await (await convexAs(page)).query(api.workspaces.listMine, {});
+  await page.goto("/dashboard/documents");
+  await expect(
+    page.getByRole("heading", { level: 1, name: workspaces[0].name }),
+  ).toBeVisible();
+  for (const title of titles) {
+    await expect(page.getByRole("link", { name: title })).toBeVisible();
+  }
+  await expect(page.getByRole("button", { name: "Load more" })).toHaveCount(0);
+});
+
+test("documents: past 40, Load more brings in the rest", async ({
+  page,
+  browser,
+}) => {
+  await signUp(page, `bulk-${digits()}@example.test`);
+  const convex = await convexAs(page);
+  const me = await convex.query(api.users.currentUser, {});
+  // The free plan caps documents at 5: the admin lifts it.
+  const adminCtx = await browser.newContext();
+  const adminPage = await adminCtx.newPage();
+  await signInOrUp(adminPage, "e2e-admin@example.test");
+  await (await convexAs(adminPage)).mutation(api.admin.setUserPlan, {
+    userId: me!._id,
+    planKey: "academic",
+  });
+  await adminCtx.close();
+
+  const [workspace] = await convex.query(api.workspaces.listMine, {});
+  for (let i = 1; i <= 43; i++) {
+    await convex.mutation(api.documents.create, {
+      workspaceId: workspace._id,
+      title: `Bulk ${String(i).padStart(2, "0")}`,
+    });
+  }
+  await page.goto("/dashboard/documents");
+  const cards = page.getByRole("link", { name: /^Bulk \d\d/ });
+  await expect(cards).toHaveCount(40);
+  // Newest first: the three oldest are on the next page.
+  await expect(page.getByRole("link", { name: /^Bulk 01/ })).toHaveCount(0);
+  await page.getByRole("button", { name: "Load more" }).click();
+  await expect(cards).toHaveCount(43);
+  await expect(page.getByRole("link", { name: /^Bulk 01/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Load more" })).toHaveCount(0);
+});
+
+test("organization: admin sees and revokes a pending invite", async ({ page }) => {
+  await signUp(page, `orgadmin-${digits()}@example.test`);
+  await page.goto("/dashboard/organization");
+  await page.getByRole("button", { name: "New organization" }).click();
+  const orgName = `E2E University ${digits()}`;
+  await page.getByPlaceholder("Name (e.g. Harvard Law School)").fill(orgName);
+  await page.getByRole("button", { name: "Create organization" }).click();
+  await expect(page.getByRole("heading", { name: orgName })).toBeVisible();
+
+  // Nobody has this email yet: the invite stays pending.
+  const invitee = `newcomer-${digits()}@example.test`;
+  await page.getByPlaceholder("member@example.com").fill(invitee);
+  await page.getByRole("button", { name: "Invite", exact: true }).click();
+  const pending = page
+    .getByText("Pending invitations", { exact: true })
+    .locator("..");
+  const row = pending.getByRole("listitem").filter({ hasText: invitee });
+  await expect(row).toBeVisible();
+  await expect(row).toContainText("expires in 30 days");
+
+  page.once("dialog", (d) => void d.accept());
+  await row.getByRole("button", { name: "Revoke" }).click();
+  await expect(page.getByText(invitee)).toHaveCount(0);
+  await expect(page.getByText("Pending invitations", { exact: true })).toHaveCount(0);
+});
+
+test("assistant: a new conversation gets a streamed reply", async ({ page }) => {
+  await signUp(page, `chatter-${digits()}@example.test`);
+  await page.goto("/dashboard/ai-assistant");
+  await page.getByRole("button", { name: "New conversation" }).first().click();
+  const box = page.getByPlaceholder("Ask me anything about your writing…");
+  await box.fill("How can I cite a journal article?");
+  await page.getByRole("button", { name: "Send" }).click();
+  // AI_FAKE echoes the message back as the assistant's reply.
+  await expect(
+    page.getByText("Improved: How can I cite a journal article?", { exact: true }),
+  ).toBeVisible();
+  await expect(box).toBeEnabled();
+});
+
+test("extension token: chat and rewrite streams accept it", async ({
+  page,
+  request,
+}) => {
+  await signUp(page, `ext-${digits()}@example.test`);
+  const convex = await convexAs(page);
+  const { token } = await convex.mutation(api.extension.mintForCurrentUser, {});
+  const conversationId = await convex.mutation(api.chat.createConversation, {});
+  const site = "http://127.0.0.1:3211";
+
+  // No session auth, just the token in the body (as the popup sends it).
+  const chat = await request.post(`${site}/ai/chat/stream`, {
+    data: { conversationId, userMessage: "Hello there", extensionToken: token },
+  });
+  expect(chat.status()).toBe(200);
+  expect(await chat.text()).toContain("Improved: Hello there");
+  const messages = await convex.query(api.chat.listMessages, { conversationId });
+  expect(messages.map((m) => m.role)).toEqual(["user", "assistant"]);
+
+  const rewrite = await request.post(`${site}/ai/rewrite/stream`, {
+    data: { text: "Sleep help memory.", intent: "improve", extensionToken: token },
+  });
+  expect(rewrite.status()).toBe(200);
+  expect(await rewrite.text()).toContain("Improved:");
+
+  const bad = await request.post(`${site}/ai/rewrite/stream`, {
+    data: { text: "x", intent: "improve", extensionToken: "not-a-token" },
+  });
+  expect(bad.status()).toBe(401);
+  const none = await request.post(`${site}/ai/chat/stream`, {
+    data: { conversationId, userMessage: "hi" },
+  });
+  expect(none.status()).toBe(401);
+});
+
+test("title: a rename in one tab shows in the other, no auth errors", async ({
+  page,
+  context,
+}) => {
+  const authErrors: string[] = [];
+  context.on("console", (m) => {
+    if (m.type() === "error" && /Not authenticated/.test(m.text()))
+      authErrors.push(m.text());
+  });
+  context.on("weberror", (e) => {
+    if (/Not authenticated/.test(e.error().message)) authErrors.push(e.error().message);
+  });
+  await signUp(page, `titler-${digits()}@example.test`);
+  await newDocument(page, "Title sync draft.");
+  const pageB = await context.newPage();
+  await pageB.goto(page.url());
+  await expect(pageB.locator(".sv-editor-root")).toContainText("Title sync draft.");
+
+  const title = `Renamed ${digits()}`;
+  await page.getByPlaceholder("Untitled").fill(title);
+  await expect(pageB.getByPlaceholder("Untitled")).toHaveValue(title);
+
+  // A fresh load (presence waits for auth) logs no auth errors.
+  await pageB.reload();
+  await expect(pageB.getByPlaceholder("Untitled")).toHaveValue(title);
+  await expect(pageB.locator(".sv-editor-root")).toContainText("Title sync draft.");
+  await pageB.waitForTimeout(2000);
+  expect(authErrors).toEqual([]);
+});
+
+test("google docs: rejects a non-Google link with a clear error", async ({
+  page,
+}) => {
+  await signUp(page, `gdocs-${digits()}@example.test`);
+  await page.goto("/dashboard/documents");
+  await expect(page.getByText("No documents yet")).toBeVisible();
+
+  await page.getByRole("button", { name: "Import from Google Docs" }).click();
+  await page
+    .getByRole("textbox", { name: "Google Docs link" })
+    .fill("https://example.com/document/d/abcdefghijklmnopqrstuvwxyz");
+  await page.getByRole("button", { name: "Import", exact: true }).click();
+
+  // Rejected before any fetch: the friendly error, and no document.
+  await expect(
+    page.getByText("That isn't a Google Docs link. Paste a link like"),
+  ).toBeVisible();
+  await expect(page).toHaveURL(/\/dashboard\/documents$/);
+  await expect(page.getByText("No documents yet")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Import", exact: true })).toBeEnabled();
+});

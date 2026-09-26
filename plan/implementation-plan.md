@@ -854,9 +854,10 @@ insertion inline (still routed through the citations page).
 - [x] Tone adjustment — `tone` intent (popup Home tab).
 - [x] Shorten — `shorten` intent.
 - [x] Expand — `expand` intent.
-- [-] AI chat in extension — deferred; the popup Research tab
-      launches the web app's `/dashboard/ai-assistant` in a new
-      tab instead of embedding a chat surface.
+- [x] AI chat in extension — popup Chat tab continues the user's
+      latest AI Assistant conversation (`extension:chatConversation`)
+      and streams replies from `/ai/chat/stream` with the extension
+      token.
 - [x] Research selected text — Research tab's search field
       opens `/dashboard/research?q=<selection>` in a new tab.
 - [x] Inline citation suggestions — shipped in the editor, not the
@@ -1015,8 +1016,11 @@ shipped and the remaining institutional-tier scope.
 - [ ] Real-time collaboration — see Phase 11.
 - [ ] Cross-org anonymized benchmarks (opt-in). Nice-to-have on
       top of institutional analytics.
-- [ ] Pending-invite fallback for org / assignment invitations
+- [x] Pending-invite fallback for org / assignment invitations
       (workspaceInvitations pattern applied to organizations).
+      `organizationInvitations` + invitee accept/decline landed with
+      the review-fix batch; admin `listInvitations` / `revokeInvitation`
+      + pending list on `/dashboard/organization` complete it.
 
 ## Phase 10: Advanced Intelligence
 

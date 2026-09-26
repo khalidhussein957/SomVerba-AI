@@ -1,5 +1,6 @@
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { ConvexError, v } from "convex/values";
+import { paginationOptsValidator, paginationResultValidator } from "convex/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import {
   internalMutation,
@@ -58,43 +59,53 @@ async function loadOwnedConversation(
 // ─── Queries ─────────────────────────────────────────────────────────
 
 export const listConversations = query({
-  args: {},
-  returns: v.array(conversationShape),
-  handler: async (ctx) => {
+  args: { paginationOpts: paginationOptsValidator },
+  returns: paginationResultValidator(conversationShape),
+  handler: async (ctx, { paginationOpts }) => {
     const userId = await requireUser(ctx);
-    const rows = await ctx.db
+    const result = await ctx.db
       .query("conversations")
       .withIndex("by_user_and_updated", (q) => q.eq("userId", userId))
       .order("desc")
-      .take(100);
-    return rows.map((r) => ({
-      _id: r._id,
-      _creationTime: r._creationTime,
-      title: r.title,
-      updatedAt: r.updatedAt,
-    }));
+      .paginate(paginationOpts);
+    return {
+      ...result,
+      page: result.page.map((r) => ({
+        _id: r._id,
+        _creationTime: r._creationTime,
+        title: r.title,
+        updatedAt: r.updatedAt,
+      })),
+    };
   },
 });
 
+/** Newest first; the chat pane reverses each load and pages backwards. */
 export const listMessages = query({
-  args: { conversationId: v.id("conversations") },
-  returns: v.array(messageShape),
-  handler: async (ctx, { conversationId }) => {
+  args: {
+    conversationId: v.id("conversations"),
+    paginationOpts: paginationOptsValidator,
+  },
+  returns: paginationResultValidator(messageShape),
+  handler: async (ctx, { conversationId, paginationOpts }) => {
     await loadOwnedConversation(ctx, conversationId);
-    const rows = await ctx.db
+    const result = await ctx.db
       .query("chatMessages")
       .withIndex("by_conversation", (q) =>
         q.eq("conversationId", conversationId),
       )
-      .order("asc")
-      .take(500);
-    return rows.map((r) => ({
-      _id: r._id,
-      _creationTime: r._creationTime,
-      role: r.role,
-      content: r.content,
-      model: r.model,
-    }));
+      .order("desc")
+      .paginate(paginationOpts);
+    return {
+      ...result,
+      page: result.page.map((r) => ({
+        _id: r._id,
+        _creationTime: r._creationTime,
+        role: r.role,
+        content: r.content,
+        model: r.model,
+      })),
+    };
   },
 });
 
