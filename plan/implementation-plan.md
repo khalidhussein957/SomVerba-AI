@@ -1013,8 +1013,11 @@ shipped and the remaining institutional-tier scope.
 - [ ] Real-time collaboration — see Phase 11.
 - [ ] Cross-org anonymized benchmarks (opt-in). Nice-to-have on
       top of institutional analytics.
-- [ ] Pending-invite fallback for org / assignment invitations
+- [x] Pending-invite fallback for org / assignment invitations
       (workspaceInvitations pattern applied to organizations).
+      `organizationInvitations` + invitee accept/decline landed with
+      the review-fix batch; admin `listInvitations` / `revokeInvitation`
+      + pending list on `/dashboard/organization` complete it.
 
 ## Phase 10: Advanced Intelligence
 
