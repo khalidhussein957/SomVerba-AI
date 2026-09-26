@@ -2,7 +2,7 @@
 import { convexTest } from "convex-test";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import rateLimiterSchema from "../node_modules/@convex-dev/rate-limiter/src/component/schema";
-import { api } from "./_generated/api";
+import { api, internal } from "./_generated/api";
 import schema from "./schema";
 
 const appModules = import.meta.glob("./**/*.ts");
@@ -216,5 +216,46 @@ describe("detect claims (AI)", () => {
       text,
     });
     expect(found).toEqual(["Sleep improves memory.", "Exercise reduces stress."]);
+  });
+});
+
+describe("orphan claim sweep", () => {
+  test("deletes old claims whose mark left the doc; keeps the rest", async () => {
+    const t = setupTest();
+    const a = await docOwnedBy(t, "alice@example.com");
+    const asAlice = t.withIdentity({ subject: a.userId, issuer: "test" });
+    const kept = await asAlice.mutation(api.claims.create, {
+      documentId: a.documentId,
+      text: "Still in the doc.",
+    });
+    const orphan = await asAlice.mutation(api.claims.create, {
+      documentId: a.documentId,
+      text: "Deleted from the doc.",
+    });
+    await t.run(async (ctx) => {
+      // The saved doc only carries the first claim's mark.
+      await ctx.db.patch(a.documentId, {
+        contentJson: JSON.stringify({ marks: [{ type: "claim", attrs: { claimId: kept } }] }),
+      });
+      await ctx.db.insert("claimEvidence", {
+        claimId: orphan,
+        workspaceId: a.workspaceId,
+        sourceId: a.sourceId,
+        claim: "Deleted from the doc.",
+        role: "supporting",
+      });
+    });
+
+    // A day hasn't passed: nothing goes (undo must still work).
+    await t.mutation(internal.claims.sweepOrphans, {});
+    expect(await t.run((ctx) => ctx.db.query("claims").collect())).toHaveLength(2);
+
+    // Treat both as old: only the orphan and its evidence go.
+    await t.mutation(internal.claims.sweepOrphans, { before: Date.now() + 1 });
+    const left = await t.run(async (ctx) => ({
+      claims: (await ctx.db.query("claims").collect()).map((c) => c._id),
+      evidence: await ctx.db.query("claimEvidence").collect(),
+    }));
+    expect(left).toEqual({ claims: [kept], evidence: [] });
   });
 });
