@@ -1,6 +1,6 @@
 /// <reference types="vite/client" />
 import { convexTest } from "convex-test";
-import { describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import rateLimiterSchema from "../node_modules/@convex-dev/rate-limiter/src/component/schema";
 import { api } from "./_generated/api";
 import schema from "./schema";
@@ -58,7 +58,7 @@ describe("claims", () => {
     });
     expect(claim).toMatchObject({
       text: "X has a positive relationship with Y.",
-      supporting: 0,
+      evidence: [],
     });
 
     await t.run((ctx) =>
@@ -73,7 +73,7 @@ describe("claims", () => {
     [claim] = await asAlice.query(api.claims.listForDocument, {
       documentId: a.documentId,
     });
-    expect(claim.supporting).toBe(1);
+    expect(claim.evidence).toMatchObject([{ role: "supporting" }]);
   });
 
   test("other users can't mark claims in someone else's document", async () => {
@@ -109,5 +109,70 @@ describe("claims", () => {
       evidence: await ctx.db.query("claimEvidence").collect(),
     }));
     expect(left).toEqual({ claims: [], evidence: [] });
+  });
+});
+
+describe("find evidence (AI)", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  });
+
+  test("saves supporting/conflicting verdicts, drops unrelated", async () => {
+    // Evidence finding is charged as "ask": a paid-plan feature, so
+    // alice is Pro (Gemini).
+    vi.stubEnv("GEMINI_API_KEY", "test-key");
+    const verdicts = {
+      results: [
+        { source: 1, role: "unrelated", confidence: 0.9, quote: "", notes: "" },
+        { source: 2, role: "supporting", confidence: 0.8, quote: "X increased by 23%", notes: "Direct finding." },
+      ],
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json({
+          candidates: [
+            {
+              content: { role: "model", parts: [{ text: JSON.stringify(verdicts) }] },
+              finishReason: "STOP",
+            },
+          ],
+          usageMetadata: { promptTokenCount: 100, candidatesTokenCount: 40 },
+        }),
+      ),
+    );
+    const t = setupTest();
+    const a = await docOwnedBy(t, "alice@example.com");
+    // A second, newer source: sources are judged newest first, so this
+    // one is "Source 1" and Paper A is "Source 2".
+    await t.run((ctx) =>
+      ctx.db.insert("researchSources", {
+        workspaceId: a.workspaceId,
+        userId: a.userId,
+        title: "Unrelated paper",
+        content: "About something else.",
+        updatedAt: 1,
+      }),
+    );
+    await t.run((ctx) =>
+      ctx.db.insert("userSubscriptions", { userId: a.userId, planKey: "pro", since: 0 }),
+    );
+    const asAlice = t.withIdentity({ subject: a.userId, issuer: "test" });
+    const claimId = await asAlice.mutation(api.claims.create, {
+      documentId: a.documentId,
+      text: "X has a positive relationship with Y.",
+    });
+
+    const result = await asAlice.action(api.ai.claimActions.findEvidence, {
+      claimId,
+    });
+    expect(result).toEqual({ supporting: 1, conflicting: 0 });
+    const [claim] = await asAlice.query(api.claims.listForDocument, {
+      documentId: a.documentId,
+    });
+    expect(claim.evidence).toEqual([
+      { sourceTitle: "Paper A", role: "supporting", quote: "X increased by 23%" },
+    ]);
   });
 });

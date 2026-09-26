@@ -42,18 +42,41 @@ export function parseOutlineJson(raw: string): {
     }));
 }
 
-export function parseEvidenceJson(raw: string): {
+type Evidence = {
   role: "supporting" | "conflicting" | "gap" | "context" | "unrelated";
   confidence: number;
   quote: string;
   notes: string;
-} {
+};
+
+export function parseEvidenceJson(raw: string): Evidence {
   let parsed: Record<string, unknown>;
   try {
     parsed = JSON.parse(stripFences(raw)) as Record<string, unknown>;
   } catch {
     throw new Error("Model returned invalid JSON for evidence");
   }
+  return cleanEvidence(parsed);
+}
+
+/** claim.evidence.v1: one verdict per numbered source (1-based). */
+export function parseClaimEvidenceJson(
+  raw: string,
+): (Evidence & { source: number })[] {
+  let parsed: { results?: unknown };
+  try {
+    parsed = JSON.parse(stripFences(raw)) as { results?: unknown };
+  } catch {
+    throw new Error("Model returned invalid JSON for evidence");
+  }
+  if (!Array.isArray(parsed.results)) return [];
+  return parsed.results
+    .filter((r): r is Record<string, unknown> => typeof r === "object" && r !== null)
+    .map((r) => ({ source: Number(r.source), ...cleanEvidence(r) }))
+    .filter((r) => Number.isInteger(r.source));
+}
+
+function cleanEvidence(parsed: Record<string, unknown>): Evidence {
   const role = String(parsed.role ?? "unrelated");
   const validRoles = new Set([
     "supporting",

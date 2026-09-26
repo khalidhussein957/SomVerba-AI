@@ -2,7 +2,7 @@
 
 import { api } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
-import { useMutation, useQuery } from "convex/react";
+import { useAction, useMutation, useQuery } from "convex/react";
 import type { EditorRightTab } from "@/stores/ui";
 import {
   AlertTriangle,
@@ -52,7 +52,8 @@ import {
   renderCommentBody,
 } from "@/components/dashboard/mention-input";
 import { checkPlanGate } from "@/lib/plan-gate";
-import { cn } from "@/lib/utils";
+import { cn, errorMessage } from "@/lib/utils";
+import { toast } from "sonner";
 
 export type GrammarCategory =
   | "grammar"
@@ -1916,7 +1917,30 @@ function ClaimsTab({
   onRemove: (claimId: Id<"claims">) => void;
 }) {
   const all = useQuery(api.claims.listForDocument, { documentId });
-  const claims = all?.filter((c) => liveIds.has(c._id)) ?? [];
+  const claims = (all ?? [])
+    .filter((c) => liveIds.has(c._id))
+    .map((c) => ({
+      ...c,
+      supporting: c.evidence.filter((e) => e.role === "supporting").length,
+      conflicting: c.evidence.filter((e) => e.role === "conflicting").length,
+    }));
+  const findEvidence = useAction(api.ai.claimActions.findEvidence);
+  const [finding, setFinding] = useState<Id<"claims"> | null>(null);
+  const onFind = async (claimId: Id<"claims">) => {
+    setFinding(claimId);
+    try {
+      const r = await findEvidence({ claimId });
+      toast.success(
+        r.supporting + r.conflicting === 0
+          ? "No supporting or conflicting evidence in your sources."
+          : `Found ${r.supporting} supporting, ${r.conflicting} conflicting.`,
+      );
+    } catch (err) {
+      toast.error(errorMessage(err, "Couldn't check the sources."));
+    } finally {
+      setFinding(null);
+    }
+  };
   const unsupported = claims.filter((c) => c.supporting === 0).length;
   return (
     <div className="grid gap-4 p-4">
@@ -1955,6 +1979,28 @@ function ClaimsTab({
                 >
                   {c.text}
                 </button>
+                {c.evidence.length > 0 && (
+                  <ul className="grid gap-1.5">
+                    {c.evidence.map((e, i) => (
+                      <li key={i} className="text-xs">
+                        <span
+                          className={cn(
+                            "font-semibold",
+                            e.role === "supporting" ? "text-primary" : "text-amber-700 dark:text-amber-400",
+                          )}
+                        >
+                          {e.role === "supporting" ? "Supports" : "Conflicts"}:
+                        </span>{" "}
+                        <span className="text-foreground">{e.sourceTitle}</span>
+                        {e.quote && (
+                          <span className="block italic text-muted-foreground">
+                            “{e.quote}”
+                          </span>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                )}
                 <div className="flex items-center justify-between text-xs">
                   <span
                     className={cn(
@@ -1969,13 +2015,24 @@ function ClaimsTab({
                       : "Unsupported"}
                     {c.conflicting > 0 && ` · ${c.conflicting} conflicting`}
                   </span>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    onClick={() => onRemove(c._id)}
-                  >
-                    Unmark
-                  </Button>
+                  <div className="flex gap-1">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={finding !== null}
+                      onClick={() => void onFind(c._id)}
+                    >
+                      {finding === c._id && <Loader2 className="size-3.5 animate-spin" />}
+                      Find evidence
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => onRemove(c._id)}
+                    >
+                      Unmark
+                    </Button>
+                  </div>
                 </div>
               </li>
             ))}

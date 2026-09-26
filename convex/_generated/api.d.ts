@@ -13,6 +13,7 @@ import type * as academicProjectsInternal from "../academicProjectsInternal.js";
 import type * as admin from "../admin.js";
 import type * as ai_chat from "../ai/chat.js";
 import type * as ai_chatStream from "../ai/chatStream.js";
+import type * as ai_claimActions from "../ai/claimActions.js";
 import type * as ai_context from "../ai/context.js";
 import type * as ai_feedback from "../ai/feedback.js";
 import type * as ai_fileProcess from "../ai/fileProcess.js";
@@ -86,6 +87,7 @@ declare const fullApi: ApiFromModules<{
   admin: typeof admin;
   "ai/chat": typeof ai_chat;
   "ai/chatStream": typeof ai_chatStream;
+  "ai/claimActions": typeof ai_claimActions;
   "ai/context": typeof ai_context;
   "ai/feedback": typeof ai_feedback;
   "ai/fileProcess": typeof ai_fileProcess;

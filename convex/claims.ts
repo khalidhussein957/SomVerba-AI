@@ -1,8 +1,15 @@
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { ConvexError, v } from "convex/values";
 import type { Id } from "./_generated/dataModel";
-import { mutation, query, type MutationCtx } from "./_generated/server";
+import {
+  internalMutation,
+  internalQuery,
+  mutation,
+  query,
+  type MutationCtx,
+} from "./_generated/server";
 import { loadDocumentWithRole } from "./documents";
+import schema from "./schema";
 
 /**
  * Claims marked in a document. The editor's `claim` mark carries the
@@ -12,6 +19,12 @@ import { loadDocumentWithRole } from "./documents";
 
 const MAX_CLAIM_CHARS = 1000;
 const MAX_CLAIMS_PER_DOC = 200;
+// Sources judged per "Find evidence" run, and excerpt length each: one
+// AI request covers them all.
+const EVIDENCE_SOURCES = 8;
+const EVIDENCE_EXCERPT_CHARS = 1500;
+
+const evidenceRole = schema.tables.claimEvidence.validator.fields.role;
 
 export const create = mutation({
   args: { documentId: v.id("documents"), text: v.string() },
@@ -42,8 +55,9 @@ export const listForDocument = query({
     v.object({
       _id: v.id("claims"),
       text: v.string(),
-      supporting: v.number(),
-      conflicting: v.number(),
+      evidence: v.array(
+        v.object({ sourceTitle: v.string(), role: evidenceRole, quote: v.string() }),
+      ),
     }),
   ),
   handler: async (ctx, { documentId }) => {
@@ -58,11 +72,19 @@ export const listForDocument = query({
           .query("claimEvidence")
           .withIndex("by_claim", (q) => q.eq("claimId", c._id))
           .take(50);
+        const shown = evidence.filter(
+          (e) => e.role === "supporting" || e.role === "conflicting",
+        );
         return {
           _id: c._id,
           text: c.text,
-          supporting: evidence.filter((e) => e.role === "supporting").length,
-          conflicting: evidence.filter((e) => e.role === "conflicting").length,
+          evidence: await Promise.all(
+            shown.map(async (e) => ({
+              sourceTitle: (await ctx.db.get(e.sourceId))?.title ?? "Deleted source",
+              role: e.role,
+              quote: e.quote ?? "",
+            })),
+          ),
         };
       }),
     );
@@ -77,6 +99,76 @@ export const remove = mutation({
     if (claim === null) return null;
     await loadDocumentWithRole(ctx, claim.documentId, "editor");
     await deleteClaim(ctx, claimId);
+    return null;
+  },
+});
+
+/** Claim + its workspace's newest sources, for ai/claimActions. */
+export const getForEvidence = internalQuery({
+  args: { claimId: v.id("claims") },
+  returns: v.object({
+    text: v.string(),
+    workspaceId: v.id("workspaces"),
+    sources: v.array(v.object({ _id: v.id("researchSources"), label: v.string() })),
+  }),
+  handler: async (ctx, { claimId }) => {
+    const claim = await ctx.db.get(claimId);
+    if (claim === null) throw new ConvexError("Claim not found");
+    // Runs under the calling action's auth.
+    await loadDocumentWithRole(ctx, claim.documentId, "editor");
+    const sources = await ctx.db
+      .query("researchSources")
+      .withIndex("by_workspace", (q) => q.eq("workspaceId", claim.workspaceId))
+      .order("desc")
+      .take(EVIDENCE_SOURCES);
+    return {
+      text: claim.text,
+      workspaceId: claim.workspaceId,
+      sources: sources.map((s) => ({
+        _id: s._id,
+        label: [
+          s.title,
+          [s.authors?.slice(0, 3).join(", "), s.year].filter(Boolean).join(", "),
+          s.content.slice(0, EVIDENCE_EXCERPT_CHARS),
+        ]
+          .filter(Boolean)
+          .join("\n"),
+      })),
+    };
+  },
+});
+
+/** Replace a claim's evidence with a fresh AI run's verdicts. */
+export const saveEvidence = internalMutation({
+  args: {
+    claimId: v.id("claims"),
+    rows: v.array(
+      v.object({
+        sourceId: v.id("researchSources"),
+        role: evidenceRole,
+        quote: v.string(),
+        notes: v.string(),
+        aiConfidence: v.number(),
+      }),
+    ),
+  },
+  returns: v.null(),
+  handler: async (ctx, { claimId, rows }) => {
+    const claim = await ctx.db.get(claimId);
+    if (claim === null) return null;
+    const old = await ctx.db
+      .query("claimEvidence")
+      .withIndex("by_claim", (q) => q.eq("claimId", claimId))
+      .take(50);
+    for (const e of old) await ctx.db.delete(e._id);
+    for (const r of rows) {
+      await ctx.db.insert("claimEvidence", {
+        ...r,
+        claimId,
+        workspaceId: claim.workspaceId,
+        claim: claim.text,
+      });
+    }
     return null;
   },
 });
