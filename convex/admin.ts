@@ -308,6 +308,8 @@ export const recentAiErrors = query({
       feature: v.string(),
       model: v.string(),
       tier: v.optional(v.union(v.literal("small"), v.literal("large"))),
+      provider: v.optional(v.string()),
+      errorCode: v.optional(v.string()),
       errorMessage: v.optional(v.string()),
       userEmail: v.union(v.string(), v.null()),
     }),
@@ -331,6 +333,8 @@ export const recentAiErrors = query({
         feature: r.feature,
         model: r.model,
         tier: r.tier,
+        provider: r.provider,
+        errorCode: r.errorCode,
         errorMessage: r.errorMessage,
         userEmail: user?.email ?? null,
       });

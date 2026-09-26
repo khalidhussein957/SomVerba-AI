@@ -4,6 +4,7 @@ import { ConvexError } from "convex/values";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import rateLimiterSchema from "../node_modules/@convex-dev/rate-limiter/src/component/schema";
 import { api } from "./_generated/api";
+import { classifyProviderError } from "./ai/providerErrors";
 import schema from "./schema";
 
 const appModules = import.meta.glob("./**/*.ts");
@@ -263,5 +264,21 @@ describe("streaming fallback", () => {
     expect(logs.filter((l) => l.status === "error")).toHaveLength(2);
     expect(logs.find((l) => l.status === "success")?.model).toBe("gpt-4o-mini");
     expect(usage[0].smallCount).toBe(1);
+    // One request: every row shares its id; provider + code recorded.
+    expect(new Set(logs.map((l) => l.requestId)).size).toBe(1);
+    expect(logs.map((l) => l.provider).sort()).toEqual([
+      "openai",
+      "openrouter",
+      "openrouter",
+    ]);
+    expect(
+      logs.filter((l) => l.status === "error").map((l) => l.errorCode),
+    ).toEqual(["upstream", "upstream"]);
+  });
+
+  test("a stalled provider is classified as a timeout", () => {
+    const err = new Error("Provider timed out: no output after 30s");
+    err.name = "TimeoutError";
+    expect(classifyProviderError(err)).toBe("timeout");
   });
 });
