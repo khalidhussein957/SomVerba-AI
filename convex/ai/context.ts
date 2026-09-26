@@ -31,9 +31,13 @@ export type ContextOptions = {
   documentId?: Id<"documents">;
   workspaceId?: Id<"workspaces">;
   includeResearch?: boolean;
-  // Bytes of surrounding doc text to include around the selection.
+  // Chars of surrounding doc text to include around the selection.
   // Defaults to 2000. Pass 0 to disable document context entirely.
   documentContextChars?: number;
+  // The text the request operates on (the editor selection). When it
+  // is found in the document, context is its section path plus the
+  // neighbouring paragraphs instead of the document's opening.
+  anchorText?: string;
 };
 
 const DEFAULT_DOC_CONTEXT_CHARS = 2000;
@@ -143,13 +147,14 @@ export async function buildContextPreamble(
   if (doc !== null) {
     const chars = opts.documentContextChars ?? DEFAULT_DOC_CONTEXT_CHARS;
     if (chars > 0) {
-      const text = extractPlainText(doc);
+      const blocks = documentBlocks(doc);
+      const text =
+        (opts.anchorText && focusedContext(blocks, opts.anchorText, chars)) ||
+        clip(blocks.map((b) => b.text).join("\n\n"), chars);
       if (text.length > 0) {
-        const clipped =
-          text.length > chars ? `${text.slice(0, chars)}…` : text;
         untrusted.push(
           `Current document (title: ${doc.title || "Untitled"}). ` +
-            `Match its voice + style:\n${clipped}`,
+            `Match its voice + style:\n${text}`,
         );
       }
     }
@@ -259,19 +264,71 @@ function prettyLevel(
   }
 }
 
-/**
- * Extract plain text from a Tiptap ProseMirror JSON document. Mirrors
- * the client-side `extractPlainText` in document-editor.tsx; kept here
- * so the context builder doesn't have to reach across the runtime
- * boundary.
- */
-function extractPlainText(doc: Doc<"documents">): string {
+type Block = { text: string; headingLevel?: number };
+
+/** Top-level blocks of a Tiptap document as plain text; headings keep
+ *  their level so the section path around a selection can be rebuilt. */
+function documentBlocks(doc: Doc<"documents">): Block[] {
+  let root: { content?: unknown[] };
   try {
-    const parsed = JSON.parse(doc.contentJson) as unknown;
-    return walkNode(parsed).trim();
+    root = JSON.parse(doc.contentJson);
   } catch {
-    return "";
+    return [];
   }
+  return (root.content ?? [])
+    .map((node) => {
+      const n = node as { type?: string; attrs?: { level?: number } };
+      return {
+        text: walkNode(node).trim(),
+        headingLevel: n.type === "heading" ? (n.attrs?.level ?? 1) : undefined,
+      };
+    })
+    .filter((b) => b.text.length > 0);
+}
+
+const squash = (s: string) => s.replace(/\s+/g, " ").trim();
+const clip = (s: string, n: number) =>
+  s.length > n ? `${s.slice(0, n)}…` : s;
+
+/**
+ * Context for a selection: the heading path of its section, then the
+ * paragraph before, the paragraph containing it, and the one after.
+ * Null when the selection isn't in the saved document (unsaved edits,
+ * extension text), so the caller falls back to the document opening.
+ */
+function focusedContext(
+  blocks: Block[],
+  anchorText: string,
+  chars: number,
+): string | null {
+  // ponytail: first-80-chars substring match; a repeated phrase picks
+  // its first occurrence. Send the selection offset if that matters.
+  const needle = squash(anchorText).slice(0, 80);
+  if (needle.length === 0) return null;
+  const i = blocks.findIndex((b) => squash(b.text).includes(needle));
+  if (i < 0) return null;
+
+  const path: string[] = [];
+  let level = Infinity;
+  for (let j = i; j >= 0; j--) {
+    const h = blocks[j].headingLevel;
+    if (h !== undefined && h < level) {
+      path.unshift(blocks[j].text);
+      level = h;
+    }
+  }
+  const isBody = (b: Block) => b.headingLevel === undefined;
+  const before = blocks.slice(0, i).reverse().find(isBody);
+  const after = blocks.slice(i + 1).find(isBody);
+  const each = Math.floor(chars / 3);
+  return [
+    path.length > 0 && `Section: ${path.join(" > ")}`,
+    before && `Paragraph before:\n${clip(before.text, each)}`,
+    `Paragraph containing the selection:\n${clip(blocks[i].text, each)}`,
+    after && `Paragraph after:\n${clip(after.text, each)}`,
+  ]
+    .filter(Boolean)
+    .join("\n\n");
 }
 
 function walkNode(node: unknown): string {
