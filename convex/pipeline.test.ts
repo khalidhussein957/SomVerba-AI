@@ -182,7 +182,7 @@ describe("document context follows the selection", () => {
     content: [{ type: "text", text }],
   });
 
-  test("sends the selection's section and neighbours, not the doc opening", async () => {
+  test("sends the selection's section, neighbours and project, not the doc opening", async () => {
     vi.stubEnv("OPENROUTER_API_KEY", "test-key");
     const fetchSpy = vi.fn(async (_url: string, _init?: RequestInit) =>
       sseReply(),
@@ -212,13 +212,23 @@ describe("document context follows the selection", () => {
           para("Paragraph after the selection."),
         ],
       };
-      return await ctx.db.insert("documents", {
+      const documentId = await ctx.db.insert("documents", {
         userId: alice.id,
         workspaceId,
         title: "Thesis",
         contentJson: JSON.stringify(content),
         updatedAt: 0,
       });
+      await ctx.db.insert("academicProjects", {
+        workspaceId,
+        userId: alice.id,
+        documentId,
+        title: "Student wellbeing thesis",
+        status: "in-progress",
+        researchQuestions: ["Does sleep predict exam scores?"],
+        updatedAt: 0,
+      });
+      return documentId;
     });
 
     const res = await alice.as.fetch(
@@ -232,6 +242,9 @@ describe("document context follows the selection", () => {
     expect(sent).toContain("Paragraph before the selection.");
     expect(sent).toContain("Paragraph after the selection.");
     expect(sent).not.toContain("OPENING-PARAGRAPH-FAR-AWAY");
+    // The document belongs to a project, so its requirements come along.
+    expect(sent).toContain("Academic project requirements");
+    expect(sent).toContain("Does sleep predict exam scores?");
   });
 });
 

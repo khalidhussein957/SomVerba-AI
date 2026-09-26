@@ -5,6 +5,7 @@ import { ConvexError, v } from "convex/values";
 import { internal } from "../_generated/api";
 import { action } from "../_generated/server";
 import type { Id } from "../_generated/dataModel";
+import { buildProjectSpec } from "./context";
 import { startAiRun } from "./pipeline";
 import { generateAndFinish } from "./providers";
 import { getPrompt } from "./prompts";
@@ -28,72 +29,6 @@ import {
  * `generateAndFinish` (providers.ts). They read project + source data via internal
  * queries to keep the ctx.db access on the default runtime.
  */
-
-// ─── Shared helpers ─────────────────────────────────────────────────
-
-function buildProjectSpec(project: {
-  title: string;
-  role?: string;
-  academicLevel?: string;
-  fieldOfStudy?: string;
-  specialization?: string;
-  researchInterests?: string[];
-  researchTopic?: string;
-  researchQuestions?: string[];
-  researchObjectives?: string[];
-  researchHypothesis?: string;
-  methodology?: string;
-  documentType?: string;
-  targetWordCount?: number;
-  requiredSourceCount?: number;
-  requiredSections?: string[];
-  universityGuidelines?: string;
-  supervisorInstructions?: string;
-  customInstructions?: string;
-}): string {
-  const bits: string[] = [];
-  bits.push(`Title: ${project.title}`);
-  if (project.documentType) bits.push(`Document type: ${project.documentType}`);
-  if (project.academicLevel)
-    bits.push(`Academic level: ${project.academicLevel}`);
-  if (project.role) bits.push(`Writer role: ${project.role}`);
-  if (project.fieldOfStudy) bits.push(`Field: ${project.fieldOfStudy}`);
-  if (project.specialization)
-    bits.push(`Specialization: ${project.specialization}`);
-  if (project.researchInterests?.length)
-    bits.push(`Research interests: ${project.researchInterests.join(", ")}`);
-  if (project.researchTopic) bits.push(`Topic: ${project.researchTopic}`);
-  if (project.researchQuestions?.length) {
-    bits.push(
-      `Research questions:\n${project.researchQuestions.map((q) => `- ${q}`).join("\n")}`,
-    );
-  }
-  if (project.researchObjectives?.length) {
-    bits.push(
-      `Objectives:\n${project.researchObjectives.map((o) => `- ${o}`).join("\n")}`,
-    );
-  }
-  if (project.researchHypothesis)
-    bits.push(`Hypothesis: ${project.researchHypothesis}`);
-  if (project.methodology) bits.push(`Methodology: ${project.methodology}`);
-  if (project.targetWordCount)
-    bits.push(`Target word count: ${project.targetWordCount}`);
-  if (project.requiredSourceCount)
-    bits.push(`Required sources: ${project.requiredSourceCount}`);
-  if (project.requiredSections?.length) {
-    bits.push(`Required sections: ${project.requiredSections.join(", ")}`);
-  }
-  if (project.universityGuidelines) {
-    bits.push(`University guidelines: ${project.universityGuidelines}`);
-  }
-  if (project.supervisorInstructions) {
-    bits.push(`Supervisor: ${project.supervisorInstructions}`);
-  }
-  if (project.customInstructions) {
-    bits.push(`Custom AI instructions: ${project.customInstructions}`);
-  }
-  return bits.join("\n\n");
-}
 
 // ─── generateOutline ────────────────────────────────────────────────
 
