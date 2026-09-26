@@ -74,6 +74,28 @@ const rewriteRef = makeFunctionReference<
   RewriteResult
 >
 
+export type ChatMessage = { role: "user" | "assistant"; content: string }
+type ChatConversation = { conversationId: string; messages: ChatMessage[] }
+
+const chatConversationRef = makeFunctionReference<
+  "mutation",
+  { token: string; fresh?: boolean },
+  ChatConversation | null
+>("extension:chatConversation") as unknown as FunctionReference<
+  "mutation",
+  "public",
+  { token: string; fresh?: boolean },
+  ChatConversation | null
+>
+
+/** Latest chat (or a new one when `fresh`); null for a dead token. */
+export async function openChat(
+  token: string,
+  fresh = false
+): Promise<ChatConversation | null> {
+  return convex.mutation(chatConversationRef, { token, fresh })
+}
+
 export async function fetchUserForToken(
   token: string
 ): Promise<ExtensionUser | null> {

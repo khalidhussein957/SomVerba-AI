@@ -1,4 +1,3 @@
-import { getAuthUserId } from "@convex-dev/auth/server";
 import type { Id } from "../_generated/dataModel";
 import { httpAction } from "../_generated/server";
 import { MAX_HINT_CHARS, REWRITE_INTENTS } from "./intents";
@@ -6,6 +5,7 @@ import {
   AiRunError,
   CORS_HEADERS,
   jsonError,
+  resolveAiUser,
   startAiRun,
   streamAiRun,
 } from "./pipeline";
@@ -22,9 +22,6 @@ export const rewriteStream = httpAction(async (ctx, request) => {
   if (request.method === "OPTIONS") {
     return new Response(null, { status: 204, headers: CORS_HEADERS });
   }
-  const userId = await getAuthUserId(ctx);
-  if (userId === null) return jsonError(401, "Not authenticated");
-
   let body: {
     text?: unknown;
     intent?: unknown;
@@ -32,11 +29,23 @@ export const rewriteStream = httpAction(async (ctx, request) => {
     documentId?: unknown;
     workspaceId?: unknown;
     includeResearch?: unknown;
+    extensionToken?: unknown;
   };
   try {
     body = await request.json();
   } catch {
     return jsonError(400, "Invalid JSON body");
+  }
+  // Session user, or the owner of the extension floater's token.
+  let userId;
+  try {
+    userId = await resolveAiUser(
+      ctx,
+      typeof body.extensionToken === "string" ? body.extensionToken : undefined,
+    );
+  } catch (err) {
+    if (err instanceof AiRunError) return jsonError(err.status, err.message);
+    throw err;
   }
   const text = typeof body.text === "string" ? body.text : "";
   const hint = typeof body.hint === "string" ? body.hint : undefined;

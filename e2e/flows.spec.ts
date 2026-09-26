@@ -328,3 +328,52 @@ test("cursors: each editor sees the other's caret", async ({ browser }) => {
   await ctxA.close();
   await ctxB.close();
 });
+
+test("assistant: a new conversation gets a streamed reply", async ({ page }) => {
+  await signUp(page, `chatter-${digits()}@example.test`);
+  await page.goto("/dashboard/ai-assistant");
+  await page.getByRole("button", { name: "New conversation" }).first().click();
+  const box = page.getByPlaceholder("Ask me anything about your writing…");
+  await box.fill("How can I cite a journal article?");
+  await page.getByRole("button", { name: "Send" }).click();
+  // AI_FAKE echoes the message back as the assistant's reply.
+  await expect(
+    page.getByText("Improved: How can I cite a journal article?", { exact: true }),
+  ).toBeVisible();
+  await expect(box).toBeEnabled();
+});
+
+test("extension token: chat and rewrite streams accept it", async ({
+  page,
+  request,
+}) => {
+  await signUp(page, `ext-${digits()}@example.test`);
+  const convex = await convexAs(page);
+  const { token } = await convex.mutation(api.extension.mintForCurrentUser, {});
+  const conversationId = await convex.mutation(api.chat.createConversation, {});
+  const site = "http://127.0.0.1:3211";
+
+  // No session auth, just the token in the body (as the popup sends it).
+  const chat = await request.post(`${site}/ai/chat/stream`, {
+    data: { conversationId, userMessage: "Hello there", extensionToken: token },
+  });
+  expect(chat.status()).toBe(200);
+  expect(await chat.text()).toContain("Improved: Hello there");
+  const messages = await convex.query(api.chat.listMessages, { conversationId });
+  expect(messages.map((m) => m.role)).toEqual(["user", "assistant"]);
+
+  const rewrite = await request.post(`${site}/ai/rewrite/stream`, {
+    data: { text: "Sleep help memory.", intent: "improve", extensionToken: token },
+  });
+  expect(rewrite.status()).toBe(200);
+  expect(await rewrite.text()).toContain("Improved:");
+
+  const bad = await request.post(`${site}/ai/rewrite/stream`, {
+    data: { text: "x", intent: "improve", extensionToken: "not-a-token" },
+  });
+  expect(bad.status()).toBe(401);
+  const none = await request.post(`${site}/ai/chat/stream`, {
+    data: { conversationId, userMessage: "hi" },
+  });
+  expect(none.status()).toBe(401);
+});
