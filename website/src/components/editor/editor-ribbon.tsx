@@ -222,9 +222,7 @@ export function EditorRibbon(props: RibbonProps) {
         onDelete={props.onDelete}
         canEdit={props.canEdit}
       />
-      {/* Scrolls sideways when the tools outgrow the column; menus
-          open in portals, so nothing is clipped. */}
-      <div className="overflow-x-auto border-t border-border px-2 py-2">
+      <div className="border-t border-border px-2 py-2">
         {tab === "home" && <HomeRibbon {...props} editor={editor} />}
         {tab === "insert" && <InsertRibbon {...props} editor={editor} />}
         {tab === "layout" && <LayoutRibbon {...props} editor={editor} />}
@@ -415,12 +413,16 @@ function RibbonGroup({
   return (
     <div
       className={cn(
-        "relative flex min-w-0 flex-col rounded-md pb-4",
+        // shrink-0: groups keep their natural width and the row
+        // scrolls; letting them shrink crushed Styles to 0px.
+        "flex shrink-0 flex-col rounded-md",
         className,
       )}
     >
       <div className="flex flex-wrap items-center gap-1">{children}</div>
-      <span className="absolute inset-x-0 bottom-0 text-center text-[10px] font-medium uppercase tracking-[0.1em] text-muted-foreground/80">
+      {/* In flow (not absolute) so a group is never narrower than its
+          label; an absolute label spilled onto the next group. */}
+      <span className="mt-auto whitespace-nowrap pt-1 text-center text-[10px] font-medium uppercase tracking-[0.1em] text-muted-foreground/80">
         {label}
       </span>
     </div>
@@ -606,7 +608,7 @@ function HomeRibbon({
   };
 
   return (
-    <div className="scrollbar-hide flex items-stretch gap-2 overflow-x-auto">
+    <div className="flex items-stretch gap-2 overflow-x-auto [scrollbar-width:thin]">
       {/* ── Clipboard ─────────────────────────────────────────── */}
       <RibbonGroup label="Clipboard">
         <div className="flex items-center gap-1">
@@ -831,7 +833,7 @@ function InsertRibbon({
 }: RibbonProps & { editor: Editor }) {
   const imageInputRef = useRef<HTMLInputElement>(null);
   return (
-    <div className="scrollbar-hide flex items-stretch gap-2 overflow-x-auto">
+    <div className="flex items-stretch gap-2 overflow-x-auto [scrollbar-width:thin]">
       <RibbonGroup label="Tables">
         <RTile
           onClick={() =>
@@ -957,7 +959,7 @@ function LayoutRibbon({ editor }: RibbonProps & { editor: Editor }) {
   const footerText = String(docAttrs?.footerText ?? "");
   const watermark = String(docAttrs?.watermark ?? "");
   return (
-    <div className="scrollbar-hide flex items-stretch gap-2 overflow-x-auto">
+    <div className="flex items-stretch gap-2 overflow-x-auto [scrollbar-width:thin]">
       <RibbonGroup label="Page setup">
         <PageSizeMenu editor={editor} current={paperSize} />
         <PageOrientationMenu editor={editor} current={orientation} />
@@ -1077,7 +1079,7 @@ function ReferencesRibbon({
   onSetCitationStyle,
 }: RibbonProps & { editor: Editor }) {
   return (
-    <div className="scrollbar-hide flex items-stretch gap-2 overflow-x-auto">
+    <div className="flex items-stretch gap-2 overflow-x-auto [scrollbar-width:thin]">
       <RibbonGroup label="Footnotes">
         <RTile
           onClick={() => {
@@ -1166,7 +1168,7 @@ function ReviewRibbon({
 }: RibbonProps & { editor: Editor }) {
   const canRunSelection = hasSelection;
   return (
-    <div className="scrollbar-hide flex items-stretch gap-2 overflow-x-auto">
+    <div className="flex items-stretch gap-2 overflow-x-auto [scrollbar-width:thin]">
       <RibbonGroup label="Proofing">
         <RTile
           onClick={() => onOpenPanel("grammar")}
@@ -1269,7 +1271,7 @@ function ViewRibbon({
   wordCount,
 }: RibbonProps & { editor: Editor }) {
   return (
-    <div className="scrollbar-hide flex items-stretch gap-2 overflow-x-auto">
+    <div className="flex items-stretch gap-2 overflow-x-auto [scrollbar-width:thin]">
       <RibbonGroup label="Views">
         <RTile
           onClick={onToggleFocus}
@@ -1431,7 +1433,7 @@ function StyleGallery({ editor }: { editor: Editor }) {
   };
 
   return (
-    <RibbonGroup label="Styles" className="min-w-0 flex-1">
+    <RibbonGroup label="Styles" className="min-w-56 flex-1">
       <div className="relative flex w-full min-w-0 items-stretch">
         <button
           type="button"
