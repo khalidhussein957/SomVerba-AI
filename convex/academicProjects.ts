@@ -204,7 +204,7 @@ export const create = mutation({
       updatedAt: Date.now(),
     });
     const now = Date.now();
-    return await ctx.db.insert("academicProjects", {
+    const projectId = await ctx.db.insert("academicProjects", {
       workspaceId,
       userId,
       documentId,
@@ -212,6 +212,8 @@ export const create = mutation({
       status: "draft",
       updatedAt: now,
     });
+    await ctx.db.patch(documentId, { projectId });
+    return projectId;
   },
 });
 
@@ -306,11 +308,40 @@ export const archive = mutation({
   },
 });
 
+/** The project's documents, newest first. */
+export const listDocuments = query({
+  args: { projectId: v.id("academicProjects") },
+  returns: v.array(
+    v.object({ _id: v.id("documents"), title: v.string(), updatedAt: v.number() }),
+  ),
+  handler: async (ctx, { projectId }) => {
+    await requireProjectAccess(ctx, projectId, "viewer");
+    const docs = await ctx.db
+      .query("documents")
+      .withIndex("by_project", (q) => q.eq("projectId", projectId))
+      .take(100);
+    return docs
+      .map((d) => ({ _id: d._id, title: d.title, updatedAt: d.updatedAt }))
+      .sort((a, b) => b.updatedAt - a.updatedAt);
+  },
+});
+
 export const remove = mutation({
   args: { projectId: v.id("academicProjects") },
   returns: v.null(),
   handler: async (ctx, { projectId }) => {
     const { project } = await requireProjectAccess(ctx, projectId, "editor");
+    // The project's other documents (chapters, proposal, ...) are the
+    // writer's work: unlink them rather than delete.
+    const members = await ctx.db
+      .query("documents")
+      .withIndex("by_project", (q) => q.eq("projectId", project._id))
+      .take(500);
+    for (const d of members) {
+      if (d._id !== project.documentId) {
+        await ctx.db.patch(d._id, { projectId: undefined });
+      }
+    }
     // Companion document goes too — it was created by this project.
     if (project.documentId) {
       const doc = await ctx.db.get(project.documentId);
@@ -415,6 +446,7 @@ export const duplicate = mutation({
       status: "draft",
       updatedAt: now,
     });
+    await ctx.db.patch(newDocumentId, { projectId: newProjectId });
     // Copy outline sections. IDs change; parentId links are rebuilt
     // via a source→copy map.
     const sections = await ctx.db

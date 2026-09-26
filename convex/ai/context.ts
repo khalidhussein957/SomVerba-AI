@@ -149,10 +149,14 @@ export async function buildContextPreamble(
   //     a thesis chapter respects the project. Set by the project's
   //     editors, like the workspace prompt, so treated as instructions.
   if (doc !== null) {
-    const project = await ctx.db
-      .query("academicProjects")
-      .withIndex("by_document", (q) => q.eq("documentId", doc._id))
-      .first();
+    // Any document in the project; companions created before
+    // documents.projectId existed are found through the project's link.
+    const project = doc.projectId
+      ? await ctx.db.get(doc.projectId)
+      : await ctx.db
+          .query("academicProjects")
+          .withIndex("by_document", (q) => q.eq("documentId", doc._id))
+          .first();
     if (project !== null) {
       parts.push(
         `Academic project requirements:\n${clip(buildProjectSpec(project), PROJECT_SPEC_CHARS)}`,
