@@ -3,6 +3,7 @@
 import { Dialog } from "@base-ui/react/dialog";
 import { api } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
+import usePresence from "@convex-dev/presence/react";
 import { useTiptapSync } from "@convex-dev/prosemirror-sync/tiptap";
 import { useAction, useConvex, useMutation, useQuery } from "convex/react";
 import {
@@ -21,6 +22,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
+import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useDebouncedCallback } from "@/lib/debounce";
@@ -1501,6 +1503,7 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
           ← All documents
         </Link>
         <div className="flex items-center gap-3 text-xs text-muted-foreground">
+          <CollabPresence docId={docId} />
           <SaveIndicator status={saveStatus} />
           <span className="inline-flex items-center gap-1.5">
             {grammarLoading ? (
@@ -1880,6 +1883,25 @@ function findPositionForTextOffset(
     return true;
   });
   return found >= 0 ? found : 0;
+}
+
+/** Who else has this document open (convex/presence.ts), excluding you. */
+function CollabPresence({ docId }: { docId: Id<"documents"> }) {
+  // The server takes the user from auth, so the userId passed is unused.
+  const others = usePresence(api.presence, docId, "me") ?? [];
+  if (others.length === 0) return null;
+  return (
+    <span className="flex -space-x-1.5">
+      {others.slice(0, 5).map((p) => (
+        <Avatar key={p.userId} title={p.name} className="size-6 ring-2 ring-background">
+          <AvatarFallback className="text-[10px]">
+            {p.name?.charAt(0).toUpperCase()}
+          </AvatarFallback>
+        </Avatar>
+      ))}
+      {others.length > 5 && <span className="pl-2.5">+{others.length - 5}</span>}
+    </span>
+  );
 }
 
 function SaveIndicator({ status }: { status: SaveStatus }) {

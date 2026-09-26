@@ -65,6 +65,7 @@ import type * as otp_ResendOTPEmailVerification from "../otp/ResendOTPEmailVerif
 import type * as otp_ResendOTPPasswordReset from "../otp/ResendOTPPasswordReset.js";
 import type * as outlines from "../outlines.js";
 import type * as plans from "../plans.js";
+import type * as presence from "../presence.js";
 import type * as privacy from "../privacy.js";
 import type * as projectReviews from "../projectReviews.js";
 import type * as rateLimiter from "../rateLimiter.js";
@@ -141,6 +142,7 @@ declare const fullApi: ApiFromModules<{
   "otp/ResendOTPPasswordReset": typeof otp_ResendOTPPasswordReset;
   outlines: typeof outlines;
   plans: typeof plans;
+  presence: typeof presence;
   privacy: typeof privacy;
   projectReviews: typeof projectReviews;
   rateLimiter: typeof rateLimiter;
@@ -183,4 +185,5 @@ export declare const internal: FilterApi<
 export declare const components: {
   rateLimiter: import("@convex-dev/rate-limiter/_generated/component.js").ComponentApi<"rateLimiter">;
   prosemirrorSync: import("@convex-dev/prosemirror-sync/_generated/component.js").ComponentApi<"prosemirrorSync">;
+  presence: import("@convex-dev/presence/_generated/component.js").ComponentApi<"presence">;
 };
