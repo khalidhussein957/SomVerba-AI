@@ -38,4 +38,8 @@ crons.cron(
   {},
 );
 
+// Delete claims whose mark left their document over a day ago.
+// Pages through the table + reschedules itself.
+crons.cron("sweep orphan claims", "45 3 * * *", internal.claims.sweepOrphans, {});
+
 export default crons;

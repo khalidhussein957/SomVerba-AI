@@ -1,5 +1,6 @@
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { ConvexError, v } from "convex/values";
+import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import {
   internalMutation,
@@ -181,6 +182,39 @@ async function deleteClaim(ctx: MutationCtx, claimId: Id<"claims">) {
   for (const e of evidence) await ctx.db.delete(e._id);
   await ctx.db.delete(claimId);
 }
+
+const ORPHAN_AGE_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Daily: delete claims whose mark is gone from their saved document
+ * (text deleted, or the mark was never saved). Only claims older than
+ * a day, so deleting a sentence and pressing undo can't lose a claim
+ * and its evidence. Pages through all claims, rescheduling itself.
+ */
+export const sweepOrphans = internalMutation({
+  args: { cursor: v.optional(v.string()), before: v.optional(v.number()) },
+  returns: v.null(),
+  handler: async (ctx, { cursor, before }) => {
+    const cutoff = before ?? Date.now() - ORPHAN_AGE_MS;
+    // ponytail: scans every claim daily; add a by-document sweep on
+    // save if the table grows large.
+    const page = await ctx.db
+      .query("claims")
+      .paginate({ numItems: 100, cursor: cursor ?? null });
+    for (const c of page.page) {
+      if (c._creationTime >= cutoff) continue;
+      const doc = await ctx.db.get(c.documentId);
+      if (!doc?.contentJson.includes(c._id)) await deleteClaim(ctx, c._id);
+    }
+    if (!page.isDone) {
+      await ctx.scheduler.runAfter(0, internal.claims.sweepOrphans, {
+        cursor: page.continueCursor,
+        before: cutoff,
+      });
+    }
+    return null;
+  },
+});
 
 /** Cascade for document deletion. */
 export async function deleteClaimsForDocument(
