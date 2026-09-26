@@ -11,7 +11,12 @@ import {
   friendlyErrorMessage,
   type ProviderFailureKind,
 } from "./providerErrors";
-import { fallbackModels, type StreamHandle } from "./providerStreams";
+import {
+  type ChatMessage,
+  fallbackModels,
+  type StreamHandle,
+} from "./providerStreams";
+import { parseToolCall, type ToolCall } from "./tools";
 
 /**
  * The one AI request pipeline. Every entry point (rewrite, grammar,
@@ -251,6 +256,7 @@ export function jsonError(status: number, message: string): Response {
 // A provider that hasn't produced its first chunk by now is treated as
 // down and the next fallback is tried.
 const FIRST_CHUNK_TIMEOUT_MS = 30_000;
+const MAX_TOOL_ROUNDS = 3;
 
 async function firstChunk(chunks: AsyncIterator<string>) {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -314,11 +320,17 @@ async function openWithFallback(
  * succeed() once the provider delivered the whole reply, fail() if it
  * didn't. Errors after succeed() (client gone, `onComplete` write) never
  * refund. `onComplete` runs after logging, before the done frame.
+ *
+ * With `runTool`, a reply that starts with `{` or ``` is held back: if
+ * it's a tool call (see ai/tools.ts) the tool runs, the exchange is
+ * handed to `open` as extra turns, and the model answers again (up to
+ * MAX_TOOL_ROUNDS). Any other reply streams live as usual.
  */
 export function streamAiRun(
   run: AiRun,
-  open: (model: string) => StreamHandle,
+  open: (model: string, toolTurns: ChatMessage[]) => StreamHandle,
   onComplete?: (text: string, usage: Usage) => Promise<void>,
+  runTool?: (call: ToolCall) => Promise<string>,
 ): Response {
   const encoder = new TextEncoder();
   const stream = new ReadableStream({
@@ -330,28 +342,49 @@ export function streamAiRun(
       let completed = false;
       const attempts: FallbackAttempt[] = [];
       try {
-        const { handle, chunks, first } = await openWithFallback(
-          run,
-          open,
-          attempts,
-        );
+        const toolTurns: ChatMessage[] = [];
+        const usage = { model: run.model, inputTokens: 0, outputTokens: 0 };
         let text = "";
-        for (let r = first; !r.done; r = await chunks.next()) {
-          text += r.value;
-          push({ chunk: r.value });
+        for (let round = 0; ; round++) {
+          const { handle, chunks, first } = await openWithFallback(
+            run,
+            (m) => open(m, toolTurns),
+            attempts,
+          );
+          let held = runTool !== undefined && round < MAX_TOOL_ROUNDS;
+          text = "";
+          for (let r = first; !r.done; r = await chunks.next()) {
+            text += r.value;
+            if (!held) {
+              push({ chunk: r.value });
+            } else if (/^\s*[^\s{`]/.test(text)) {
+              held = false; // plain text: release what was held
+              push({ chunk: text });
+            }
+          }
+          const final = await handle.finalize();
+          usage.inputTokens += final.inputTokens;
+          usage.outputTokens += final.outputTokens;
+          usage.model = final.model;
+          const call = held ? parseToolCall(text) : null;
+          if (call && runTool) {
+            push({ tool: call.tool });
+            toolTurns.push(
+              { role: "assistant", content: text.trim() },
+              {
+                role: "user",
+                content: `Tool result for ${call.tool}:\n${await runTool(call)}`,
+              },
+            );
+            continue;
+          }
+          if (held) push({ chunk: text });
+          break;
         }
-        const final = await handle.finalize();
         completed = true;
-        const latencyMs = await run.succeed(final, attempts);
-        await onComplete?.(text, final);
-        push({
-          done: true,
-          requestId: run.requestId,
-          model: final.model,
-          inputTokens: final.inputTokens,
-          outputTokens: final.outputTokens,
-          latencyMs,
-        });
+        const latencyMs = await run.succeed(usage, attempts);
+        await onComplete?.(text, usage);
+        push({ done: true, requestId: run.requestId, ...usage, latencyMs });
       } catch (err) {
         if (!completed) {
           const friendly = await run.fail(err);
