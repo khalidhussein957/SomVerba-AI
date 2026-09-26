@@ -1,5 +1,6 @@
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { ConvexError, v } from "convex/values";
+import { components } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import {
   mutation,
@@ -269,6 +270,9 @@ export const remove = mutation({
     // Clean up dependent version rows first so we don't orphan them.
     await deleteAllVersions(ctx, doc._id);
     await deleteClaimsForDocument(ctx, doc._id);
+    await ctx.runMutation(components.prosemirrorSync.lib.deleteDocument, {
+      id: doc._id,
+    });
     await ctx.db.delete(doc._id);
     return null;
   },

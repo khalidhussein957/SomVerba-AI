@@ -151,3 +151,30 @@ test("projects: one project holds several documents", async ({ page }) => {
   await expect(page.getByRole("link", { name: /Final year project/ })).toBeVisible();
   await expect(page.getByRole("link", { name: /Untitled/ })).toBeVisible();
 });
+
+test("collaboration: two open editors see each other's edits live", async ({
+  page,
+  context,
+}) => {
+  await signUp(page, `pair-${digits()}@example.test`);
+  const editorA = await newDocument(page, "Written in tab A.");
+  // Same signed-in user in a second tab: a separate sync client.
+  const pageB = await context.newPage();
+  await pageB.goto(page.url());
+  const editorB = pageB.locator(".sv-editor-root");
+  await expect(editorB).toContainText("Written in tab A.");
+
+  await editorB.click();
+  await pageB.keyboard.press("Control+End");
+  await pageB.keyboard.type(" Added in tab B.");
+  await expect(editorA).toContainText("Added in tab B.");
+
+  await page.keyboard.press("Control+End");
+  await page.keyboard.type(" And back in A.");
+  await expect(editorB).toContainText("And back in A.");
+
+  // Saved without the old whole-document autosave: survives a reload.
+  await pageB.close();
+  await page.reload();
+  await expect(editorA).toContainText("Added in tab B. And back in A.");
+});

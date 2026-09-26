@@ -1,6 +1,7 @@
 /// <reference types="vite/client" />
 import { convexTest } from "convex-test";
 import { afterEach, describe, expect, test, vi } from "vitest";
+import prosemirrorSync from "@convex-dev/prosemirror-sync/test";
 import rateLimiterSchema from "../node_modules/@convex-dev/rate-limiter/src/component/schema";
 import { api, internal } from "./_generated/api";
 import schema from "./schema";
@@ -13,6 +14,7 @@ const rateLimiterModules = import.meta.glob(
 function setupTest() {
   const t = convexTest(schema, appModules);
   t.registerComponent("rateLimiter", rateLimiterSchema, rateLimiterModules);
+  prosemirrorSync.register(t);
   return t;
 }
 
