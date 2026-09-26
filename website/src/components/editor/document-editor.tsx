@@ -3,6 +3,7 @@
 import { Dialog } from "@base-ui/react/dialog";
 import { api } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
+import { useTiptapSync } from "@convex-dev/prosemirror-sync/tiptap";
 import { useAction, useConvex, useMutation, useQuery } from "convex/react";
 import {
   AlertTriangle,
@@ -55,7 +56,12 @@ import TaskItem from "@tiptap/extension-task-item";
 import TaskList from "@tiptap/extension-task-list";
 import TextAlign from "@tiptap/extension-text-align";
 import { TextStyle } from "@tiptap/extension-text-style";
-import { EditorContent, useEditor, useEditorState } from "@tiptap/react";
+import {
+  EditorContent,
+  type JSONContent,
+  useEditor,
+  useEditorState,
+} from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import { diffWordsWithSpace } from "diff";
 import {
@@ -165,6 +171,15 @@ function htmlToMarkdown(html: string): string {
     }
   };
   return walk(doc.body).trim() + "\n";
+}
+
+/** Stored doc JSON, or one empty paragraph if it doesn't parse. */
+function parseDocJson(json: string): JSONContent {
+  try {
+    return JSON.parse(json) as JSONContent;
+  } catch {
+    return { type: "doc", content: [{ type: "paragraph" }] };
+  }
 }
 
 // Shared extension list — used by the live editor and by generateHTML
@@ -283,6 +298,12 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
   const doc = useQuery(api.documents.get, { id: docId });
   const updateContent = useMutation(api.documents.updateContent);
   const remove = useMutation(api.documents.remove);
+  // Real-time co-editing (convex/collab.ts): edits sync as steps, so
+  // several editors merge instead of overwriting each other, and the
+  // server writes the merged doc back to `contentJson`.
+  const sync = useTiptapSync(api.collab, docId, {
+    onSyncError: (err) => console.error("Document sync failed", err),
+  });
   // Streaming rewrite: hits the /ai/rewrite/stream httpAction so tokens
   // arrive live. The non-streaming `api.ai.rewrite.run` action still
   // exists for the extension popup + tests that need a plain JSON
@@ -409,13 +430,16 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
     [convex],
   );
 
-  const editor = useEditor({
+  const editor = useEditor(
+    {
     // StarterKit v3 already bundles Link + Underline — we configure them
     // through StarterKit.configure({ link: {...} }) instead of registering
     // separately, to avoid the "duplicate extension name" warning that
     // would otherwise drop our config silently.
-    extensions: EDITOR_EXTENSIONS,
-    content: undefined,
+    extensions: sync.extension
+      ? [...EDITOR_EXTENSIONS, sync.extension]
+      : EDITOR_EXTENSIONS,
+    content: sync.initialContent ?? undefined,
     // Tiptap 3 requires this flag for SSR-safe hydration.
     immediatelyRender: false,
     editorProps: {
@@ -434,7 +458,10 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
           "[&_td]:border [&_td]:border-border [&_td]:px-2 [&_td]:py-1",
       },
     },
-  });
+  },
+    // Rebuilt once the synced copy loads (and per document).
+    [sync.extension],
+  );
 
   // Live plain-text extract for the Stats tab. We select the doc
   // reference (not the text!) so `useEditorState` only re-renders when
@@ -587,10 +614,6 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
     [docId, updateContent],
   );
 
-  const debouncedSaveContent = useDebouncedCallback(
-    (contentJson: string) => void persist({ contentJson }),
-    800,
-  );
   const debouncedSaveTitle = useDebouncedCallback(
     (nextTitle: string) => void persist({ title: nextTitle }),
     500,
@@ -601,7 +624,6 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
   // `persist`), and when the tab is being hidden/closed.
   useEffect(() => {
     const flush = () => {
-      debouncedSaveContent.flush();
       debouncedSaveTitle.flush();
     };
     window.addEventListener("pagehide", flush);
@@ -611,7 +633,7 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
       window.removeEventListener("beforeunload", flush);
       flush();
     };
-  }, [docId, debouncedSaveContent, debouncedSaveTitle]);
+  }, [docId, debouncedSaveTitle]);
 
   const runGrammarCheck = useCallback(async () => {
     if (!editor) return;
@@ -680,24 +702,33 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
     setPanelTab("comments");
   }, [setPanelOpen, setPanelTab]);
 
+  // A document opened for the first time since sync existed has no
+  // synced copy yet: the first editor seeds it from `contentJson`.
+  // (Viewers can't; they see `contentJson` read-only until then.)
+  const syncCreate = "create" in sync ? sync.create : null;
+  const seedJson = canEdit ? doc?.contentJson : undefined;
+  useEffect(() => {
+    if (!syncCreate || seedJson === undefined) return;
+    void syncCreate(parseDocJson(seedJson)).catch((err) =>
+      console.error("Could not start document sync", err),
+    );
+  }, [syncCreate, seedJson]);
+
   // Load document once; kick off an initial suggestion pass only if
   // the panel is showing grammar (no point burning quota to fill a
-  // hidden tab).
+  // hidden tab). A synced editor already holds the latest content, so
+  // `contentJson` only fills the placeholder editor shown before that.
   useEffect(() => {
     if (!editor || !doc || initialized.current) return;
     initialized.current = true;
     setTitle(doc.title);
-    try {
-      const content = JSON.parse(doc.contentJson);
-      editor.commands.setContent(content, { emitUpdate: false });
-    } catch {
-      editor.commands.setContent(
-        { type: "doc", content: [{ type: "paragraph" }] },
-        { emitUpdate: false },
-      );
+    if (sync.extension === null) {
+      editor.commands.setContent(parseDocJson(doc.contentJson), {
+        emitUpdate: false,
+      });
     }
     if (panelOpen && panelTab === "grammar") debouncedAutoCheck();
-  }, [editor, doc, debouncedAutoCheck, panelOpen, panelTab]);
+  }, [editor, doc, debouncedAutoCheck, panelOpen, panelTab, sync.extension]);
 
   // Toggle the underlying editor's editable state whenever the role
   // resolves. Runs after the load-content effect so the initial
@@ -705,8 +736,10 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
   // blocked at the ProseMirror level for viewers.
   useEffect(() => {
     if (!editor) return;
-    editor.setEditable(canEdit);
-  }, [editor, canEdit]);
+    // Read-only until the synced copy is live: edits made before that
+    // would be lost when the editor is rebuilt around it.
+    editor.setEditable(canEdit && sync.extension !== null);
+  }, [editor, canEdit, sync.extension]);
 
   // Debounced autosave + auto-check on every edit. The auto-check is
   // gated on the panel being open on the grammar tab — otherwise we'd
@@ -722,8 +755,6 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
   useEffect(() => {
     if (!editor) return;
     const handler = () => {
-      const json = JSON.stringify(editor.getJSON());
-      debouncedSaveContent(json);
       const { panelOpen: openNow, panelTab: tabNow } = panelStateRef.current;
       if (openNow && tabNow === "grammar") debouncedAutoCheck();
     };
@@ -731,7 +762,7 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
     return () => {
       editor.off("update", handler);
     };
-  }, [editor, debouncedSaveContent, debouncedAutoCheck]);
+  }, [editor, debouncedAutoCheck]);
 
   // Kick a check when the user opens/switches to the grammar tab so
   // they see current suggestions instead of a stale (or empty) panel.
@@ -1268,7 +1299,6 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
       // otherwise the version row would hold the server's stale
       // content while the user thinks they saved what's on-screen.
       if (editor) {
-        debouncedSaveContent.cancel();
         debouncedSaveTitle.cancel();
         const json = JSON.stringify(editor.getJSON());
         await updateContent({ id: docId, contentJson: json, title });
@@ -1300,7 +1330,6 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
       // restored content 800ms later. Also cancel the auto grammar
       // check — the restored content will trigger a fresh one on
       // load and we don't want a stale request in flight.
-      debouncedSaveContent.cancel();
       debouncedSaveTitle.cancel();
       debouncedAutoCheck.cancel();
       await restoreVersion({ versionId });

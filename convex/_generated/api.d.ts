@@ -45,6 +45,7 @@ import type * as citationFormatters from "../citationFormatters.js";
 import type * as citationImport from "../citationImport.js";
 import type * as citations from "../citations.js";
 import type * as claims from "../claims.js";
+import type * as collab from "../collab.js";
 import type * as comments from "../comments.js";
 import type * as crons from "../crons.js";
 import type * as documents from "../documents.js";
@@ -120,6 +121,7 @@ declare const fullApi: ApiFromModules<{
   citationImport: typeof citationImport;
   citations: typeof citations;
   claims: typeof claims;
+  collab: typeof collab;
   comments: typeof comments;
   crons: typeof crons;
   documents: typeof documents;
@@ -180,4 +182,5 @@ export declare const internal: FilterApi<
 
 export declare const components: {
   rateLimiter: import("@convex-dev/rate-limiter/_generated/component.js").ComponentApi<"rateLimiter">;
+  prosemirrorSync: import("@convex-dev/prosemirror-sync/_generated/component.js").ComponentApi<"prosemirrorSync">;
 };

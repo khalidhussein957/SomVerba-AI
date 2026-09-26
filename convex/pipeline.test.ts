@@ -2,6 +2,7 @@
 import { convexTest } from "convex-test";
 import { ConvexError } from "convex/values";
 import { afterEach, describe, expect, test, vi } from "vitest";
+import prosemirrorSync from "@convex-dev/prosemirror-sync/test";
 import rateLimiterSchema from "../node_modules/@convex-dev/rate-limiter/src/component/schema";
 import { api } from "./_generated/api";
 import { classifyProviderError } from "./ai/providerErrors";
@@ -15,6 +16,7 @@ const rateLimiterModules = import.meta.glob(
 function setupTest() {
   const t = convexTest(schema, appModules);
   t.registerComponent("rateLimiter", rateLimiterSchema, rateLimiterModules);
+  prosemirrorSync.register(t);
   return t;
 }
 

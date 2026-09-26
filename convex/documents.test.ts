@@ -1,8 +1,9 @@
 /// <reference types="vite/client" />
 import { convexTest } from "convex-test";
 import { describe, expect, test } from "vitest";
+import prosemirrorSync from "@convex-dev/prosemirror-sync/test";
 import rateLimiterSchema from "../node_modules/@convex-dev/rate-limiter/src/component/schema";
-import { api } from "./_generated/api";
+import { api, components } from "./_generated/api";
 import schema from "./schema";
 
 const appModules = import.meta.glob("./**/*.ts");
@@ -13,6 +14,7 @@ const rateLimiterModules = import.meta.glob(
 function setupTest() {
   const t = convexTest(schema, appModules);
   t.registerComponent("rateLimiter", rateLimiterSchema, rateLimiterModules);
+  prosemirrorSync.register(t);
   return t;
 }
 
@@ -176,5 +178,49 @@ describe("faculty scope (org role composition)", () => {
 
     const asOwner = await asB.query(api.documents.get, { id: seeded.documentId });
     expect(asOwner?.role).toBe("editor");
+  });
+});
+
+describe("real-time sync (collab)", () => {
+  test("editors write, viewers read, outsiders neither; snapshots update the doc", async () => {
+    const t = setupTest();
+    const user = async (email: string) => {
+      const id = await t.run((ctx) => ctx.db.insert("users", { email }));
+      return { id, as: t.withIdentity({ subject: id, issuer: "test" }) };
+    };
+    const alice = await user("alice@example.com");
+    const bob = await user("bob@example.com");
+    const eve = await user("eve@example.com");
+    const id = await alice.as.mutation(api.documents.create, {});
+    const doc = await t.run((ctx) => ctx.db.get(id));
+    await t.run((ctx) =>
+      ctx.db.insert("workspaceMembers", {
+        workspaceId: doc!.workspaceId!,
+        userId: bob.id,
+        role: "viewer",
+      }),
+    );
+    const content = JSON.stringify({
+      type: "doc",
+      content: [{ type: "paragraph", content: [{ type: "text", text: "Hi" }] }],
+    });
+
+    await alice.as.mutation(api.collab.submitSnapshot, { id, version: 1, content });
+    expect((await t.run((ctx) => ctx.db.get(id)))!.contentJson).toBe(content);
+
+    expect(await bob.as.query(api.collab.latestVersion, { id })).toBe(1);
+    await expect(
+      bob.as.mutation(api.collab.submitSnapshot, { id, version: 2, content }),
+    ).rejects.toThrow();
+    await expect(eve.as.query(api.collab.latestVersion, { id })).rejects.toThrow();
+
+    // Deleting the document drops its synced copy too.
+    await alice.as.mutation(api.documents.remove, { id });
+    await t.finishAllScheduledFunctions(() => {});
+    expect(
+      await t.run((ctx) =>
+        ctx.runQuery(components.prosemirrorSync.lib.latestVersion, { id }),
+      ),
+    ).toBeNull();
   });
 });
