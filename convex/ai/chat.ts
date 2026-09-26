@@ -6,7 +6,8 @@ import { internal } from "../_generated/api";
 import { action } from "../_generated/server";
 import { startAiRun } from "./pipeline";
 import { CHAT_SYSTEM } from "./prompts";
-import { type ChatMessage, generateTextWithFallback } from "./providers";
+import { generateTextWithFallback } from "./providers";
+import type { ChatMessage } from "./providerStreams";
 
 /**
  * Chat action for the AI Assistant surface. Unlike `rewrite.run`,
