@@ -138,6 +138,10 @@ export default function AiAssistantPage() {
                 }
               }}
               pending={pending}
+              activity={
+                (streamingChat.tool && TOOL_ACTIVITY[streamingChat.tool]) ||
+                "Thinking"
+              }
               streamingPartial={
                 streamingChat.status.kind === "streaming"
                   ? streamingChat.partial
@@ -150,6 +154,13 @@ export default function AiAssistantPage() {
     </div>
   );
 }
+
+// Shown while the assistant looks something up (see convex/ai/tools.ts).
+const TOOL_ACTIVITY: Record<string, string> = {
+  search_documents: "Searching your documents",
+  search_sources: "Searching your sources",
+  list_claims: "Checking your claims",
+};
 
 function EmptyState({ onNew }: { onNew: () => void }) {
   return (
@@ -174,11 +185,13 @@ function ChatPane({
   onSend,
   pending,
   streamingPartial,
+  activity,
 }: {
   conversationId: Id<"conversations">;
   onSend: (userMessage: string) => Promise<void>;
   pending: boolean;
   streamingPartial: string | null;
+  activity: string;
 }) {
   const messages = useQuery(api.chat.listMessages, { conversationId });
   const [draft, setDraft] = useState("");
@@ -254,7 +267,7 @@ function ChatPane({
                       <Loader2 className="size-3 animate-spin" />
                       {streamingPartial && streamingPartial.length > 0
                         ? "Streaming"
-                        : "Thinking"}
+                        : activity}
                     </span>
                   </p>
                   {streamingPartial && streamingPartial.length > 0 && (
