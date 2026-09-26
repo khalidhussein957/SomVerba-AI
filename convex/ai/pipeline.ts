@@ -11,7 +11,7 @@ import {
   friendlyErrorMessage,
   type ProviderFailureKind,
 } from "./providerErrors";
-import type { StreamHandle } from "./providerStreams";
+import { fallbackModels, type StreamHandle } from "./providerStreams";
 
 /**
  * The one AI request pipeline. Every entry point (rewrite, grammar,
@@ -243,6 +243,46 @@ export function jsonError(status: number, message: string): Response {
 }
 
 /**
+ * Open a stream on `run.model`, falling back through `fallbackModels`
+ * while a provider fails before its first chunk. Once text has reached
+ * the client a switch would splice two replies, so later failures just
+ * throw. Errors carry the failed attempts for run.fail() to log.
+ */
+async function openWithFallback(
+  run: AiRun,
+  open: (model: string) => StreamHandle,
+  attempts: FallbackAttempt[],
+) {
+  let models = [run.model];
+  let firstError: unknown;
+  for (let i = 0; i < models.length; i++) {
+    try {
+      // ponytail: no per-attempt timeout; a hung provider holds the
+      // stream until Convex's action limit. Add AbortSignal.timeout here.
+      const handle = open(models[i]);
+      const chunks = handle.chunks[Symbol.asyncIterator]();
+      return { handle, chunks, first: await chunks.next() };
+    } catch (err) {
+      attempts.push({
+        model: models[i],
+        kind: classifyProviderError(err),
+        message: err instanceof Error ? err.message : String(err),
+      });
+      if (i === 0) {
+        firstError = err;
+        models = [run.model, ...fallbackModels(run.model, err, run.planKey)];
+      }
+    }
+  }
+  // Every model failed: surface the first error (its status picks the
+  // friendly message) with the whole chain attached.
+  throw Object.assign(
+    firstError instanceof Error ? firstError : new Error(String(firstError)),
+    { attempts },
+  );
+}
+
+/**
  * Pipe a provider stream to the client as SSE and settle the run:
  * succeed() once the provider delivered the whole reply, fail() if it
  * didn't. Errors after succeed() (client gone, `onComplete` write) never
@@ -250,7 +290,7 @@ export function jsonError(status: number, message: string): Response {
  */
 export function streamAiRun(
   run: AiRun,
-  open: () => StreamHandle,
+  open: (model: string) => StreamHandle,
   onComplete?: (text: string, usage: Usage) => Promise<void>,
 ): Response {
   const encoder = new TextEncoder();
@@ -261,16 +301,21 @@ export function streamAiRun(
           encoder.encode(`data: ${JSON.stringify(payload)}\n\n`),
         );
       let completed = false;
+      const attempts: FallbackAttempt[] = [];
       try {
-        const handle = open();
+        const { handle, chunks, first } = await openWithFallback(
+          run,
+          open,
+          attempts,
+        );
         let text = "";
-        for await (const chunk of handle.chunks) {
-          text += chunk;
-          push({ chunk });
+        for (let r = first; !r.done; r = await chunks.next()) {
+          text += r.value;
+          push({ chunk: r.value });
         }
         const final = await handle.finalize();
         completed = true;
-        const latencyMs = await run.succeed(final);
+        const latencyMs = await run.succeed(final, attempts);
         await onComplete?.(text, final);
         push({
           done: true,

@@ -17,6 +17,8 @@
  * runtime files can't import from Node files.
  */
 
+import { classifyProviderError } from "./providerErrors";
+
 export type Provider = "anthropic" | "openai" | "gemini" | "openrouter";
 export type ChatMessage = {
   role: "user" | "assistant";
@@ -33,7 +35,7 @@ export type StreamHandle = {
   }>;
 };
 
-const HARDCODED_DEFAULT_MODEL = "openrouter/google/gemini-2.5-flash-lite";
+export const HARDCODED_DEFAULT_MODEL = "openrouter/google/gemini-2.5-flash-lite";
 
 export function providerForModel(model: string): Provider {
   if (model.startsWith("openrouter/")) return "openrouter";
@@ -68,6 +70,39 @@ export const PROVIDER_KEY_ENV: Record<Provider, string> = {
   gemini: "GEMINI_API_KEY",
   openrouter: "OPENROUTER_API_KEY",
 };
+
+/**
+ * Models to try, in order, after `primary` failed with `firstError`.
+ * Only providers with an API key configured; skips the primary's
+ * provider on credit/auth failures (the same account won't suddenly
+ * succeed on another model). Ordered cheap→premium so we don't burn
+ * budget. Zero-cost `:free` models are only a fallback for the free
+ * plan — paying users never silently drop to them. Used by both the
+ * SDK path (providers.ts) and the SSE streams (pipeline.ts).
+ */
+export function fallbackModels(
+  primary: string,
+  firstError: unknown,
+  planKey: string,
+): string[] {
+  const kind = classifyProviderError(firstError);
+  const skipProvider =
+    kind === "credit" || kind === "auth" ? safeProviderForModel(primary) : null;
+  const candidates = [
+    "gemini-2.5-flash-lite",
+    "gemini-2.5-flash",
+    "openrouter/google/gemini-2.5-flash-lite",
+    "openrouter/meta-llama/llama-3.3-8b-instruct:free",
+    "gpt-4o-mini",
+    "claude-haiku-4-5-20251001",
+  ];
+  return candidates.filter((c) => {
+    if (c === primary) return false;
+    if (c.endsWith(":free") && planKey !== "free") return false;
+    const p = safeProviderForModel(c);
+    return p !== null && p !== skipProvider && !!process.env[PROVIDER_KEY_ENV[p]];
+  });
+}
 
 export function requireKey(provider: Provider): string {
   const envName = PROVIDER_KEY_ENV[provider];

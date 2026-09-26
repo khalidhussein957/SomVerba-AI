@@ -11,10 +11,10 @@ import type { AiRun, FallbackAttempt } from "./pipeline";
 import {
   geminiGenerationConfig,
   geminiOutputTokens,
-  PROVIDER_KEY_ENV,
+  fallbackModels,
+  HARDCODED_DEFAULT_MODEL,
   providerForModel,
   requireKey,
-  safeProviderForModel,
   type ChatMessage,
   type Provider,
 } from "./providerStreams";
@@ -51,8 +51,6 @@ import {
  * the streaming httpActions share them.
  */
 
-const HARDCODED_DEFAULT_MODEL = "openrouter/google/gemini-2.5-flash-lite";
-
 export type GenerateResult = {
   text: string;
   inputTokens: number;
@@ -60,43 +58,6 @@ export type GenerateResult = {
   model: string;
   provider: Provider;
 };
-
-/**
- * Build an ordered list of fallback models to try when the requested
- * one fails. Only includes providers with an API key configured, skips
- * the primary provider on `credit`/`auth` failures (same account won't
- * suddenly succeed on a different model), and dedupes against the
- * primary. Order is roughly cheap→premium so we don't burn budget.
- * Zero-cost `:free` models are only a fallback for the free plan —
- * paying users never silently drop to them.
- */
-function fallbackChain(
-  primary: string,
-  skipProvider: Provider | null,
-  planKey: string,
-): string[] {
-  const candidates: string[] = [
-    "gemini-2.5-flash-lite",
-    "gemini-2.5-flash",
-    "openrouter/google/gemini-2.5-flash-lite",
-    "openrouter/meta-llama/llama-3.3-8b-instruct:free",
-    "gpt-4o-mini",
-    "claude-haiku-4-5-20251001",
-  ];
-  const seen = new Set<string>([primary]);
-  const out: string[] = [];
-  for (const c of candidates) {
-    if (seen.has(c)) continue;
-    if (c.endsWith(":free") && planKey !== "free") continue;
-    const p = safeProviderForModel(c);
-    if (!p) continue;
-    if (skipProvider && p === skipProvider) continue;
-    if (!process.env[PROVIDER_KEY_ENV[p]]) continue;
-    seen.add(c);
-    out.push(c);
-  }
-  return out;
-}
 
 /**
  * Same signature as generateText but transparently falls through to
@@ -123,14 +84,7 @@ export async function generateTextWithFallback(args: {
     const kind = classifyProviderError(err);
     const message = err instanceof Error ? err.message : String(err);
     attempts.push({ model: primary, kind, message });
-    // On credit/auth failures the same provider will keep failing until
-    // the human ops fixes it, so skip that provider entirely.
-    const skipProvider =
-      kind === "credit" || kind === "auth"
-        ? safeProviderForModel(primary)
-        : null;
-    const chain = fallbackChain(primary, skipProvider, args.planKey);
-    for (const fallbackModel of chain) {
+    for (const fallbackModel of fallbackModels(primary, err, args.planKey)) {
       try {
         const res = await generateText({ ...args, model: fallbackModel });
         return { ...res, attempts };

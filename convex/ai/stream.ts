@@ -82,11 +82,11 @@ export const rewriteStream = httpAction(async (ctx, request) => {
     throw err;
   }
 
-  return streamAiRun(run, () =>
+  return streamAiRun(run, (model) =>
     streamRewrite({
       system: run.preamble + prompt.system,
       prompt: prompt.user(text, hint),
-      model: run.model,
+      model,
       maxTokens: intent === "expand" || intent === "outline" ? 2000 : 1024,
     }),
   );

@@ -78,9 +78,9 @@ export const chatStream = httpAction(async (ctx, request) => {
 
   return streamAiRun(
     run,
-    () =>
+    (model) =>
       streamChat({
-        model: run.model,
+        model,
         system: run.preamble + CHAT_SYSTEM,
         history,
         maxTokens: 1024,
