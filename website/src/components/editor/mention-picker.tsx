@@ -6,6 +6,7 @@ import type { Editor } from "@tiptap/react";
 import { useQuery } from "convex/react";
 import { useEffect, useMemo, useState } from "react";
 import { cn } from "@/lib/utils";
+import { onEditorDom } from "./editor-dom";
 
 /**
  * Floating member picker paired with the `mention` extension.
@@ -67,7 +68,6 @@ export function MentionPicker({
   // Subscribe to extension events on the editor's DOM root.
   useEffect(() => {
     if (!editor) return;
-    const root = editor.view.dom;
     const onQuery = (ev: Event) => {
       const detail = (
         ev as CustomEvent<{
@@ -107,18 +107,15 @@ export function MentionPicker({
       setActiveIndex(0);
     };
     const onClose = () => setState(null);
-    root.addEventListener("somverba:mention-query", onQuery);
-    root.addEventListener("somverba:mention-close", onClose);
-    return () => {
-      root.removeEventListener("somverba:mention-query", onQuery);
-      root.removeEventListener("somverba:mention-close", onClose);
-    };
+    return onEditorDom(editor, {
+      "somverba:mention-query": onQuery,
+      "somverba:mention-close": onClose,
+    });
   }, [editor, filtered.length]);
 
   // Handle nav events from the extension (Enter / Arrow / Tab).
   useEffect(() => {
     if (!editor) return;
-    const root = editor.view.dom;
     const onKey = (ev: Event) => {
       const key = (ev as CustomEvent<{ key: string }>).detail.key;
       if (state === null || filtered.length === 0) return;
@@ -130,10 +127,7 @@ export function MentionPicker({
         setActiveIndex((i) => (i - 1 + filtered.length) % filtered.length);
       }
     };
-    root.addEventListener("somverba:mention-key", onKey);
-    return () => {
-      root.removeEventListener("somverba:mention-key", onKey);
-    };
+    return onEditorDom(editor, { "somverba:mention-key": onKey });
     // `pick` closes over `state`/`filtered`/`activeIndex`; declare
     // them so keyboard nav operates on the current values.
     // eslint-disable-next-line react-hooks/exhaustive-deps

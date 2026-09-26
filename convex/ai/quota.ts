@@ -6,6 +6,15 @@ import { insertMissingPlans } from "../plans";
 import { rateLimiter } from "../rateLimiter";
 import { intentLiteral } from "./intents";
 
+// Names users see in plan-gate errors (features absent here read as
+// "This AI action").
+const FEATURE_LABELS: Record<string, string> = {
+  chat: "The AI Assistant",
+  "claim-detect": "Detect claims",
+  "claim-evidence": "Find evidence",
+  "ai-check": "AI check",
+};
+
 /**
  * Default-runtime quota gate. Called from `ai/rewrite:run` (Node action)
  * via `ctx.runMutation`. Every call either returns the model to use or
@@ -87,7 +96,8 @@ export const checkAndConsume = internalMutation({
     // Feature gate.
     if (!plan.allowedIntents.includes(intent)) {
       throw new ConvexError(
-        `The "${intent}" action isn't on your ${plan.displayName} plan.`,
+        `${FEATURE_LABELS[feature] ?? "This AI action"} isn't on your ` +
+          `${plan.displayName} plan. Upgrade your plan to use it.`,
       );
     }
 
