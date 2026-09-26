@@ -2,11 +2,14 @@ import { useCallback, useEffect, useMemo, useState } from "react"
 
 import iconUrl from "data-base64:~assets/icon.png"
 
+import { streamChat } from "./lib/chat-stream"
 import { WEB_URL } from "./lib/config"
 import {
   fetchUserForToken,
+  openChat,
   revokeExtensionToken,
   runRewrite,
+  type ChatMessage,
   type ExtensionUser,
   type RewriteIntent
 } from "./lib/convex"
@@ -32,7 +35,7 @@ type Action =
   | "Change Tone"
   | "Shorten"
   | "Expand"
-type Tab = "home" | "research" | "settings"
+type Tab = "home" | "chat" | "research" | "settings"
 
 const quickActions: Action[] = [
   "Improve",
@@ -199,6 +202,7 @@ function Footer({
 }) {
   const items: { key: Tab; label: string; glyph: string }[] = [
     { key: "home", label: "Home", glyph: "⌂" },
+    { key: "chat", label: "Chat", glyph: "✎" },
     { key: "research", label: "Research", glyph: "⌕" },
     { key: "settings", label: "Settings", glyph: "⚙" }
   ]
@@ -590,6 +594,117 @@ function HomeView({ user, token }: { user: ExtensionUser; token: string }) {
         type="button"
         onClick={() => chrome.tabs.create({ url: WEB_URL + "/dashboard" })}>
         Open SomVerba workspace <span>↗</span>
+      </button>
+    </main>
+  )
+}
+
+// ─── Chat view ─────────────────────────────────────────────
+// Continues the user's latest AI Assistant conversation (shared with
+// the web app); "New chat" starts a fresh one.
+function ChatView({ token }: { token: string }) {
+  const [conversationId, setConversationId] = useState<string | null>(null)
+  const [messages, setMessages] = useState<ChatMessage[]>([])
+  const [partial, setPartial] = useState<string | null>(null)
+  const [draft, setDraft] = useState("")
+  const [error, setError] = useState<string | null>(null)
+
+  const open = useCallback(
+    async (fresh: boolean) => {
+      setError(null)
+      try {
+        const chat = await openChat(token, fresh)
+        // Dead token: clearing it drops the popup back to the connect gate.
+        if (chat === null) return void clearStoredToken()
+        setConversationId(chat.conversationId)
+        setMessages(chat.messages)
+      } catch {
+        setError("Couldn't load your chat. Check your connection.")
+      }
+    },
+    [token]
+  )
+  useEffect(() => void open(false), [open])
+
+  const send = async () => {
+    const message = draft.trim()
+    if (!message || !conversationId || partial !== null) return
+    setDraft("")
+    setError(null)
+    setMessages((m) => [...m, { role: "user", content: message }])
+    setPartial("")
+    try {
+      const reply = await streamChat({
+        token,
+        conversationId,
+        message,
+        onText: setPartial
+      })
+      setMessages((m) => [...m, { role: "assistant", content: reply }])
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "AI chat failed.")
+    } finally {
+      setPartial(null)
+    }
+  }
+
+  return (
+    <main className="main">
+      <section className="greeting">
+        <p className="eyebrow">AI Assistant</p>
+        <h1>Ask anything.</h1>
+      </section>
+
+      <section className="chat-log">
+        {messages.length === 0 && partial === null && (
+          <p className="muted">
+            {conversationId
+              ? "Ask about your writing, sources, or ideas."
+              : "Loading your chat…"}
+          </p>
+        )}
+        {messages.map((m, i) => (
+          <p key={i} className={`chat-bubble ${m.role}`}>
+            {m.content}
+          </p>
+        ))}
+        {partial !== null && (
+          <p className="chat-bubble assistant">
+            {partial || <span className="loader" />}
+          </p>
+        )}
+      </section>
+
+      {error && (
+        <p className="muted" style={{ color: "#b91c1c" }}>
+          ⚠ {error}
+        </p>
+      )}
+
+      <div className="ask-row">
+        <input
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          placeholder="Message SomVerba"
+          onKeyDown={(e) => {
+            if (e.key === "Enter") void send()
+          }}
+        />
+        <button
+          type="button"
+          className="send"
+          aria-label="Send message"
+          disabled={!draft.trim() || !conversationId || partial !== null}
+          onClick={() => void send()}>
+          ↑
+        </button>
+      </div>
+      <button
+        className="text-button"
+        type="button"
+        disabled={partial !== null}
+        onClick={() => void open(true)}>
+        New chat
       </button>
     </main>
   )
@@ -989,6 +1104,7 @@ function Popup() {
     if (!user || !token) {
       return <ConnectGate onConnected={() => {}} />
     }
+    if (tab === "chat") return <ChatView token={token} />
     if (tab === "research") return <ResearchView />
     if (tab === "settings")
       return <SettingsView user={user} onDisconnect={disconnect} />
