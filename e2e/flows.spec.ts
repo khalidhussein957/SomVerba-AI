@@ -439,8 +439,12 @@ test("extension token: chat and rewrite streams accept it", async ({
   });
   expect(chat.status()).toBe(200);
   expect(await chat.text()).toContain("Improved: Hello there");
-  const messages = await convex.query(api.chat.listMessages, { conversationId });
-  expect(messages.map((m) => m.role)).toEqual(["user", "assistant"]);
+  // Paginated, newest first.
+  const { page: messages } = await convex.query(api.chat.listMessages, {
+    conversationId,
+    paginationOpts: { numItems: 10, cursor: null },
+  });
+  expect(messages.map((m) => m.role)).toEqual(["assistant", "user"]);
 
   const rewrite = await request.post(`${site}/ai/rewrite/stream`, {
     data: { text: "Sleep help memory.", intent: "improve", extensionToken: token },
