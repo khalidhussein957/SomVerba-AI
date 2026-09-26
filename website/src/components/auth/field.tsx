@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { Label } from "@/components/ui/label";
+import { cn } from "@/lib/utils";
 
 export const authInputClass =
   "h-10 w-full rounded-md border-input bg-background aria-[invalid=true]:border-destructive aria-[invalid=true]:ring-2 aria-[invalid=true]:ring-destructive/30";
@@ -60,15 +60,25 @@ export function AuthField({
   error?: string;
   children: ReactNode;
 }) {
+  // The <label> wraps the control, so the two are linked without ids
+  // (the caption used to float free: screen readers and getByLabel
+  // couldn't tell which input it named).
   return (
-    <div className="grid gap-2" data-invalid={error ? "true" : undefined}>
-      <Label className={error ? "text-destructive" : undefined}>{label}</Label>
+    <label className="grid gap-2" data-invalid={error ? "true" : undefined}>
+      <span
+        className={cn(
+          "text-sm font-medium leading-none",
+          error && "text-destructive",
+        )}
+      >
+        {label}
+      </span>
       {children}
       {error ? (
         <p className="sr-only" role="alert">
           {error}
         </p>
       ) : null}
-    </div>
+    </label>
   );
 }
