@@ -1,4 +1,3 @@
-import { getAuthUserId } from "@convex-dev/auth/server";
 import { internal } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
 import { httpAction } from "../_generated/server";
@@ -6,6 +5,7 @@ import {
   AiRunError,
   CORS_HEADERS,
   jsonError,
+  resolveAiUser,
   startAiRun,
   streamAiRun,
 } from "./pipeline";
@@ -26,14 +26,26 @@ export const chatStream = httpAction(async (ctx, request) => {
   if (request.method === "OPTIONS") {
     return new Response(null, { status: 204, headers: CORS_HEADERS });
   }
-  const userId = await getAuthUserId(ctx);
-  if (userId === null) return jsonError(401, "Not authenticated");
-
-  let body: { conversationId?: unknown; userMessage?: unknown };
+  let body: {
+    conversationId?: unknown;
+    userMessage?: unknown;
+    extensionToken?: unknown;
+  };
   try {
     body = await request.json();
   } catch {
     return jsonError(400, "Invalid JSON body");
+  }
+  // Session user, or the owner of the extension popup's token.
+  let userId;
+  try {
+    userId = await resolveAiUser(
+      ctx,
+      typeof body.extensionToken === "string" ? body.extensionToken : undefined,
+    );
+  } catch (err) {
+    if (err instanceof AiRunError) return jsonError(err.status, err.message);
+    throw err;
   }
   const conversationId =
     typeof body.conversationId === "string"

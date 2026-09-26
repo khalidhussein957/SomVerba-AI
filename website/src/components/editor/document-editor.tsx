@@ -5,7 +5,14 @@ import { api } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
 import usePresence from "@convex-dev/presence/react";
 import { useTiptapSync } from "@convex-dev/prosemirror-sync/tiptap";
-import { useAction, useConvex, useMutation, useQuery } from "convex/react";
+import { sendableSteps } from "prosemirror-collab";
+import {
+  useAction,
+  useConvex,
+  useConvexAuth,
+  useMutation,
+  useQuery,
+} from "convex/react";
 import {
   AlertTriangle,
   BookOpen,
@@ -652,6 +659,14 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
     500,
   );
 
+  // Follow title changes made elsewhere (other tabs, collaborators),
+  // unless the local user has an unsaved edit pending.
+  const [serverTitle, setServerTitle] = useState<string>();
+  if (doc && doc.title !== serverTitle) {
+    setServerTitle(doc.title);
+    if (!debouncedSaveTitle.pending()) setTitle(doc.title);
+  }
+
   // Never drop a pending autosave: flush on unmount, on doc switch
   // (cleanup runs before the debouncers pick up the new docId's
   // `persist`), and when the tab is being hidden/closed.
@@ -754,7 +769,6 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
   useEffect(() => {
     if (!editor || !doc || initialized.current) return;
     initialized.current = true;
-    setTitle(doc.title);
     if (sync.extension === null) {
       editor.commands.setContent(parseDocJson(doc.contentJson), {
         emitUpdate: false,
@@ -762,6 +776,19 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
     }
     if (panelOpen && panelTab === "grammar") debouncedAutoCheck();
   }, [editor, doc, debouncedAutoCheck, panelOpen, panelTab, sync.extension]);
+
+  // A sync error may be followed by a successful sync without a new
+  // transaction (e.g. a failed snapshot), so re-check until confirmed.
+  useEffect(() => {
+    // sendableSteps throws on an editor without the collab plugin.
+    if (!syncError || !editor || !sync.extension) return;
+    const t = setInterval(() => {
+      if (!editor.isDestroyed && sendableSteps(editor.state) === null) {
+        setSyncError(false);
+      }
+    }, 3000);
+    return () => clearInterval(t);
+  }, [syncError, editor, sync.extension]);
 
   // Toggle the underlying editor's editable state whenever the role
   // resolves. Runs after the load-content effect so the initial
@@ -1930,6 +1957,12 @@ function findPositionForTextOffset(
 
 /** Who else has this document open (convex/presence.ts), excluding you. */
 function CollabPresence({ docId }: { docId: Id<"documents"> }) {
+  const { isAuthenticated } = useConvexAuth();
+  // Heartbeats need auth, which lands after the first render.
+  return isAuthenticated ? <PresenceAvatars docId={docId} /> : null;
+}
+
+function PresenceAvatars({ docId }: { docId: Id<"documents"> }) {
   // The server takes the user from auth, so the userId passed is unused.
   const others = usePresence(api.presence, docId, "me") ?? [];
   if (others.length === 0) return null;

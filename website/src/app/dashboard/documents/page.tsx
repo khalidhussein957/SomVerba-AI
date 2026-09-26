@@ -7,7 +7,7 @@ import {
   usePaginatedQuery,
   useQuery,
 } from "convex/react";
-import { FileText, Loader2, Plus, Search, Upload } from "lucide-react";
+import { FileText, Link2, Loader2, Plus, Search, Upload } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
@@ -37,6 +37,7 @@ export default function DocumentsPage() {
     api.importDocxUpload.generateImportUploadUrl,
   );
   const importDocx = useAction(api.importDocx.run);
+  const importGoogleDoc = useAction(api.importDocx.fromGoogleDocs);
   const activeWorkspaceId = useUIStore((s) => s.activeWorkspaceId);
   // Only query a workspace we're a member of: the persisted id can be
   // stale (removed, or another account on this browser) or still null.
@@ -53,8 +54,9 @@ export default function DocumentsPage() {
     { initialNumItems: 40 },
   );
   const documents = status === "LoadingFirstPage" ? undefined : results;
-  const [busy, setBusy] = useState<"create" | "upload" | null>(null);
+  const [busy, setBusy] = useState<"create" | "upload" | "gdocs" | null>(null);
   const [query, setQuery] = useState("");
+  const [gdocsUrl, setGdocsUrl] = useState<string | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
 
   const newDoc = (title?: string) =>
@@ -74,16 +76,16 @@ export default function DocumentsPage() {
   };
 
   // Convert first, then create: a failed import leaves no empty doc.
-  const onUpload = async (file: File) => {
-    setBusy("upload");
-    const t = toast.loading(`Importing ${file.name}…`);
+  const runImport = async (
+    kind: "upload" | "gdocs",
+    label: string,
+    convert: () => Promise<{ json: string; title: string }>,
+  ) => {
+    setBusy(kind);
+    const t = toast.loading(`Importing ${label}…`);
     try {
-      const { json, title } = await convertDocx(
-        file,
-        generateImportUploadUrl,
-        importDocx,
-      );
-      const id = await newDoc(title || file.name.replace(/\.docx$/i, ""));
+      const { json, title } = await convert();
+      const id = await newDoc(title);
       await updateContent({ id, contentJson: json });
       toast.success("Imported.", { id: t });
       router.push(`/dashboard/documents/${id}`);
@@ -92,6 +94,15 @@ export default function DocumentsPage() {
       setBusy(null);
     }
   };
+
+  const onUpload = (file: File) =>
+    runImport("upload", file.name, async () => {
+      const r = await convertDocx(file, generateImportUploadUrl, importDocx);
+      return { ...r, title: r.title || file.name.replace(/\.docx$/i, "") };
+    });
+
+  const onGoogleImport = (url: string) =>
+    runImport("gdocs", "Google Doc", () => importGoogleDoc({ url }));
 
   const q = query.trim().toLowerCase();
   const shown = (documents ?? []).filter((d) =>
@@ -135,6 +146,18 @@ export default function DocumentsPage() {
             )}
             Upload .docx
           </Button>
+          <Button
+            variant="outline"
+            onClick={() => setGdocsUrl(gdocsUrl === null ? "" : null)}
+            disabled={busy !== null}
+          >
+            {busy === "gdocs" ? (
+              <Loader2 className="size-4 animate-spin" />
+            ) : (
+              <Link2 className="size-4" />
+            )}
+            Import from Google Docs
+          </Button>
           <Button onClick={onCreate} disabled={busy !== null}>
             {busy === "create" ? (
               <Loader2 className="size-4 animate-spin" />
@@ -157,6 +180,33 @@ export default function DocumentsPage() {
         </div>
       </div>
 
+      {gdocsUrl !== null && (
+        <form
+          className="flex flex-wrap items-center gap-2 rounded-2xl border border-border bg-card p-4"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (gdocsUrl.trim()) void onGoogleImport(gdocsUrl.trim());
+          }}
+        >
+          <Input
+            type="url"
+            autoFocus
+            required
+            value={gdocsUrl}
+            onChange={(e) => setGdocsUrl(e.target.value)}
+            placeholder="https://docs.google.com/document/d/…"
+            aria-label="Google Docs link"
+            className="min-w-0 flex-1"
+          />
+          <Button type="submit" disabled={busy !== null}>
+            Import
+          </Button>
+          <p className="w-full text-xs text-muted-foreground">
+            The doc must be shared as &ldquo;Anyone with the link&rdquo;.
+          </p>
+        </form>
+      )}
+
       {documents === undefined && (
         <div className="rounded-2xl border border-border bg-card p-8 text-center text-sm text-muted-foreground">
           Loading documents…
@@ -168,8 +218,7 @@ export default function DocumentsPage() {
           <FileText className="mx-auto size-8 text-muted-foreground" />
           <p className="mt-4 font-semibold">No documents yet</p>
           <p className="mt-2 text-sm text-muted-foreground">
-            Create your first draft, or upload a Word document to start
-            from.
+            Create your first draft, or upload a Word document to start from.
           </p>
           <Button className="mt-6" onClick={onCreate} disabled={busy !== null}>
             <Plus className="size-4" /> Create a document

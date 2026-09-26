@@ -237,6 +237,34 @@ describe("assignments — addStudent flow", () => {
     expect(mine[0].workspaceId).toBe(accepted.workspaceId);
   });
 
+  test("addStudent for an unregistered email enrolls them after sign-up", async () => {
+    const t = setupTest();
+    const alice = await makeFacultyOrg(t, "prof-later@example.com");
+    const assignmentId = await alice.as.mutation(
+      api.assignments.createAssignment,
+      { organizationId: alice.orgId, title: "Later" },
+    );
+    const res = await alice.as.mutation(api.assignments.addStudent, {
+      assignmentId,
+      email: "s-later@example.com",
+    });
+    expect(res.invitationId).toBeDefined();
+    const eve = await makeUser(t, "e-later@example.com");
+    await expect(
+      eve.as.mutation(api.organizations.acceptInvitation, {
+        invitationId: res.invitationId!,
+      }),
+    ).rejects.toThrow(/different email/i);
+    const bob = await makeUser(t, "s-later@example.com");
+    const accepted = await bob.as.mutation(
+      api.organizations.acceptInvitation,
+      { invitationId: res.invitationId! },
+    );
+    expect(accepted.workspaceId).toBeDefined();
+    const mine = await bob.as.query(api.assignments.listMine, {});
+    expect(mine.map((a) => a.title)).toEqual(["Later"]);
+  });
+
   test("addStudent is idempotent per (assignment, student)", async () => {
     const t = setupTest();
     const alice = await makeFacultyOrg(t, "prof-idem@example.com");
