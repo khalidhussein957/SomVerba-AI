@@ -11,6 +11,7 @@ import {
   Loader2,
   Maximize2,
   Minimize2,
+  PanelTop,
   PanelRightClose,
   PanelRightOpen,
   Sparkles,
@@ -25,6 +26,7 @@ import { useDebouncedCallback } from "@/lib/debounce";
 import { useNow } from "@/hooks/use-now";
 import { useStreamingRewrite } from "@/lib/use-streaming-rewrite";
 import { useUIStore } from "@/stores/ui";
+import { CompactToolbar } from "./compact-toolbar";
 import { EditorRibbon } from "./editor-ribbon";
 import { FindReplaceDialog } from "./find-replace-dialog";
 import { InlineEditorPopover } from "./inline-editor-popover";
@@ -325,6 +327,8 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
   const focusMode = useUIStore((s) => s.focusMode);
   const toggleFocusMode = useUIStore((s) => s.toggleFocusMode);
   const setFocusMode = useUIStore((s) => s.setFocusMode);
+  const ribbonVisible = useUIStore((s) => s.ribbonVisible);
+  const setRibbonVisible = useUIStore((s) => s.setRibbonVisible);
   // Focus mode belongs to the editor: leaving it (All documents, the
   // sidebar, back button) must bring the app chrome back.
   useEffect(() => () => setFocusMode(false), [setFocusMode]);
@@ -382,7 +386,13 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
   // Version history data + mutations. `versions.list` is reactive so
   // the History tab stays in sync as autosnapshots land. `fetchVersion`
   // is a one-shot query action for the preview panel.
-  const versions = useQuery(api.versions.list, { documentId: docId });
+  // Skipped until the doc is readable: versions.list throws "Not
+  // authorized" on someone else's doc, which crashed the page before
+  // the "Document not found" state below could render.
+  const versions = useQuery(
+    api.versions.list,
+    doc ? { documentId: docId } : "skip",
+  );
   const createSnapshot = useMutation(api.versions.createSnapshot);
   const restoreVersion = useMutation(api.versions.restore);
   const convex = useConvex();
@@ -1391,6 +1401,9 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
   }
 
   const grammarCount = grammarIssues?.length ?? 0;
+  const wordCount = editor
+    ? editor.getText().trim().split(/\s+/).filter(Boolean).length
+    : 0;
 
   return (
     <div className="grid gap-6">
@@ -1443,6 +1456,20 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
               Workspace AI on
             </span>
           )}
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setRibbonVisible(!ribbonVisible)}
+            aria-pressed={ribbonVisible}
+            title={
+              ribbonVisible
+                ? "Switch to the compact toolbar"
+                : "Show the full ribbon (insert, layout, references, export)"
+            }
+          >
+            <PanelTop className="size-4" />
+            Ribbon
+          </Button>
           <Button
             variant="outline"
             size="sm"
@@ -1502,40 +1529,45 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
         }
       >
         <div className="grid min-w-0 gap-3">
-          <EditorRibbon
-            editor={editor}
-            canEdit={canEdit}
-            hasSelection={hasSelection}
-            onRunAi={(intent, hint) => void runAiOnSelection(intent, hint)}
-            onOpenPanel={(target) => {
-              setPanelOpen(true);
-              setPanelTab(target);
-            }}
-            onToggleFocus={toggleFocusMode}
-            onTogglePanel={() => setPanelOpen(!panelOpen)}
-            onFindReplace={() => setFindOpen(true)}
-            onInsertImage={(file) => void onInsertImage(file)}
-            onImportDocx={() => importFileInputRef.current?.click()}
-            onExport={onExport}
-            onPrint={onPrint}
-            onDelete={() => void onDelete()}
-            panelOpen={panelOpen}
-            focusMode={focusMode}
-            wordCount={
-              editor
-                ? editor.getText().trim().split(/\s+/).filter(Boolean).length
-                : 0
-            }
-            documentId={docId}
-            workspaceId={doc?.workspaceId ?? null}
-            citationStyle={citationStyle}
-            onSetCitationStyle={(style) =>
-              setCitationStyle(String(docId), style)
-            }
-          />
+          {ribbonVisible && (
+            <EditorRibbon
+              editor={editor}
+              canEdit={canEdit}
+              hasSelection={hasSelection}
+              onRunAi={(intent, hint) => void runAiOnSelection(intent, hint)}
+              onOpenPanel={(target) => {
+                setPanelOpen(true);
+                setPanelTab(target);
+              }}
+              onToggleFocus={toggleFocusMode}
+              onTogglePanel={() => setPanelOpen(!panelOpen)}
+              onFindReplace={() => setFindOpen(true)}
+              onInsertImage={(file) => void onInsertImage(file)}
+              onImportDocx={() => importFileInputRef.current?.click()}
+              onExport={onExport}
+              onPrint={onPrint}
+              onDelete={() => void onDelete()}
+              panelOpen={panelOpen}
+              focusMode={focusMode}
+              wordCount={wordCount}
+              documentId={docId}
+              workspaceId={doc?.workspaceId ?? null}
+              citationStyle={citationStyle}
+              onSetCitationStyle={(style) =>
+                setCitationStyle(String(docId), style)
+              }
+            />
+          )}
           <div className="relative overflow-hidden rounded-2xl border border-border bg-card">
             <EditorContent editor={editor} />
           </div>
+          {!ribbonVisible && (
+            <CompactToolbar
+              editor={editor}
+              canEdit={canEdit}
+              wordCount={wordCount}
+            />
+          )}
         </div>
 
         {panelOpen && (

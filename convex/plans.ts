@@ -1,6 +1,7 @@
 import { v } from "convex/values";
 import type { Doc } from "./_generated/dataModel";
 import { internalMutation, query, type MutationCtx } from "./_generated/server";
+import schema from "./schema";
 
 /**
  * Plan definitions. Nothing here is authoritative — it just seeds the
@@ -154,26 +155,13 @@ export const SEED_PLANS = [
   },
 ] as const;
 
-const planShape = v.object({
+/** A plans row, derived from the schema so a new plan field can never
+ *  break the return validators (hand-copied shapes missed the seat
+ *  fields and failed on the team plan). */
+export const planDoc = v.object({
   _id: v.id("plans"),
   _creationTime: v.number(),
-  key: v.string(),
-  displayName: v.string(),
-  monthlyQuotaSmall: v.number(),
-  monthlyQuotaLarge: v.number(),
-  maxInputChars: v.number(),
-  smallThresholdChars: v.number(),
-  smallModel: v.string(),
-  largeModel: v.string(),
-  featureModels: v.optional(v.record(v.string(), v.string())),
-  allowedIntents: v.array(v.string()),
-  maxDocuments: v.optional(v.number()),
-  maxFileStorageMb: v.optional(v.number()),
-  monthlyResearchQueries: v.optional(v.number()),
-  priceMonthlyCents: v.optional(v.number()),
-  priceYearlyCents: v.optional(v.number()),
-  snapPriceIdMonthly: v.optional(v.string()),
-  snapPriceIdYearly: v.optional(v.string()),
+  ...schema.tables.plans.validator.fields,
 });
 
 /**
@@ -210,7 +198,7 @@ export const seedDefaults = internalMutation({
 
 export const list = query({
   args: {},
-  returns: v.array(planShape),
+  returns: v.array(planDoc),
   handler: async (ctx) => {
     return await ctx.db.query("plans").collect();
   },

@@ -434,7 +434,7 @@ function RibbonSep() {
 }
 
 /** Small icon button (24×24). */
-function RBtn({
+export function RBtn({
   onClick,
   active,
   disabled,
@@ -2794,7 +2794,7 @@ function bumpFontSize(editor: Editor, current: string, delta: number) {
   editor.chain().focus().setFontSize(`${next}px`).run();
 }
 
-function insertLinkPrompt(editor: Editor) {
+export function insertLinkPrompt(editor: Editor) {
   if (typeof window === "undefined") return;
   const url = window.prompt("Link URL:");
   if (!url) return;
