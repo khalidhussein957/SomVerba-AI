@@ -265,4 +265,43 @@ describe("presence", () => {
     // Silent for outsiders so a revoked editor tab doesn't crash.
     expect(await eve.as.query(api.presence.list, { roomToken })).toEqual([]);
   });
+
+  test("cursors: members write their own and see others' (names, no emails)", async () => {
+    const t = setupTest();
+    const user = async (email: string, name?: string) => {
+      const id = await t.run((ctx) => ctx.db.insert("users", { email, name }));
+      return { id, as: t.withIdentity({ subject: id, issuer: "test" }) };
+    };
+    const alice = await user("alice@example.com", "Alice");
+    const bob = await user("bob@example.com");
+    const eve = await user("eve@example.com");
+    const documentId = await alice.as.mutation(api.documents.create, {});
+    const doc = await t.run((ctx) => ctx.db.get(documentId));
+    await t.run((ctx) =>
+      ctx.db.insert("workspaceMembers", {
+        workspaceId: doc!.workspaceId!,
+        userId: bob.id,
+        role: "viewer",
+      }),
+    );
+    const beat = { roomId: documentId, userId: "x", interval: 10000 };
+    await alice.as.mutation(api.presence.heartbeat, { ...beat, sessionId: "a" });
+    await bob.as.mutation(api.presence.heartbeat, { ...beat, sessionId: "b" });
+
+    const pos = { documentId, anchor: 3, head: 5, version: 1 };
+    await alice.as.mutation(api.presence.setCursor, pos);
+    await alice.as.mutation(api.presence.setCursor, { ...pos, head: 7 }); // overwrites
+    await bob.as.mutation(api.presence.setCursor, pos); // viewers may broadcast
+
+    const seenByBob = await bob.as.query(api.presence.cursors, { documentId });
+    expect(seenByBob).toEqual([
+      { userId: alice.id, name: "Alice", anchor: 3, head: 7, version: 1 },
+    ]);
+    const seenByAlice = await alice.as.query(api.presence.cursors, { documentId });
+    expect(seenByAlice.map((c) => [c.userId, c.name])).toEqual([[bob.id, "Collaborator"]]);
+    expect(JSON.stringify([seenByBob, seenByAlice])).not.toContain("@");
+
+    await expect(eve.as.mutation(api.presence.setCursor, pos)).rejects.toThrow();
+    expect(await eve.as.query(api.presence.cursors, { documentId })).toEqual([]);
+  });
 });

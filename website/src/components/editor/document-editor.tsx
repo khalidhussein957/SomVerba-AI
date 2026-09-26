@@ -78,6 +78,7 @@ import { MentionPicker } from "./mention-picker";
 import { Claim } from "./extensions/claim";
 import { Comment } from "./extensions/comment";
 import { FindReplace } from "./extensions/find-replace";
+import { CollabCursors, collabCursorsKey } from "./extensions/collab-cursors";
 import { ImageWithResize } from "./extensions/image-resize";
 import {
   Footnote,
@@ -300,12 +301,38 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
   const doc = useQuery(api.documents.get, { id: docId });
   const updateContent = useMutation(api.documents.updateContent);
   const remove = useMutation(api.documents.remove);
+  const [syncError, setSyncError] = useState(false);
+  const [unsynced, setUnsynced] = useState(false);
   // Real-time co-editing (convex/collab.ts): edits sync as steps, so
   // several editors merge instead of overwriting each other, and the
   // server writes the merged doc back to `contentJson`.
   const sync = useTiptapSync(api.collab, docId, {
-    onSyncError: (err) => console.error("Document sync failed", err),
+    onSyncError: (err) => {
+      console.error("Document sync failed", err);
+      setSyncError(true);
+    },
   });
+  // Live cursors (convex/presence.ts) + sync status, only once synced.
+  const setCursor = useMutation(api.presence.setCursor);
+  const remoteCursors = useQuery(api.presence.cursors, { documentId: docId });
+  const collabExtensions = useMemo(
+    () =>
+      sync.extension
+        ? [
+            sync.extension,
+            CollabCursors.configure({
+              onUnsynced: (pending) => {
+                setUnsynced(pending);
+                // Cleared once everything is confirmed again.
+                if (!pending) setSyncError(false);
+              },
+              onCursor: (cursor) =>
+                void setCursor({ documentId: docId, ...cursor }).catch(() => {}),
+            }),
+          ]
+        : [],
+    [sync.extension, setCursor, docId],
+  );
   // Streaming rewrite: hits the /ai/rewrite/stream httpAction so tokens
   // arrive live. The non-streaming `api.ai.rewrite.run` action still
   // exists for the extension popup + tests that need a plain JSON
@@ -438,9 +465,7 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
     // through StarterKit.configure({ link: {...} }) instead of registering
     // separately, to avoid the "duplicate extension name" warning that
     // would otherwise drop our config silently.
-    extensions: sync.extension
-      ? [...EDITOR_EXTENSIONS, sync.extension]
-      : EDITOR_EXTENSIONS,
+    extensions: [...EDITOR_EXTENSIONS, ...collabExtensions],
     content: sync.initialContent ?? undefined,
     // Tiptap 3 requires this flag for SSR-safe hydration.
     immediatelyRender: false,
@@ -462,8 +487,14 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
     },
   },
     // Rebuilt once the synced copy loads (and per document).
-    [sync.extension],
+    [collabExtensions],
   );
+
+  // Hand other people's cursors to the CollabCursors plugin.
+  useEffect(() => {
+    if (!editor || editor.isDestroyed || !remoteCursors) return;
+    editor.view.dispatch(editor.state.tr.setMeta(collabCursorsKey, remoteCursors));
+  }, [editor, remoteCursors]);
 
   // Live plain-text extract for the Stats tab. We select the doc
   // reference (not the text!) so `useEditorState` only re-renders when
@@ -1510,7 +1541,12 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
         </Link>
         <div className="flex items-center gap-3 text-xs text-muted-foreground">
           <CollabPresence docId={docId} />
-          <SaveIndicator status={saveStatus} />
+          <SaveIndicator
+            status={worstStatus(
+              saveStatus,
+              syncError ? "error" : unsynced ? "saving" : sync.extension ? "saved" : "idle",
+            )}
+          />
           <span className="inline-flex items-center gap-1.5">
             {grammarLoading ? (
               <>
@@ -1909,6 +1945,12 @@ function CollabPresence({ docId }: { docId: Id<"documents"> }) {
       {others.length > 5 && <span className="pl-2.5">+{others.length - 5}</span>}
     </span>
   );
+}
+
+/** Title saves and content sync share one indicator: show the worse. */
+const STATUS_ORDER: SaveStatus[] = ["idle", "saved", "saving", "retrying", "error"];
+function worstStatus(a: SaveStatus, b: SaveStatus): SaveStatus {
+  return STATUS_ORDER.indexOf(a) > STATUS_ORDER.indexOf(b) ? a : b;
 }
 
 function SaveIndicator({ status }: { status: SaveStatus }) {

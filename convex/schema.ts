@@ -921,4 +921,19 @@ export default defineSchema({
     // Single index — Convex appends `_creationTime`, so this covers
     // both membership lookups and chronological order.
     .index("by_document", ["documentId"]),
+
+  // Live cursor of each user in a document (convex/presence.ts),
+  // overwritten as the caret moves. `version` is the prosemirror-sync
+  // version the positions refer to. Rows idle for a day are swept by a
+  // cron (covers deleted documents and accounts too).
+  cursors: defineTable({
+    documentId: v.id("documents"),
+    userId: v.id("users"),
+    anchor: v.number(),
+    head: v.number(),
+    version: v.number(),
+    updatedAt: v.number(),
+  })
+    .index("by_documentId_and_userId", ["documentId", "userId"])
+    .index("by_updatedAt", ["updatedAt"]),
 });

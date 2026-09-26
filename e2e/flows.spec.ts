@@ -212,6 +212,13 @@ test("collaboration: two open editors see each other's edits live", async ({
   await page.keyboard.type(" And back in A.");
   await expect(editorB).toContainText("And back in A.");
 
+  // Sync status: once the steps are confirmed the header settles on
+  // "Saved" in both tabs (not stuck on "Saving…").
+  for (const p of [page, pageB]) {
+    await expect(p.getByText("Saved", { exact: true })).toBeVisible();
+    await expect(p.getByText("Saving…")).toHaveCount(0);
+  }
+
   // Saved without the old whole-document autosave: survives a reload.
   await pageB.close();
   await page.reload();
@@ -259,4 +266,65 @@ test("presence: each editor sees the other person", async ({ browser }) => {
   await ctxB.close();
   await expect(avatar(pageA, nameB)).toHaveCount(0, { timeout: 60_000 });
   await ctxA.close();
+});
+
+test("cursors: each editor sees the other's caret", async ({ browser }) => {
+  const ctxA = await browser.newContext();
+  const ctxB = await browser.newContext();
+  const pageA = await ctxA.newPage();
+  const pageB = await ctxB.newPage();
+  const consoleErrors: string[] = [];
+  for (const [who, p] of [["A", pageA], ["B", pageB]] as const) {
+    p.on("console", (m) => {
+      if (m.type() === "error") consoleErrors.push(`${who}: ${m.text()}`);
+    });
+    p.on("pageerror", (e) => consoleErrors.push(`${who}: ${e.message}`));
+  }
+  const nameA = `Ada ${digits()}`;
+  const nameB = `Bo ${digits()}`;
+  const emailB = `guest-${digits()}@example.test`;
+  await signUp(pageA, `host-${digits()}@example.test`, nameA);
+  await signUp(pageB, emailB, nameB);
+  const editorA = await newDocument(pageA, "Shared cursor draft.");
+  const docUrl = pageA.url();
+  const documentId = docUrl.split("/").pop() as Id<"documents">;
+
+  const asA = await convexAs(pageA);
+  const doc = await asA.query(api.documents.get, { id: documentId });
+  const { invitationId } = await asA.mutation(api.workspaces.inviteByEmail, {
+    workspaceId: doc!.workspaceId!,
+    email: emailB,
+    role: "editor",
+  });
+  await (await convexAs(pageB)).mutation(api.workspaceInvitations.accept, {
+    invitationId: invitationId!,
+  });
+
+  await pageB.goto(docUrl);
+  const editorB = pageB.locator(".sv-editor-root");
+  await expect(editorB).toContainText("Shared cursor draft.");
+  await editorB.click();
+  await pageB.keyboard.press("Control+End");
+  await editorA.click();
+  await pageA.keyboard.press("Control+Home");
+
+  // The caret label is a widget inside the editor carrying the name.
+  const label = (editor: typeof editorA, name: string) =>
+    editor.getByText(name, { exact: true });
+  await expect(label(editorA, nameB)).toBeVisible();
+  await expect(label(editorB, nameA)).toBeVisible();
+  await expect(label(editorA, nameA)).toHaveCount(0);
+  await expect(label(editorB, nameB)).toHaveCount(0);
+
+  // B selects the first word: A sees it highlighted (an inline
+  // decoration; the browser normalizes its hsl() colour to rgb()).
+  await pageB.keyboard.press("Control+Home");
+  await pageB.keyboard.press("Control+Shift+ArrowRight");
+  const highlight = editorA.locator('span[style*="background-color"]');
+  await expect(highlight).toHaveCount(1);
+  await expect(highlight).toHaveText(/^Shared\s*$/);
+
+  expect(consoleErrors).toEqual([]);
+  await ctxA.close();
+  await ctxB.close();
 });
