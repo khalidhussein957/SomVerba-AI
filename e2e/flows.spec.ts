@@ -358,3 +358,25 @@ test("title: a rename in one tab shows in the other, no auth errors", async ({
   await pageB.waitForTimeout(2000);
   expect(authErrors).toEqual([]);
 });
+
+test("google docs: rejects a non-Google link with a clear error", async ({
+  page,
+}) => {
+  await signUp(page, `gdocs-${digits()}@example.test`);
+  await page.goto("/dashboard/documents");
+  await expect(page.getByText("No documents yet")).toBeVisible();
+
+  await page.getByRole("button", { name: "Import from Google Docs" }).click();
+  await page
+    .getByRole("textbox", { name: "Google Docs link" })
+    .fill("https://example.com/document/d/abcdefghijklmnopqrstuvwxyz");
+  await page.getByRole("button", { name: "Import", exact: true }).click();
+
+  // Rejected before any fetch: the friendly error, and no document.
+  await expect(
+    page.getByText("That isn't a Google Docs link. Paste a link like"),
+  ).toBeVisible();
+  await expect(page).toHaveURL(/\/dashboard\/documents$/);
+  await expect(page.getByText("No documents yet")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Import", exact: true })).toBeEnabled();
+});
