@@ -138,6 +138,15 @@ describe("per-feature models", () => {
     expect((await gate("fix")).model).toBe(free.smallModel);
   });
 
+  // The team plan carries seat fields the hand-copied return shape
+  // lacked, so listPlans threw as soon as it was seeded.
+  test("listPlans returns every seeded plan, including team", async () => {
+    const t = setupTest();
+    const { asBoss } = await bossWithFreePlan(t);
+    const plans = await asBoss.query(api.admin.listPlans, {});
+    expect(plans.map((p) => p.key)).toContain("team");
+  });
+
   test("updatePlan rejects unknown features and unroutable models", async () => {
     const t = setupTest();
     const { asBoss, free } = await bossWithFreePlan(t);

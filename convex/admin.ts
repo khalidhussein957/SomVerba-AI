@@ -9,7 +9,7 @@ import {
 } from "./_generated/server";
 import { AI_FEATURES } from "./ai/intents";
 import { safeProviderForModel } from "./ai/providerStreams";
-import { insertMissingPlans } from "./plans";
+import { insertMissingPlans, planDoc } from "./plans";
 
 /**
  * Admin surface for plans, subscriptions, and per-user usage.
@@ -21,21 +21,6 @@ import { insertMissingPlans } from "./plans";
  *
  *   npx convex env set ADMIN_EMAILS "you@example.com,teammate@example.com"
  */
-
-const planShape = v.object({
-  _id: v.id("plans"),
-  _creationTime: v.number(),
-  key: v.string(),
-  displayName: v.string(),
-  monthlyQuotaSmall: v.number(),
-  monthlyQuotaLarge: v.number(),
-  maxInputChars: v.number(),
-  smallThresholdChars: v.number(),
-  smallModel: v.string(),
-  largeModel: v.string(),
-  featureModels: v.optional(v.record(v.string(), v.string())),
-  allowedIntents: v.array(v.string()),
-});
 
 async function requireAdmin(
   ctx: QueryCtx | MutationCtx,
@@ -81,7 +66,7 @@ export const isCurrentUserAdmin = query({
 
 export const listPlans = query({
   args: {},
-  returns: v.array(planShape),
+  returns: v.array(planDoc),
   handler: async (ctx) => {
     await requireAdmin(ctx);
     return await ctx.db.query("plans").collect();

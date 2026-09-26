@@ -44,6 +44,8 @@ type UIState = {
   editorPanelOpen: boolean;
   editorPanelTab: EditorRightTab;
   focusMode: boolean;
+  /** Full Word-style ribbon instead of the compact bottom toolbar. */
+  ribbonVisible: boolean;
   activeWorkspaceId: Id<"workspaces"> | null;
   /**
    * Per-style overrides keyed by preset id (`normal`, `h1`, …).
@@ -66,6 +68,7 @@ type UIState = {
   setEditorPanelTab: (tab: EditorRightTab) => void;
   toggleFocusMode: () => void;
   setFocusMode: (on: boolean) => void;
+  setRibbonVisible: (on: boolean) => void;
   setActiveWorkspaceId: (id: Id<"workspaces"> | null) => void;
   setStyleOverride: (key: string, patch: StyleOverride) => void;
   resetStyleOverride: (key: string) => void;
@@ -81,6 +84,7 @@ export const useUIStore = create<UIState>()(
       editorPanelOpen: true,
       editorPanelTab: "grammar",
       focusMode: false,
+      ribbonVisible: false,
       activeWorkspaceId: null,
       styleOverrides: {},
       wordCountGoals: {},
@@ -92,6 +96,7 @@ export const useUIStore = create<UIState>()(
       setEditorPanelTab: (tab) => set({ editorPanelTab: tab }),
       toggleFocusMode: () => set((s) => ({ focusMode: !s.focusMode })),
       setFocusMode: (on) => set({ focusMode: on }),
+      setRibbonVisible: (on) => set({ ribbonVisible: on }),
       setActiveWorkspaceId: (id) => set({ activeWorkspaceId: id }),
       setStyleOverride: (key, patch) =>
         set((s) => ({
@@ -127,6 +132,7 @@ export const useUIStore = create<UIState>()(
       partialize: (state) => ({
         editorPanelOpen: state.editorPanelOpen,
         editorPanelTab: state.editorPanelTab,
+        ribbonVisible: state.ribbonVisible,
         activeWorkspaceId: state.activeWorkspaceId,
         styleOverrides: state.styleOverrides,
         wordCountGoals: state.wordCountGoals,
