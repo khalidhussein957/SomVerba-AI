@@ -175,6 +175,8 @@ type Props = {
   liveCommentThreadIds: ReadonlySet<string>;
   liveClaimIds: ReadonlySet<string>;
   onMarkClaim: () => void;
+  onMarkClaimText: (text: string) => void;
+  claimScanText: () => string;
   onRemoveClaim: (claimId: Id<"claims">) => void;
 
   // References tab
@@ -357,6 +359,8 @@ export function EditorRightPanel(props: Props) {
     liveCommentThreadIds,
     liveClaimIds,
     onMarkClaim,
+    onMarkClaimText,
+    claimScanText,
     onRemoveClaim,
     workspaceId,
     citationStyle,
@@ -491,6 +495,8 @@ export function EditorRightPanel(props: Props) {
             liveIds={liveClaimIds}
             hasSelection={hasSelection}
             onMark={onMarkClaim}
+            onMarkText={onMarkClaimText}
+            scanText={claimScanText}
             onRemove={onRemoveClaim}
           />
         )}
@@ -1908,14 +1914,37 @@ function ClaimsTab({
   liveIds,
   hasSelection,
   onMark,
+  onMarkText,
+  scanText,
   onRemove,
 }: {
   documentId: Id<"documents">;
   liveIds: ReadonlySet<string>;
   hasSelection: boolean;
   onMark: () => void;
+  onMarkText: (text: string) => void;
+  scanText: () => string;
   onRemove: (claimId: Id<"claims">) => void;
 }) {
+  const detectClaims = useAction(api.ai.claimActions.detectClaims);
+  const [suggestions, setSuggestions] = useState<string[] | null>(null);
+  const [detecting, setDetecting] = useState(false);
+  const onDetect = async () => {
+    setDetecting(true);
+    try {
+      const found = await detectClaims({ documentId, text: scanText() });
+      // Already-marked claims aren't news.
+      setSuggestions(found.filter((f) => !claims.some((c) => c.text === f)));
+    } catch (err) {
+      toast.error(errorMessage(err, "Couldn't detect claims."));
+    } finally {
+      setDetecting(false);
+    }
+  };
+  const takeSuggestion = (s: string, mark: boolean) => {
+    if (mark) onMarkText(s);
+    setSuggestions((prev) => prev?.filter((x) => x !== s) ?? null);
+  };
   const all = useQuery(api.claims.listForDocument, { documentId });
   const claims = (all ?? [])
     .filter((c) => liveIds.has(c._id))
@@ -1944,9 +1973,47 @@ function ClaimsTab({
   const unsupported = claims.filter((c) => c.supporting === 0).length;
   return (
     <div className="grid gap-4 p-4">
-      <Button size="sm" onClick={onMark} disabled={!hasSelection}>
-        <BadgeCheck className="size-3.5" /> Mark selection as claim
-      </Button>
+      <div className="grid gap-2">
+        <Button size="sm" onClick={onMark} disabled={!hasSelection}>
+          <BadgeCheck className="size-3.5" /> Mark selection as claim
+        </Button>
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() => void onDetect()}
+          disabled={detecting}
+          title="Scans the selection, or the start of the document"
+        >
+          {detecting ? (
+            <Loader2 className="size-3.5 animate-spin" />
+          ) : (
+            <Sparkles className="size-3.5" />
+          )}
+          Detect claims
+        </Button>
+      </div>
+      {suggestions !== null && (
+        <div className="grid gap-2 rounded-lg border border-primary/30 bg-primary/5 p-3">
+          <p className="text-xs font-semibold text-foreground">
+            {suggestions.length === 0
+              ? "No new claims found."
+              : `${suggestions.length} suggested claim${suggestions.length === 1 ? "" : "s"}`}
+          </p>
+          {suggestions.map((s) => (
+            <div key={s} className="grid gap-1.5 rounded-md bg-background p-2">
+              <p className="text-xs text-foreground">{s}</p>
+              <div className="flex gap-1">
+                <Button size="sm" onClick={() => takeSuggestion(s, true)}>
+                  Mark
+                </Button>
+                <Button size="sm" variant="ghost" onClick={() => takeSuggestion(s, false)}>
+                  Dismiss
+                </Button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
       {all === undefined ? (
         <Loader2 className="mx-auto size-4 animate-spin text-muted-foreground" />
       ) : claims.length === 0 ? (

@@ -64,5 +64,6 @@ export const AI_FEATURES = [
   "project-evidence",
   "project-review",
   "claim-evidence",
+  "claim-detect",
 ] as const;
 export type AiFeature = (typeof AI_FEATURES)[number];

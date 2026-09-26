@@ -76,6 +76,19 @@ export function parseClaimEvidenceJson(
     .filter((r) => Number.isInteger(r.source));
 }
 
+/** claim.detect.v1: the suggested claim sentences. */
+export function parseDetectedClaims(raw: string): string[] {
+  let parsed: { claims?: unknown };
+  try {
+    parsed = JSON.parse(stripFences(raw)) as { claims?: unknown };
+  } catch {
+    throw new Error("Model returned invalid JSON for claims");
+  }
+  return Array.isArray(parsed.claims)
+    ? parsed.claims.filter((c): c is string => typeof c === "string")
+    : [];
+}
+
 function cleanEvidence(parsed: Record<string, unknown>): Evidence {
   const role = String(parsed.role ?? "unrelated");
   const validRoles = new Set([
