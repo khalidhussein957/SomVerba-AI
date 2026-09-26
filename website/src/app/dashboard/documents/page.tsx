@@ -1,35 +1,85 @@
 "use client";
 
 import { api } from "@convex/_generated/api";
-import { useMutation, useQuery } from "convex/react";
-import { FileText, Loader2, Plus } from "lucide-react";
+import { useAction, useMutation, useQuery } from "convex/react";
+import { FileText, Loader2, Plus, Search, Upload } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { convertDocx } from "@/lib/import-docx";
 import { useUIStore } from "@/stores/ui";
 import { errorMessage } from "@/lib/utils";
+
+const DAY = 24 * 60 * 60 * 1000;
+
+/** Today / Yesterday / Previous 7 days / Earlier, by local midnight. */
+function dateGroup(ts: number): string {
+  const midnight = new Date().setHours(0, 0, 0, 0);
+  if (ts >= midnight) return "Today";
+  if (ts >= midnight - DAY) return "Yesterday";
+  if (ts >= midnight - 7 * DAY) return "Previous 7 days";
+  return "Earlier";
+}
 
 export default function DocumentsPage() {
   const router = useRouter();
   const documents = useQuery(api.documents.list);
   const createDoc = useMutation(api.documents.create);
+  const updateContent = useMutation(api.documents.updateContent);
+  const generateImportUploadUrl = useMutation(
+    api.importDocxUpload.generateImportUploadUrl,
+  );
+  const importDocx = useAction(api.importDocx.run);
   const activeWorkspaceId = useUIStore((s) => s.activeWorkspaceId);
-  const [creating, setCreating] = useState(false);
+  const [busy, setBusy] = useState<"create" | "upload" | null>(null);
+  const [query, setQuery] = useState("");
+  const fileInput = useRef<HTMLInputElement>(null);
+
+  const newDoc = (title?: string) =>
+    createDoc({
+      ...(activeWorkspaceId && { workspaceId: activeWorkspaceId }),
+      ...(title && { title }),
+    });
 
   const onCreate = async () => {
-    setCreating(true);
+    setBusy("create");
     try {
-      const id = await createDoc(
-        activeWorkspaceId ? { workspaceId: activeWorkspaceId } : {},
-      );
-      router.push(`/dashboard/documents/${id}`);
+      router.push(`/dashboard/documents/${await newDoc()}`);
     } catch (err) {
       toast.error(errorMessage(err, "Could not create."));
-      setCreating(false);
+      setBusy(null);
     }
   };
+
+  // Convert first, then create: a failed import leaves no empty doc.
+  const onUpload = async (file: File) => {
+    setBusy("upload");
+    const t = toast.loading(`Importing ${file.name}…`);
+    try {
+      const { json, title } = await convertDocx(
+        file,
+        generateImportUploadUrl,
+        importDocx,
+      );
+      const id = await newDoc(title || file.name.replace(/\.docx$/i, ""));
+      await updateContent({ id, contentJson: json });
+      toast.success("Imported.", { id: t });
+      router.push(`/dashboard/documents/${id}`);
+    } catch (err) {
+      toast.error(errorMessage(err, "Import failed."), { id: t });
+      setBusy(null);
+    }
+  };
+
+  const q = query.trim().toLowerCase();
+  const shown = (documents ?? []).filter((d) =>
+    (d.title || "Untitled").toLowerCase().includes(q),
+  );
+  // documents.list is newest first, so groups come out in order.
+  const groups = Map.groupBy(shown, (d) => dateGroup(d.updatedAt));
 
   return (
     <div className="space-y-8">
@@ -41,18 +91,51 @@ export default function DocumentsPage() {
           <h1 className="mt-3 text-3xl font-semibold tracking-tight sm:text-4xl">
             All your drafts
           </h1>
-          <p className="mt-2 text-sm text-muted-foreground">
-            Every document you&apos;ve created, newest first.
-          </p>
         </div>
-        <Button onClick={onCreate} disabled={creating}>
-          {creating ? (
-            <Loader2 className="size-4 animate-spin" />
-          ) : (
-            <Plus className="size-4" />
-          )}
-          New document
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative">
+            <Search className="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              type="search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search documents"
+              aria-label="Search documents"
+              className="w-56 ps-9"
+            />
+          </div>
+          <Button
+            variant="outline"
+            onClick={() => fileInput.current?.click()}
+            disabled={busy !== null}
+          >
+            {busy === "upload" ? (
+              <Loader2 className="size-4 animate-spin" />
+            ) : (
+              <Upload className="size-4" />
+            )}
+            Upload .docx
+          </Button>
+          <Button onClick={onCreate} disabled={busy !== null}>
+            {busy === "create" ? (
+              <Loader2 className="size-4 animate-spin" />
+            ) : (
+              <Plus className="size-4" />
+            )}
+            New document
+          </Button>
+          <input
+            ref={fileInput}
+            type="file"
+            accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+            className="hidden"
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              e.target.value = ""; // allow picking the same file again
+              if (file) void onUpload(file);
+            }}
+          />
+        </div>
       </div>
 
       {documents === undefined && (
@@ -66,41 +149,48 @@ export default function DocumentsPage() {
           <FileText className="mx-auto size-8 text-muted-foreground" />
           <p className="mt-4 font-semibold">No documents yet</p>
           <p className="mt-2 text-sm text-muted-foreground">
-            Create your first draft and SomVerba will help you shape it.
+            Create your first draft, or upload a Word document to start
+            from.
           </p>
-          <Button className="mt-6" onClick={onCreate} disabled={creating}>
+          <Button className="mt-6" onClick={onCreate} disabled={busy !== null}>
             <Plus className="size-4" /> Create a document
           </Button>
         </div>
       )}
 
-      {documents && documents.length > 0 && (
-        <ul className="divide-y divide-border overflow-hidden rounded-2xl border border-border bg-card">
-          {documents.map((doc) => (
-            <li key={doc._id}>
-              <Link
-                href={`/dashboard/documents/${doc._id}`}
-                className="flex items-center justify-between px-5 py-4 transition hover:bg-muted"
-              >
-                <div className="flex items-center gap-3">
-                  <span className="grid size-9 place-items-center rounded-lg bg-accent text-accent-foreground">
-                    <FileText className="size-4" />
-                  </span>
+      {documents && documents.length > 0 && shown.length === 0 && (
+        <p className="text-sm text-muted-foreground">
+          No documents match &ldquo;{query.trim()}&rdquo;.
+        </p>
+      )}
+
+      {[...groups].map(([group, docs]) => (
+        <section key={group} className="space-y-3">
+          <h2 className="text-sm font-semibold text-muted-foreground">
+            {group}
+          </h2>
+          <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+            {docs.map((doc) => (
+              <li key={doc._id}>
+                <Link
+                  href={`/dashboard/documents/${doc._id}`}
+                  className="flex h-36 flex-col justify-between rounded-xl border border-border bg-card p-4 transition hover:border-primary/40 hover:shadow-sm"
+                >
                   <div>
-                    <p className="font-medium text-foreground">
+                    <FileText className="size-5 text-primary" />
+                    <p className="mt-3 line-clamp-2 font-semibold text-foreground">
                       {doc.title || "Untitled"}
                     </p>
-                    <p className="text-xs text-muted-foreground">
-                      Updated {relativeTime(doc.updatedAt)}
-                    </p>
                   </div>
-                </div>
-                <span className="text-xs text-muted-foreground">Open →</span>
-              </Link>
-            </li>
-          ))}
-        </ul>
-      )}
+                  <p className="text-xs text-muted-foreground">
+                    Edited {relativeTime(doc.updatedAt)}
+                  </p>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ))}
     </div>
   );
 }

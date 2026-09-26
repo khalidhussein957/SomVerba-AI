@@ -25,6 +25,7 @@ import { Input } from "@/components/ui/input";
 import { useDebouncedCallback } from "@/lib/debounce";
 import { useNow } from "@/hooks/use-now";
 import { useStreamingRewrite } from "@/lib/use-streaming-rewrite";
+import { convertDocx } from "@/lib/import-docx";
 import { useUIStore } from "@/stores/ui";
 import { CompactToolbar } from "./compact-toolbar";
 import { EditorRibbon } from "./editor-ribbon";
@@ -1097,21 +1098,11 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
       // server, then splice the resulting Tiptap JSON into the
       // editor. We deliberately *replace* the current content — the
       // user's expectation is "open this .docx", not "merge it".
-      const url = await generateImportUploadUrl({});
-      const res = await fetch(url, {
-        method: "POST",
-        headers: { "Content-Type": file.type || "application/octet-stream" },
-        body: file,
-      });
-      if (!res.ok) throw new Error(`Upload failed (${res.status})`);
-      const { storageId } = (await res.json()) as { storageId: string };
       const {
         json,
         title: importedTitle,
         warnings,
-      } = await importDocxAction({
-        storageId: storageId as unknown as Id<"_storage">,
-      });
+      } = await convertDocx(file, generateImportUploadUrl, importDocxAction);
       const parsed = JSON.parse(json);
       // ProseMirror will throw a friendly-ish error if the imported
       // tree is schema-invalid — guard the setContent call so a bad
