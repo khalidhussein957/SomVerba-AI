@@ -10,6 +10,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { useNow } from "@/hooks/use-now";
 import { useUIStore } from "@/stores/ui";
+import { errorMessage } from "@/lib/utils";
 
 /**
  * Invitee-facing landing page. Lists every pending workspace
@@ -58,7 +59,7 @@ export default function InvitationsPage() {
       toast.success("Joined workspace.");
       router.push("/dashboard/workspace");
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Accept failed.");
+      toast.error(errorMessage(err, "Accept failed."));
     } finally {
       setBusyId(null);
     }
@@ -71,7 +72,7 @@ export default function InvitationsPage() {
       await decline({ invitationId });
       toast.success("Invitation declined.");
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Decline failed.");
+      toast.error(errorMessage(err, "Decline failed."));
     } finally {
       setBusyId(null);
     }
@@ -91,7 +92,7 @@ export default function InvitationsPage() {
         router.push("/dashboard/organization");
       }
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Accept failed.");
+      toast.error(errorMessage(err, "Accept failed."));
     } finally {
       setBusyId(null);
     }
@@ -104,7 +105,7 @@ export default function InvitationsPage() {
       await declineOrg({ invitationId });
       toast.success("Invitation declined.");
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Decline failed.");
+      toast.error(errorMessage(err, "Decline failed."));
     } finally {
       setBusyId(null);
     }

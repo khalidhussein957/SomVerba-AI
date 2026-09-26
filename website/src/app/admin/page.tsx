@@ -4,6 +4,7 @@ import { api } from "@convex/_generated/api";
 import { useMutation, useQuery } from "convex/react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { errorMessage } from "@/lib/utils";
 
 export default function AdminOverviewPage() {
   const stats = useQuery(api.admin.getDashboardStats);
@@ -65,7 +66,7 @@ export default function AdminOverviewPage() {
                 toast.success(`Seeded ${res.inserted} plan(s).`);
               } catch (err) {
                 toast.error(
-                  err instanceof Error ? err.message : "Seed failed.",
+                  errorMessage(err, "Seed failed."),
                 );
               }
             }}

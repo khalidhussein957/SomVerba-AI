@@ -1,4 +1,4 @@
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import type { Doc } from "../_generated/dataModel";
 import { internalMutation } from "../_generated/server";
 import { loadEffectivePlanKey } from "../billing/resourceQuota";
@@ -70,14 +70,14 @@ export const checkAndConsume = internalMutation({
     }
     if (plan === null) {
       // Shouldn't happen — auto-seed populates the free plan — but stay safe.
-      throw new Error(
+      throw new ConvexError(
         "Plans are not seeded and auto-seed failed. Seed manually from /admin.",
       );
     }
 
     // Length gate.
     if (textLength > plan.maxInputChars) {
-      throw new Error(
+      throw new ConvexError(
         `Text is ${textLength} characters. Your ${plan.displayName} plan ` +
           `allows up to ${plan.maxInputChars} per request.`,
       );
@@ -85,7 +85,7 @@ export const checkAndConsume = internalMutation({
 
     // Feature gate.
     if (!plan.allowedIntents.includes(intent)) {
-      throw new Error(
+      throw new ConvexError(
         `The "${intent}" action isn't on your ${plan.displayName} plan.`,
       );
     }
@@ -95,7 +95,7 @@ export const checkAndConsume = internalMutation({
       textLength <= plan.smallThresholdChars ? "small" : "large";
     const quota = tier === "small" ? plan.monthlyQuotaSmall : plan.monthlyQuotaLarge;
     if (quota <= 0) {
-      throw new Error(
+      throw new ConvexError(
         `The ${plan.displayName} plan doesn't include ${tier === "large" ? "premium" : "standard"} AI actions. Upgrade to use this.`,
       );
     }
@@ -111,7 +111,7 @@ export const checkAndConsume = internalMutation({
     const currentCount =
       tier === "small" ? (existing?.smallCount ?? 0) : (existing?.largeCount ?? 0);
     if (currentCount >= quota) {
-      throw new Error(
+      throw new ConvexError(
         `Monthly ${tier === "small" ? "standard" : "premium"} quota reached ` +
           `(${quota} ${tier} actions on ${plan.displayName}). ` +
           `Resets on the 1st of next month.`,

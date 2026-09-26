@@ -19,7 +19,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { formatDate, formatUsdCents } from "@/lib/format";
-import { cn } from "@/lib/utils";
+import { cn, errorMessage } from "@/lib/utils";
 import { useUIStore } from "@/stores/ui";
 
 /**
@@ -154,7 +154,7 @@ function SummaryCard({
       await cancel({ workspaceId, immediate: false });
       toast.success("Cancellation scheduled.");
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Cancel failed.");
+      toast.error(errorMessage(err, "Cancel failed."));
     } finally {
       setCancelling(false);
     }
@@ -166,7 +166,7 @@ function SummaryCard({
       await resume({ workspaceId });
       toast.success("Subscription resumed.");
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Resume failed.");
+      toast.error(errorMessage(err, "Resume failed."));
     } finally {
       setResuming(false);
     }
@@ -181,7 +181,7 @@ function SummaryCard({
       // want the button back. Clearing here is fine because navigation
       // will unmount us on success.
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Portal failed.");
+      toast.error(errorMessage(err, "Portal failed."));
     } finally {
       setOpening(false);
     }
@@ -344,7 +344,7 @@ function PlanPicker({
       // If assign fails silently, clear the busy state on
       // visibilitychange so a returning user isn't stuck spinning.
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Change failed.");
+      toast.error(errorMessage(err, "Change failed."));
       setBusy(null);
     }
   };

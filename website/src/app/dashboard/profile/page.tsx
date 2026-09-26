@@ -22,7 +22,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { formatDate } from "@/lib/format";
-import { cn } from "@/lib/utils";
+import { cn, errorMessage } from "@/lib/utils";
 
 /**
  * User profile — one-page summary of who's signed in, what plan they
@@ -264,7 +264,7 @@ function ProfileForm({
       });
       toast.success("Profile updated.");
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Update failed.");
+      toast.error(errorMessage(err, "Update failed."));
     } finally {
       setSaving(false);
     }

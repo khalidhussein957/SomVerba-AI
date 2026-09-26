@@ -8,7 +8,7 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { cn } from "@/lib/utils";
+import { cn, errorMessage } from "@/lib/utils";
 
 const ROLE_TONE: Record<
   "supporting" | "conflicting" | "gap" | "context",
@@ -68,7 +68,7 @@ export function EvidenceTab({
         setClaim("");
       }
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Extraction failed.");
+      toast.error(errorMessage(err, "Extraction failed."));
     } finally {
       setExtracting(false);
     }
@@ -189,7 +189,7 @@ export function EvidenceTab({
                           await remove({ evidenceId: e._id });
                         } catch (err) {
                           toast.error(
-                            err instanceof Error ? err.message : "Failed.",
+                            errorMessage(err, "Failed."),
                           );
                         }
                       }}

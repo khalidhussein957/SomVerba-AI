@@ -1,0 +1,310 @@
+import { getAuthUserId } from "@convex-dev/auth/server";
+import { ConvexError } from "convex/values";
+import { internal } from "../_generated/api";
+import type { Id } from "../_generated/dataModel";
+import type { ActionCtx } from "../_generated/server";
+import type { Intent } from "./intents";
+import { estimateCostMicroUsd } from "./pricing";
+import {
+  classifyProviderError,
+  friendlyErrorMessage,
+  type ProviderFailureKind,
+} from "./providerErrors";
+import type { StreamHandle } from "./providerStreams";
+
+/**
+ * The one AI request pipeline. Every entry point (rewrite, grammar,
+ * chat, project actions, and both SSE streams) runs the same steps:
+ *
+ *   1. authorize + build context  (buildContextPreamble checks access)
+ *   2. reserve quota              (checkAndConsume picks model + tier)
+ *   3. caller calls the provider  (SDK, fallback chain, or stream)
+ *   4. run.succeed(...)           log attempts + success row with cost
+ *      or run.fail(err)           refund, log, return a friendly Error
+ *
+ * Context is built BEFORE quota so an access failure never burns a
+ * slot. Once succeed() is called the reply was delivered, so nothing
+ * after it refunds. Default runtime, so both Node actions and
+ * httpActions can use it.
+ *
+ * Every error meant for the user is a ConvexError: Convex redacts the
+ * message of any other error to "Server Error" in production.
+ */
+
+export type Usage = {
+  model: string;
+  inputTokens: number;
+  outputTokens: number;
+};
+
+export type FallbackAttempt = {
+  model: string;
+  kind: ProviderFailureKind;
+  message: string;
+};
+
+/** Thrown by startAiRun before quota is touched (401/404) or by the
+ *  quota gate (429). httpActions map `status` to the response code;
+ *  actions let it propagate, and the client reads `data`. */
+export class AiRunError extends ConvexError<string> {
+  constructor(
+    public status: 401 | 404 | 429,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+/** User-facing text for a quota-gate failure. Quota errors are
+ *  ConvexErrors with a string; the rate limiter's carries an object. */
+function quotaMessage(err: unknown): string {
+  if (err instanceof ConvexError) {
+    if (typeof err.data === "string") return err.data;
+    if ((err.data as { kind?: unknown })?.kind === "RateLimited") {
+      return "Too many AI requests. Wait a minute and try again.";
+    }
+  }
+  return "Quota check failed";
+}
+
+export type AiRunRequest = {
+  userId: Id<"users">;
+  /** Logged as aiRequests.feature ("improve", "grammar", "chat", ...). */
+  feature: string;
+  /** Plan gate: which intent the quota check charges. */
+  intent: Intent;
+  textLength: number;
+  workspaceId?: Id<"workspaces">;
+  documentId?: Id<"documents">;
+  prompt?: { id: string; version: number };
+  /** false skips the preamble (extension callers have no anchors). */
+  context?:
+    | false
+    | { includeResearch?: boolean; documentContextChars?: number };
+};
+
+export type AiRun = {
+  model: string;
+  tier: "small" | "large";
+  planKey: string;
+  /** Context preamble to prepend to the prompt's system message. */
+  preamble: string;
+  /** Log a delivered reply. Returns latency in ms. */
+  succeed: (usage: Usage, attempts?: FallbackAttempt[]) => Promise<number>;
+  /** Refund + log a failed request. Returns the user-facing error to
+   *  throw (raw provider text never reaches the user). Pass `usage`
+   *  when the provider answered but post-processing failed. */
+  fail: (err: unknown, usage?: Usage) => Promise<ConvexError<string>>;
+};
+
+/** Session user, or the owner of a valid extension token. */
+export async function resolveAiUser(
+  ctx: ActionCtx,
+  extensionToken: string | undefined,
+): Promise<Id<"users">> {
+  const userId = extensionToken
+    ? await ctx.runQuery(internal.extension.getUserIdByToken, {
+        token: extensionToken,
+        now: Date.now(),
+      })
+    : await getAuthUserId(ctx);
+  if (userId === null) throw new AiRunError(401, "Not authenticated");
+  return userId;
+}
+
+export async function startAiRun(
+  ctx: ActionCtx,
+  req: AiRunRequest,
+): Promise<AiRun> {
+  let preamble = "";
+  if (req.context !== false) {
+    try {
+      preamble = await ctx.runQuery(internal.aiContext.buildPreambleForUser, {
+        userId: req.userId,
+        documentId: req.documentId,
+        workspaceId: req.workspaceId,
+        includeResearch: req.context?.includeResearch,
+        documentContextChars: req.context?.documentContextChars,
+      });
+    } catch {
+      throw new AiRunError(404, "Not found");
+    }
+  }
+
+  let gate: { model: string; tier: "small" | "large"; planKey: string };
+  try {
+    gate = await ctx.runMutation(internal.ai.quota.checkAndConsume, {
+      userId: req.userId,
+      textLength: req.textLength,
+      intent: req.intent,
+    });
+  } catch (err) {
+    throw new AiRunError(429, quotaMessage(err));
+  }
+
+  const start = Date.now();
+  const base = {
+    userId: req.userId,
+    workspaceId: req.workspaceId,
+    documentId: req.documentId,
+    feature: req.feature,
+    tier: gate.tier,
+    promptId: req.prompt?.id,
+    promptVersion: req.prompt?.version,
+  };
+  const logAttempts = async (attempts: FallbackAttempt[]) => {
+    for (const a of attempts) {
+      await ctx.runMutation(internal.ai.log.logRequest, {
+        ...base,
+        model: a.model,
+        inputTokens: 0,
+        outputTokens: 0,
+        latencyMs: 0,
+        status: "error",
+        errorMessage: `${a.kind}: ${a.message}`.slice(0, 500),
+      });
+    }
+  };
+
+  return {
+    ...gate,
+    preamble,
+    succeed: async (usage, attempts = []) => {
+      const latencyMs = Date.now() - start;
+      await logAttempts(attempts);
+      await ctx.runMutation(internal.ai.log.logRequest, {
+        ...base,
+        // Picked, not spread: callers pass whole provider results and
+        // logRequest's validator rejects unknown fields.
+        model: usage.model,
+        inputTokens: usage.inputTokens,
+        outputTokens: usage.outputTokens,
+        latencyMs,
+        status: "success",
+        costMicroUsd: estimateCostMicroUsd(
+          usage.model,
+          usage.inputTokens,
+          usage.outputTokens,
+        ),
+      });
+      return latencyMs;
+    },
+    fail: async (err, usage) => {
+      const latencyMs = Date.now() - start;
+      // Best effort: a failing refund/log must not mask the real error.
+      await ctx.runMutation(internal.ai.quota.refund, {
+        userId: req.userId,
+        tier: gate.tier,
+      }).catch(() => {});
+      const attempts = (err as { attempts?: FallbackAttempt[] }).attempts;
+      if (attempts?.length) {
+        await logAttempts(attempts).catch(() => {});
+      } else {
+        await ctx
+          .runMutation(internal.ai.log.logRequest, {
+            ...base,
+            model: usage?.model ?? gate.model,
+            inputTokens: usage?.inputTokens ?? 0,
+            outputTokens: usage?.outputTokens ?? 0,
+            latencyMs,
+            status: "error",
+            errorMessage: (err instanceof Error
+              ? err.message
+              : String(err)
+            ).slice(0, 500),
+          })
+          .catch(() => {});
+      }
+      return new ConvexError(friendlyErrorMessage(classifyProviderError(err)));
+    },
+  };
+}
+
+// ─── SSE transport for the streaming httpActions ─────────────────────
+//
+// Wire protocol:
+//   data: {"chunk":"partial text"}   (repeated)
+//   data: {"done":true,"model":...,"inputTokens":N,"outputTokens":M,"latencyMs":L}
+// or a single data: {"error":"..."} frame on failure.
+
+export function corsHeaders(): Record<string, string> {
+  return {
+    "Access-Control-Allow-Origin": "*",
+    "Access-Control-Allow-Methods": "POST, OPTIONS",
+    "Access-Control-Allow-Headers": "Content-Type, Authorization",
+    "Access-Control-Max-Age": "86400",
+  };
+}
+
+export function jsonError(status: number, message: string): Response {
+  return new Response(JSON.stringify({ error: message }), {
+    status,
+    headers: { ...corsHeaders(), "Content-Type": "application/json" },
+  });
+}
+
+/**
+ * Pipe a provider stream to the client as SSE and settle the run:
+ * succeed() once the provider delivered the whole reply, fail() if it
+ * didn't. Errors after succeed() (client gone, `onComplete` write) never
+ * refund. `onComplete` runs after logging, before the done frame.
+ */
+export function streamAiRun(
+  run: AiRun,
+  open: () => StreamHandle,
+  onComplete?: (text: string, usage: Usage) => Promise<void>,
+): Response {
+  const encoder = new TextEncoder();
+  const stream = new ReadableStream({
+    async start(controller) {
+      const push = (payload: object) =>
+        controller.enqueue(
+          encoder.encode(`data: ${JSON.stringify(payload)}\n\n`),
+        );
+      let completed = false;
+      try {
+        const handle = open();
+        let text = "";
+        for await (const chunk of handle.chunks) {
+          text += chunk;
+          push({ chunk });
+        }
+        const final = await handle.finalize();
+        completed = true;
+        const latencyMs = await run.succeed(final);
+        await onComplete?.(text, final);
+        push({
+          done: true,
+          model: final.model,
+          inputTokens: final.inputTokens,
+          outputTokens: final.outputTokens,
+          latencyMs,
+        });
+      } catch (err) {
+        if (!completed) {
+          const friendly = await run.fail(err);
+          try {
+            push({ error: friendly.message });
+          } catch {
+            // Client already gone.
+          }
+        }
+      } finally {
+        try {
+          controller.close();
+        } catch {
+          // Already closed by a disconnect.
+        }
+      }
+    },
+  });
+  return new Response(stream, {
+    status: 200,
+    headers: {
+      ...corsHeaders(),
+      "Content-Type": "text/event-stream; charset=utf-8",
+      "Cache-Control": "no-cache, no-transform",
+      Connection: "keep-alive",
+    },
+  });
+}

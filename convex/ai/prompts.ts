@@ -412,3 +412,6 @@ export function promptIdForRewriteIntent(intent: RewriteIntent | "chat"): Prompt
       return "generate.abstract.v1";
   }
 }
+
+/** System message for the AI Assistant chat (action + SSE stream). */
+export const CHAT_SYSTEM = `You are SomVerba's writing assistant. Help the user think through, outline, and improve their writing. Prefer concise, actionable replies. When you propose a rewrite, present the option, not a lecture. Never fabricate citations or facts.`;

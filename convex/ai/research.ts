@@ -1,7 +1,7 @@
 "use node";
 
 import { getAuthUserId } from "@convex-dev/auth/server";
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import { internal } from "../_generated/api";
 import { action } from "../_generated/server";
 
@@ -77,14 +77,14 @@ export const search = action({
   returns: v.array(normalizedShape),
   handler: async (ctx, args) => {
     const userId = await getAuthUserId(ctx);
-    if (userId === null) throw new Error("Not authenticated");
+    if (userId === null) throw new ConvexError("Not authenticated");
     // Rate-gate per user so an abusive client can't burn our
     // polite-usage quotas with Crossref/OpenAlex/etc.
     await ctx.runMutation(internal.ai.log.checkResearchLimit, { userId });
     const query = args.query.trim();
     if (query.length === 0) return [];
     if (query.length > 300) {
-      throw new Error("Query too long (300 char cap)");
+      throw new ConvexError("Query too long (300 char cap)");
     }
 
     // DOI shortcut: skip the fan-out for DOI-looking queries.
@@ -148,11 +148,11 @@ export const lookupDoi = action({
   returns: v.union(v.null(), normalizedShape),
   handler: async (ctx, { doi }) => {
     const userId = await getAuthUserId(ctx);
-    if (userId === null) throw new Error("Not authenticated");
+    if (userId === null) throw new ConvexError("Not authenticated");
     // Same per-user research bucket as `search`.
     await ctx.runMutation(internal.ai.log.checkResearchLimit, { userId });
     const cleaned = normalizeDoi(doi);
-    if (!isValidDoi(cleaned)) throw new Error("Invalid DOI format");
+    if (!isValidDoi(cleaned)) throw new ConvexError("Invalid DOI format");
     // Crossref first.
     try {
       const r = await fetchWithTimeout(

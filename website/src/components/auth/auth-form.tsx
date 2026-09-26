@@ -37,6 +37,7 @@ import {
   type SignInValues,
   type SignUpValues,
 } from "@/validations/auth";
+import { errorMessage } from "@/lib/utils";
 
 const DEFAULT_REDIRECT = "/dashboard";
 
@@ -229,7 +230,7 @@ export function AuthForm({ mode }: AuthFormProps) {
       }
     } catch (err) {
       const raw =
-        err instanceof Error ? err.message : "Unknown error, please try again.";
+        errorMessage(err, "Unknown error, please try again.");
       const message = raw.toLowerCase();
       let friendly: string;
       if (isSignUp && message.includes("phone number is already in use")) {

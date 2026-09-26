@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { formatUsdCents } from "@/lib/format";
+import { errorMessage } from "@/lib/utils";
 
 const ALL_INTENTS = [
   "improve",
@@ -96,7 +97,7 @@ export default function AdminSubscriptionsPage() {
                 const res = await seed({});
                 toast.success(`Seeded ${res.inserted} plan(s).`);
               } catch (err) {
-                toast.error(err instanceof Error ? err.message : "Seed failed.");
+                toast.error(errorMessage(err, "Seed failed."));
               }
             }}
           >
@@ -371,7 +372,7 @@ function PlanRow({ plan }: { plan: Doc<"plans"> }) {
       });
       toast.success(`${displayName} plan updated.`);
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Update failed.");
+      toast.error(errorMessage(err, "Update failed."));
     } finally {
       setSaving(false);
     }

@@ -1,0 +1,171 @@
+/// <reference types="vite/client" />
+import { convexTest } from "convex-test";
+import { ConvexError } from "convex/values";
+import { afterEach, describe, expect, test, vi } from "vitest";
+import rateLimiterSchema from "../node_modules/@convex-dev/rate-limiter/src/component/schema";
+import { api } from "./_generated/api";
+import schema from "./schema";
+
+const appModules = import.meta.glob("./**/*.ts");
+const rateLimiterModules = import.meta.glob(
+  "../node_modules/@convex-dev/rate-limiter/src/component/**/*.ts",
+);
+
+function setupTest() {
+  const t = convexTest(schema, appModules);
+  t.registerComponent("rateLimiter", rateLimiterSchema, rateLimiterModules);
+  return t;
+}
+
+// Fake OpenRouter (the free plan's provider) SSE reply.
+function sseReply(): Response {
+  const frames = [
+    { choices: [{ delta: { content: "Hello " } }] },
+    { choices: [{ delta: { content: "world" } }] },
+    { choices: [], usage: { prompt_tokens: 12, completion_tokens: 3 } },
+  ];
+  const body =
+    frames.map((f) => `data: ${JSON.stringify(f)}\n\n`).join("") +
+    "data: [DONE]\n\n";
+  return new Response(body, {
+    status: 200,
+    headers: { "content-type": "text/event-stream" },
+  });
+}
+
+async function newUser(t: ReturnType<typeof setupTest>, email: string) {
+  const id = await t.run((ctx) => ctx.db.insert("users", { email }));
+  return { id, as: t.withIdentity({ subject: id, issuer: "test" }) };
+}
+
+function rewrite(body: object) {
+  return {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ text: "hello wrld", intent: "fix", ...body }),
+  };
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+});
+
+describe("AI pipeline (via /ai/rewrite/stream)", () => {
+  test("success streams chunks, logs cost, keeps the quota slot", async () => {
+    vi.stubEnv("OPENROUTER_API_KEY", "test-key");
+    vi.stubGlobal("fetch", vi.fn(async () => sseReply()));
+    const t = setupTest();
+    const alice = await newUser(t, "alice@example.com");
+
+    const res = await alice.as.fetch("/ai/rewrite/stream", rewrite({}));
+    const text = await res.text();
+    expect(text).toContain('"chunk":"Hello "');
+    expect(text).toContain('"done":true');
+
+    const { logs, usage } = await t.run(async (ctx) => ({
+      logs: await ctx.db.query("aiRequests").collect(),
+      usage: await ctx.db.query("usage").collect(),
+    }));
+    expect(logs).toHaveLength(1);
+    expect(logs[0]).toMatchObject({
+      status: "success",
+      feature: "fix",
+      inputTokens: 12,
+      outputTokens: 3,
+      promptId: "rewrite.fix.v1",
+    });
+    expect(usage[0].smallCount).toBe(1);
+  });
+
+  test("provider failure refunds the slot and logs the error", async () => {
+    vi.stubEnv("OPENROUTER_API_KEY", "test-key");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response("upstream down", { status: 503 })),
+    );
+    const t = setupTest();
+    const alice = await newUser(t, "alice@example.com");
+
+    const res = await alice.as.fetch("/ai/rewrite/stream", rewrite({}));
+    const text = await res.text();
+    expect(text).toContain('"error"');
+    expect(text).not.toContain("upstream down"); // raw error never leaks
+
+    const { logs, usage } = await t.run(async (ctx) => ({
+      logs: await ctx.db.query("aiRequests").collect(),
+      usage: await ctx.db.query("usage").collect(),
+    }));
+    expect(logs).toHaveLength(1);
+    expect(logs[0]).toMatchObject({ status: "error", feature: "fix" });
+    expect(usage[0].smallCount).toBe(0);
+  });
+
+  test("an inaccessible workspace is a 404 and never touches quota", async () => {
+    const fetchSpy = vi.fn(async () => sseReply());
+    vi.stubGlobal("fetch", fetchSpy);
+    const t = setupTest();
+    const alice = await newUser(t, "alice@example.com");
+    const bob = await newUser(t, "bob@example.com");
+    const aliceWs = await t.run((ctx) =>
+      ctx.db.insert("workspaces", {
+        name: "Alice",
+        ownerUserId: alice.id,
+        personal: true,
+      }),
+    );
+
+    const res = await bob.as.fetch(
+      "/ai/rewrite/stream",
+      rewrite({ workspaceId: aliceWs }),
+    );
+    expect(res.status).toBe(404);
+    expect(fetchSpy).not.toHaveBeenCalled();
+    const usage = await t.run((ctx) => ctx.db.query("usage").collect());
+    expect(usage).toHaveLength(0);
+  });
+});
+
+// Convex redacts non-ConvexError messages in production, so every
+// user-facing failure must arrive as a ConvexError carrying the text.
+// Longer timeout: these load the Node provider SDKs, slow on a cold run.
+describe("AI pipeline errors reach the client as ConvexError", { timeout: 30_000 }, () => {
+  async function caught(p: Promise<unknown>): Promise<unknown> {
+    try {
+      await p;
+    } catch (err) {
+      return err;
+    }
+    throw new Error("expected a rejection");
+  }
+
+  // 401: the OpenAI SDK retries 5xx with backoff but not auth errors.
+  test("provider failure: friendly message, raw error hidden", async () => {
+    vi.stubEnv("OPENROUTER_API_KEY", "test-key");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response("secret upstream detail", { status: 401 })),
+    );
+    const t = setupTest();
+    const alice = await newUser(t, "alice@example.com");
+    const err = await caught(
+      alice.as.action(api.ai.rewrite.run, { text: "hello", intent: "fix" }),
+    );
+    expect(err).toBeInstanceOf(ConvexError);
+    expect(typeof (err as ConvexError<string>).data).toBe("string");
+    expect((err as ConvexError<string>).data).not.toContain("secret");
+  });
+
+  test("plan limit: the quota message itself", async () => {
+    const t = setupTest();
+    const alice = await newUser(t, "alice@example.com");
+    const err = await caught(
+      alice.as.action(api.ai.rewrite.run, {
+        text: "x".repeat(200_000),
+        intent: "fix",
+      }),
+    );
+    expect(err).toBeInstanceOf(ConvexError);
+    expect((err as ConvexError<string>).data).toMatch(/allows up to/);
+  });
+});
