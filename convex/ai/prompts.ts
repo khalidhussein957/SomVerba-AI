@@ -39,7 +39,8 @@ export type PromptId =
   | "project.section.v1"
   | "project.evidence.v1"
   | "project.review.v1"
-  | "claim.evidence.v1";
+  | "claim.evidence.v1"
+  | "claim.detect.v1";
 
 export type PromptEntry = {
   id: PromptId;
@@ -318,6 +319,17 @@ Return ONLY valid JSON:
 
 Include one result per source, using the source numbers given.`,
     user: (spec) => spec,
+  },
+  "claim.detect.v1": {
+    id: "claim.detect.v1",
+    version: 1,
+    system: `You are an academic writing assistant. Find the sentences in the text that make a factual or argumentative claim a reader could ask evidence for (findings, causes, comparisons, statistics, generalisations). Skip questions, headings, definitions, personal statements and the author's own plans.
+
+Return ONLY valid JSON:
+{ "claims": ["sentence copied EXACTLY as written in the text", ...] }
+
+Copy each sentence verbatim, character for character. At most 15, most important first. Return { "claims": [] } if there are none.`,
+    user: (text) => text,
   },
   "project.review.v1": {
     id: "project.review.v1",

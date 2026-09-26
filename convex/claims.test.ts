@@ -176,3 +176,45 @@ describe("find evidence (AI)", () => {
     ]);
   });
 });
+
+describe("detect claims (AI)", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  });
+
+  test("returns only sentences that appear verbatim in the text", async () => {
+    vi.stubEnv("GEMINI_API_KEY", "test-key");
+    const text =
+      "Sleep improves memory. We will survey 40 students. Exercise   reduces stress.";
+    const reply = {
+      claims: [
+        "Sleep improves memory.",
+        "Exercise reduces stress.", // whitespace differs from the text
+        "Coffee cures everything.", // invented: not in the text
+      ],
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json({
+          candidates: [
+            { content: { role: "model", parts: [{ text: JSON.stringify(reply) }] }, finishReason: "STOP" },
+          ],
+          usageMetadata: { promptTokenCount: 50, candidatesTokenCount: 20 },
+        }),
+      ),
+    );
+    const t = setupTest();
+    const a = await docOwnedBy(t, "alice@example.com");
+    await t.run((ctx) =>
+      ctx.db.insert("userSubscriptions", { userId: a.userId, planKey: "pro", since: 0 }),
+    );
+    const asAlice = t.withIdentity({ subject: a.userId, issuer: "test" });
+    const found = await asAlice.action(api.ai.claimActions.detectClaims, {
+      documentId: a.documentId,
+      text,
+    });
+    expect(found).toEqual(["Sleep improves memory.", "Exercise reduces stress."]);
+  });
+});

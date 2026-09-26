@@ -369,7 +369,7 @@ function documentBlocks(doc: Doc<"documents">): Block[] {
     .filter((b) => b.text.length > 0);
 }
 
-const squash = (s: string) => s.replace(/\s+/g, " ").trim();
+export const squash = (s: string) => s.replace(/\s+/g, " ").trim();
 const clip = (s: string, n: number) =>
   s.length > n ? `${s.slice(0, n)}…` : s;
 

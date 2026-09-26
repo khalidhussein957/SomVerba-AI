@@ -3,9 +3,13 @@
 import { ConvexError, v } from "convex/values";
 import { internal } from "../_generated/api";
 import { action } from "../_generated/server";
+import { squash } from "./context";
 import { resolveAiUser, startAiRun } from "./pipeline";
 import { getPrompt } from "./prompts";
-import { parseClaimEvidenceJson } from "./projectActionsParse";
+import {
+  parseClaimEvidenceJson,
+  parseDetectedClaims,
+} from "./projectActionsParse";
 import { generateAndFinish } from "./providers";
 
 /**
@@ -65,6 +69,42 @@ export const findEvidence = action({
           conflicting: rows.filter((r) => r.role === "conflicting").length,
         };
       },
+    );
+    return value;
+  },
+});
+
+/**
+ * Suggest claim sentences in `text` (the editor's selection, or the
+ * start of the document). Returns suggestions only; the user marks
+ * the ones they want. Suggestions that don't appear verbatim in the
+ * text are dropped, so the model can't invent sentences.
+ */
+export const detectClaims = action({
+  args: { documentId: v.id("documents"), text: v.string() },
+  returns: v.array(v.string()),
+  handler: async (ctx, { documentId, text }): Promise<string[]> => {
+    const userId = await resolveAiUser(ctx, undefined);
+    if (text.trim().length === 0) throw new ConvexError("The document is empty.");
+    const prompt = getPrompt("claim.detect.v1");
+    const run = await startAiRun(ctx, {
+      userId,
+      feature: "claim-detect",
+      intent: "ask",
+      textLength: text.length,
+      documentId,
+      prompt,
+      // The text is the input; the context build only authorizes the doc.
+      context: { documentContextChars: 0 },
+    });
+    const haystack = squash(text);
+    const { value } = await generateAndFinish(
+      run,
+      { system: prompt.system, prompt: prompt.user(text), maxTokens: 1500 },
+      async (raw) =>
+        [...new Set(parseDetectedClaims(raw).map(squash))]
+          .filter((c) => c.length > 0 && haystack.includes(c))
+          .slice(0, 15),
     );
     return value;
   },

@@ -1404,9 +1404,8 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
   }
 
   // Tag the selected text as a claim: create the row, then the mark.
-  const onMarkClaim = async () => {
+  const markClaimAt = async (from: number, to: number) => {
     if (!editor || !canEdit) return;
-    const { from, to } = editor.state.selection;
     const text = editor.state.doc.textBetween(from, to, " ");
     try {
       const claimId = await createClaim({ documentId: docId, text });
@@ -1414,6 +1413,26 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
     } catch (err) {
       toast.error(errorMessage(err, "Could not mark the claim."));
     }
+  };
+  const onMarkClaim = () => {
+    if (!editor) return;
+    const { from, to } = editor.state.selection;
+    void markClaimAt(from, to);
+  };
+  // Mark an AI-suggested sentence: find it in the doc first.
+  const onMarkClaimText = (text: string) => {
+    const range = editor && findTextRange(editor.state.doc, text);
+    if (range) void markClaimAt(range.from, range.to);
+    else toast.error("That sentence changed since it was suggested.");
+  };
+  // What "Detect claims" scans: the selection, else the start of the
+  // doc, capped at the plan's input limit.
+  const claimScanText = () => {
+    if (!editor) return "";
+    const { from, to } = editor.state.selection;
+    const text =
+      from === to ? editor.getText() : editor.state.doc.textBetween(from, to, " ");
+    return text.slice(0, maxInputChars);
   };
   const onRemoveClaim = async (claimId: Id<"claims">) => {
     editor?.chain().unsetClaim(claimId).run();
@@ -1636,6 +1655,8 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
               liveCommentThreadIds={liveCommentThreadIds}
               liveClaimIds={liveClaimIds}
               onMarkClaim={onMarkClaim}
+              onMarkClaimText={onMarkClaimText}
+              claimScanText={claimScanText}
               onRemoveClaim={onRemoveClaim}
               workspaceId={doc?.workspaceId ?? null}
               citationStyle={citationStyle}
@@ -1838,4 +1859,38 @@ function liveMarkIds(
     }
   });
   return ids;
+}
+
+/**
+ * Doc positions of the first occurrence of `text` inside a single
+ * paragraph/heading. Maps textContent offsets to positions by walking
+ * the block's inline children (atoms like mentions have a nodeSize
+ * that differs from their text length).
+ */
+function findTextRange(
+  doc: import("@tiptap/pm/model").Node,
+  text: string,
+): { from: number; to: number } | null {
+  let found: { from: number; to: number } | null = null;
+  doc.descendants((node, pos) => {
+    if (found) return false;
+    if (!node.isTextblock) return true;
+    const start = node.textContent.indexOf(text);
+    if (start < 0) return false;
+    const at = (offset: number) => {
+      let chars = 0;
+      let p = pos + 1;
+      for (let i = 0; i < node.childCount; i++) {
+        const child = node.child(i);
+        const len = child.textContent.length;
+        if (child.isText && offset <= chars + len) return p + (offset - chars);
+        chars += len;
+        p += child.nodeSize;
+      }
+      return p;
+    };
+    found = { from: at(start), to: at(start + text.length) };
+    return false;
+  });
+  return found;
 }
