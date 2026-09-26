@@ -8,12 +8,14 @@ import {
   friendlyErrorMessage,
   type ProviderFailureKind,
 } from "./providerErrors";
+import type { FallbackAttempt } from "./pipeline";
 import {
   geminiGenerationConfig,
   geminiOutputTokens,
   PROVIDER_KEY_ENV,
   providerForModel,
   requireKey,
+  type ChatMessage,
   type Provider,
 } from "./providerStreams";
 
@@ -104,11 +106,7 @@ function safeProviderForModel(model: string): Provider | null {
   }
 }
 
-export type FallbackAttempt = {
-  model: string;
-  kind: ProviderFailureKind;
-  message: string;
-};
+export type { ChatMessage, FallbackAttempt };
 
 /**
  * Same signature as generateText but transparently falls through to
@@ -117,7 +115,9 @@ export type FallbackAttempt = {
  */
 export async function generateTextWithFallback(args: {
   system: string;
-  prompt: string;
+  /** Single-turn input, or a full history via `messages`. */
+  prompt?: string;
+  messages?: ChatMessage[];
   maxTokens?: number;
   model?: string;
   // Caller's plan; gates which fallback models are allowed.
@@ -165,167 +165,17 @@ export async function generateTextWithFallback(args: {
   }
 }
 
-/**
- * Streaming counterpart to `generateText`. Yields text chunks as they
- * arrive from the provider so the client can render tokens live. The
- * final async return value carries token counts + model metadata so
- * the caller can log a proper aiRequests row after the stream closes.
- *
- * All four providers expose streaming through their official SDKs;
- * this wrapper normalizes each into the same
- * AsyncIterable<string>-with-final-metadata shape.
- */
-export type StreamResult = {
-  chunks: AsyncIterable<string>;
-  finalize: () => Promise<{
-    text: string;
-    inputTokens: number;
-    outputTokens: number;
-    model: string;
-    provider: Provider;
-  }>;
-};
-
-export async function generateTextStream(args: {
-  system: string;
-  prompt: string;
-  maxTokens?: number;
-  model?: string;
-}): Promise<StreamResult> {
-  const model =
-    args.model ?? process.env.AI_DEFAULT_MODEL ?? HARDCODED_DEFAULT_MODEL;
-  const maxTokens = args.maxTokens ?? 1024;
-  const provider = providerForModel(model);
-  const apiKey = requireKey(provider);
-  let text = "";
-  let inputTokens = 0;
-  let outputTokens = 0;
-
-  if (provider === "anthropic") {
-    const client = new Anthropic({ apiKey });
-    const stream = client.messages.stream({
-      model,
-      max_tokens: maxTokens,
-      system: args.system,
-      messages: [{ role: "user", content: args.prompt }],
-    });
-    async function* iterate() {
-      for await (const event of stream) {
-        if (
-          event.type === "content_block_delta" &&
-          event.delta.type === "text_delta"
-        ) {
-          text += event.delta.text;
-          yield event.delta.text;
-        }
-      }
-    }
-    return {
-      chunks: iterate(),
-      finalize: async () => {
-        const final = await stream.finalMessage();
-        inputTokens = final.usage.input_tokens;
-        outputTokens = final.usage.output_tokens;
-        return { text, inputTokens, outputTokens, model, provider };
-      },
-    };
-  }
-
-  if (provider === "openai" || provider === "openrouter") {
-    const client = new OpenAI(
-      provider === "openrouter"
-        ? {
-            apiKey,
-            baseURL: "https://openrouter.ai/api/v1",
-            defaultHeaders: {
-              "HTTP-Referer": "https://somverba.ai",
-              "X-Title": "SomVerba AI",
-            },
-          }
-        : { apiKey },
-    );
-    const upstreamModel =
-      provider === "openrouter" ? model.slice("openrouter/".length) : model;
-    const stream = await client.chat.completions.create({
-      model: upstreamModel,
-      max_completion_tokens: maxTokens,
-      messages: [
-        { role: "system", content: args.system },
-        { role: "user", content: args.prompt },
-      ],
-      stream: true,
-      stream_options: { include_usage: true },
-    });
-    async function* iterate() {
-      for await (const chunk of stream) {
-        const usage = chunk.usage;
-        if (usage) {
-          inputTokens = usage.prompt_tokens ?? 0;
-          outputTokens = usage.completion_tokens ?? 0;
-        }
-        const delta = chunk.choices[0]?.delta?.content;
-        if (typeof delta === "string" && delta.length > 0) {
-          text += delta;
-          yield delta;
-        }
-      }
-    }
-    return {
-      chunks: iterate(),
-      finalize: async () => ({
-        text,
-        inputTokens,
-        outputTokens,
-        model,
-        provider,
-      }),
-    };
-  }
-
-  // gemini
-  const client = new GoogleGenAI({ apiKey });
-  const stream = await client.models.generateContentStream({
-    model,
-    contents: [{ role: "user", parts: [{ text: args.prompt }] }],
-    config: {
-      systemInstruction: args.system,
-      ...geminiGenerationConfig(model, maxTokens),
-    },
-  });
-  async function* iterate() {
-    for await (const chunk of stream) {
-      const delta = chunk.text ?? "";
-      const usage = chunk.usageMetadata;
-      if (usage) {
-        inputTokens = usage.promptTokenCount ?? inputTokens;
-        outputTokens = geminiOutputTokens(usage) ?? outputTokens;
-      }
-      if (delta.length > 0) {
-        text += delta;
-        yield delta;
-      }
-    }
-  }
-  return {
-    chunks: iterate(),
-    finalize: async () => ({
-      text,
-      inputTokens,
-      outputTokens,
-      model,
-      provider,
-    }),
-  };
-}
-
 export async function generateText(args: {
   system: string;
-  prompt: string;
+  prompt?: string;
+  messages?: ChatMessage[];
   maxTokens?: number;
   model?: string;
 }): Promise<GenerateResult> {
   const model =
     args.model ?? process.env.AI_DEFAULT_MODEL ?? HARDCODED_DEFAULT_MODEL;
+  const messages: ChatMessage[] =
+    args.messages ?? [{ role: "user", content: args.prompt ?? "" }];
   const maxTokens = args.maxTokens ?? 1024;
   const provider = providerForModel(model);
   const apiKey = requireKey(provider);
@@ -336,7 +186,7 @@ export async function generateText(args: {
       model,
       max_tokens: maxTokens,
       system: args.system,
-      messages: [{ role: "user", content: args.prompt }],
+      messages,
     });
     const text = response.content
       .filter((b): b is Anthropic.TextBlock => b.type === "text")
@@ -372,10 +222,7 @@ export async function generateText(args: {
     const response = await client.chat.completions.create({
       model: upstreamModel,
       max_completion_tokens: maxTokens,
-      messages: [
-        { role: "system", content: args.system },
-        { role: "user", content: args.prompt },
-      ],
+      messages: [{ role: "system", content: args.system }, ...messages],
     });
     const text = (response.choices[0]?.message?.content ?? "").trim();
     return {
@@ -391,7 +238,10 @@ export async function generateText(args: {
   const client = new GoogleGenAI({ apiKey });
   const response = await client.models.generateContent({
     model,
-    contents: [{ role: "user", parts: [{ text: args.prompt }] }],
+    contents: messages.map((m) => ({
+      role: m.role === "assistant" ? "model" : "user",
+      parts: [{ text: m.content }],
+    })),
     config: {
       systemInstruction: args.system,
       ...geminiGenerationConfig(model, maxTokens),

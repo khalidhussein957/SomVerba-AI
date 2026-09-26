@@ -18,7 +18,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useUIStore } from "@/stores/ui";
-import { cn } from "@/lib/utils";
+import { cn, errorMessage } from "@/lib/utils";
 
 type Provider = "crossref" | "openalex" | "arxiv" | "semantic-scholar";
 
@@ -111,7 +111,7 @@ function FilesSection({ workspaceId }: { workspaceId: Id<"workspaces"> }) {
       });
       toast.success(`Uploaded ${file.name}. Extracting…`);
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Upload failed.");
+      toast.error(errorMessage(err, "Upload failed."));
     } finally {
       setUploading(false);
     }
@@ -186,7 +186,7 @@ function FilesSection({ workspaceId }: { workspaceId: Id<"workspaces"> }) {
                       toast.success("Retrying…");
                     } catch (err) {
                       toast.error(
-                        err instanceof Error ? err.message : "Retry failed.",
+                        errorMessage(err, "Retry failed."),
                       );
                     } finally {
                       setRetryingId(null);
@@ -211,7 +211,7 @@ function FilesSection({ workspaceId }: { workspaceId: Id<"workspaces"> }) {
                     toast.success("File deleted.");
                   } catch (err) {
                     toast.error(
-                      err instanceof Error ? err.message : "Delete failed.",
+                      errorMessage(err, "Delete failed."),
                     );
                   }
                 }}
@@ -295,7 +295,7 @@ function SearchSection({ workspaceId }: { workspaceId: Id<"workspaces"> }) {
         throw new Error("Year range is inverted.");
       }
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Bad year filter.");
+      toast.error(errorMessage(err, "Bad year filter."));
       return;
     }
     setBusy(true);
@@ -310,7 +310,7 @@ function SearchSection({ workspaceId }: { workspaceId: Id<"workspaces"> }) {
       setResults(res);
       if (res.length === 0) toast.error("No matches.");
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Search failed.");
+      toast.error(errorMessage(err, "Search failed."));
     } finally {
       setBusy(false);
     }
@@ -443,7 +443,7 @@ function SearchSection({ workspaceId }: { workspaceId: Id<"workspaces"> }) {
                         toast.success(`Saved: ${r.title}`);
                       } catch (err) {
                         toast.error(
-                          err instanceof Error ? err.message : "Failed.",
+                          errorMessage(err, "Failed."),
                         );
                       } finally {
                         setSaving(null);
@@ -539,7 +539,7 @@ function SavedSourcesSection({ workspaceId }: { workspaceId: Id<"workspaces"> })
                     toast.success("Source deleted.");
                   } catch (err) {
                     toast.error(
-                      err instanceof Error ? err.message : "Failed.",
+                      errorMessage(err, "Failed."),
                     );
                   }
                 }}

@@ -6,6 +6,7 @@ import { useMutation, useQuery } from "convex/react";
 import { Loader2, RotateCcw } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { errorMessage } from "@/lib/utils";
 
 type UserSummary = {
   _id: Id<"users">;
@@ -68,7 +69,7 @@ export default function AdminUsersPage() {
                       );
                     } catch (err) {
                       toast.error(
-                        err instanceof Error ? err.message : "Failed.",
+                        errorMessage(err, "Failed."),
                       );
                     }
                   }}
@@ -78,7 +79,7 @@ export default function AdminUsersPage() {
                       toast.success("Monthly usage reset.");
                     } catch (err) {
                       toast.error(
-                        err instanceof Error ? err.message : "Failed.",
+                        errorMessage(err, "Failed."),
                       );
                     }
                   }}

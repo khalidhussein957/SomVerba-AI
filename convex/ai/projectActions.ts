@@ -1,16 +1,14 @@
 "use node";
 
 import { getAuthUserId } from "@convex-dev/auth/server";
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import { internal } from "../_generated/api";
 import { action } from "../_generated/server";
-import { estimateCostMicroUsd } from "./pricing";
-import {
-  classifyProviderError,
-  friendlyErrorMessage,
-} from "./providerErrors";
+import type { Id } from "../_generated/dataModel";
+import type { ActionCtx } from "../_generated/server";
+import { type AiRun, startAiRun } from "./pipeline";
 import { generateTextWithFallback } from "./providers";
-import { getPrompt } from "./prompts";
+import { getPrompt, type PromptEntry } from "./prompts";
 import {
   parseEvidenceJson,
   parseOutlineJson,
@@ -27,9 +25,9 @@ import {
  *     categorize as supporting/conflicting/gap/context
  *   - generateReview: produce a multi-dimensional quality report
  *
- * All four use the same provider fallback + friendly-error pattern
- * as the Phase 4 actions. They read project + source data via
- * internal queries to keep the ctx.db access on the default runtime.
+ * All four run through the shared AI pipeline (ai/pipeline.ts) via
+ * `generateAndFinish`. They read project + source data via internal
+ * queries to keep the ctx.db access on the default runtime.
  */
 
 // ─── Shared helpers ─────────────────────────────────────────────────
@@ -98,6 +96,64 @@ function buildProjectSpec(project: {
   return bits.join("\n\n");
 }
 
+/**
+ * Call the provider, then `finish` (parse + save). Provider failure or
+ * a failed finish (unparseable output, save error) refunds the slot —
+ * the user got nothing. The request is logged as a success only once
+ * `finish` has stored the result.
+ */
+async function generateAndFinish<T>(
+  run: AiRun,
+  prompt: PromptEntry,
+  input: string,
+  maxTokens: number,
+  finish: (text: string) => Promise<T>,
+): Promise<{ value: T; model: string; latencyMs: number }> {
+  let result;
+  try {
+    result = await generateTextWithFallback({
+      system: run.preamble + prompt.system,
+      prompt: prompt.user(input),
+      model: run.model,
+      planKey: run.planKey,
+      maxTokens,
+    });
+  } catch (err) {
+    throw await run.fail(err);
+  }
+  let value: T;
+  try {
+    value = await finish(result.text);
+  } catch (err) {
+    throw await run.fail(err, result);
+  }
+  const latencyMs = await run.succeed(result, result.attempts);
+  return { value, model: result.model, latencyMs };
+}
+
+function startProjectRun(
+  ctx: ActionCtx,
+  args: {
+    userId: Id<"users">;
+    workspaceId: Id<"workspaces">;
+    feature: string;
+    intent: "outline" | "expand" | "ask";
+    prompt: PromptEntry;
+    spec: string;
+    includeResearch?: boolean;
+  },
+): Promise<AiRun> {
+  return startAiRun(ctx, {
+    userId: args.userId,
+    feature: args.feature,
+    intent: args.intent,
+    textLength: args.spec.length,
+    workspaceId: args.workspaceId,
+    prompt: args.prompt,
+    context: { includeResearch: args.includeResearch },
+  });
+}
+
 // ─── generateOutline ────────────────────────────────────────────────
 
 export const generateOutline = action({
@@ -107,94 +163,44 @@ export const generateOutline = action({
     model: v.string(),
     latencyMs: v.number(),
   }),
-  handler: async (ctx, { projectId }) => {
+  handler: async (
+    ctx,
+    { projectId },
+  ): Promise<{ sectionCount: number; model: string; latencyMs: number }> => {
     const userId = await getAuthUserId(ctx);
-    if (userId === null) throw new Error("Not authenticated");
+    if (userId === null) throw new ConvexError("Not authenticated");
     const project = await ctx.runQuery(
       internal.academicProjectsInternal.getForAi,
       { projectId, userId },
     );
-    if (project === null) throw new Error("Project not found or unauthorized");
+    if (project === null) throw new ConvexError("Project not found or unauthorized");
 
-    // Reserve a quota slot (small tier — outline is short output).
-    const gate = await ctx.runMutation(internal.ai.quota.checkAndConsume, {
-      userId,
-      textLength: buildProjectSpec(project).length,
-      intent: "outline",
-    });
-
+    const spec = buildProjectSpec(project);
     const prompt = getPrompt("project.outline.v1");
-    const contextPreamble: string = await ctx.runQuery(
-      internal.aiContext.buildPreambleForUser,
-      { userId, workspaceId: project.workspaceId },
-    );
-    const start = Date.now();
-    try {
-      const result = await generateTextWithFallback({
-        system: contextPreamble + prompt.system,
-        prompt: prompt.user(buildProjectSpec(project)),
-        model: gate.model,
-        planKey: gate.planKey,
-        maxTokens: 2000,
-      });
-      const parsed = parseOutlineJson(result.text);
-      if (parsed.length === 0) {
-        throw new Error("Model returned no sections");
-      }
-      const sectionCount: number = await ctx.runMutation(
-        internal.outlines.replaceAll,
-        {
+    const run = await startProjectRun(ctx, {
+      userId,
+      workspaceId: project.workspaceId,
+      feature: "project-outline",
+      intent: "outline",
+      prompt,
+      spec,
+    });
+    const { value, model, latencyMs } = await generateAndFinish(
+      run,
+      prompt,
+      spec,
+      2000,
+      async (text): Promise<number> => {
+        const parsed = parseOutlineJson(text);
+        if (parsed.length === 0) throw new ConvexError("Model returned no sections");
+        return await ctx.runMutation(internal.outlines.replaceAll, {
           projectId,
           userId,
           sections: parsed,
-        },
-      );
-      const latencyMs = Date.now() - start;
-      await ctx.runMutation(internal.ai.log.logRequest, {
-        userId,
-        workspaceId: project.workspaceId,
-        feature: "project-outline",
-        model: result.model,
-        tier: gate.tier,
-        inputTokens: result.inputTokens,
-        outputTokens: result.outputTokens,
-        latencyMs,
-        status: "success",
-        promptId: prompt.id,
-        promptVersion: prompt.version,
-        costMicroUsd: estimateCostMicroUsd(
-          result.model,
-          result.inputTokens,
-          result.outputTokens,
-        ),
-      });
-      return { sectionCount, model: result.model, latencyMs };
-    } catch (err) {
-      const latencyMs = Date.now() - start;
-      const kind = classifyProviderError(err);
-      await ctx.runMutation(internal.ai.quota.refund, {
-        userId,
-        tier: gate.tier,
-      });
-      await ctx.runMutation(internal.ai.log.logRequest, {
-        userId,
-        workspaceId: project.workspaceId,
-        feature: "project-outline",
-        model: gate.model,
-        tier: gate.tier,
-        inputTokens: 0,
-        outputTokens: 0,
-        latencyMs,
-        status: "error",
-        errorMessage: (err instanceof Error ? err.message : String(err)).slice(
-          0,
-          500,
-        ),
-        promptId: prompt.id,
-        promptVersion: prompt.version,
-      });
-      throw new Error(friendlyErrorMessage(kind));
-    }
+        });
+      },
+    );
+    return { sectionCount: value, model, latencyMs };
   },
 });
 
@@ -207,15 +213,18 @@ export const draftSection = action({
     model: v.string(),
     latencyMs: v.number(),
   }),
-  handler: async (ctx, { sectionId }) => {
+  handler: async (
+    ctx,
+    { sectionId },
+  ): Promise<{ words: number; model: string; latencyMs: number }> => {
     const userId = await getAuthUserId(ctx);
-    if (userId === null) throw new Error("Not authenticated");
+    if (userId === null) throw new ConvexError("Not authenticated");
     const bundle = await ctx.runQuery(
       internal.academicProjectsInternal.getSectionForAi,
       { sectionId, userId },
     );
     if (bundle === null)
-      throw new Error("Section not found or unauthorized");
+      throw new ConvexError("Section not found or unauthorized");
     const { project, section, priorSections } = bundle;
     const spec = [
       buildProjectSpec(project),
@@ -234,85 +243,41 @@ export const draftSection = action({
       .filter(Boolean)
       .join("\n");
 
-    const gate = await ctx.runMutation(internal.ai.quota.checkAndConsume, {
-      userId,
-      textLength: spec.length,
-      intent: "expand",
-    });
-
     const prompt = getPrompt("project.section.v1");
-    const contextPreamble: string = await ctx.runQuery(
-      internal.aiContext.buildPreambleForUser,
-      {
-        userId,
-        workspaceId: project.workspaceId,
-        includeResearch: true,
+    const run = await startProjectRun(ctx, {
+      userId,
+      workspaceId: project.workspaceId,
+      feature: "project-section",
+      intent: "expand",
+      prompt,
+      spec,
+      includeResearch: true,
+    });
+    const { value, model, latencyMs } = await generateAndFinish(
+      run,
+      prompt,
+      spec,
+      Math.min(4000, (section.targetWordCount ?? 500) * 6),
+      async (text): Promise<number> => {
+        await ctx.runMutation(
+          internal.academicProjectsInternal.setSectionDraft,
+          { sectionId, text },
+        );
+        return text.trim().split(/\s+/).length;
       },
     );
-    const start = Date.now();
-    try {
-      const result = await generateTextWithFallback({
-        system: contextPreamble + prompt.system,
-        prompt: prompt.user(spec),
-        model: gate.model,
-        planKey: gate.planKey,
-        maxTokens: Math.min(4000, (section.targetWordCount ?? 500) * 6),
-      });
-      const words = result.text.trim().split(/\s+/).length;
-      await ctx.runMutation(internal.academicProjectsInternal.setSectionDraft, {
-        sectionId,
-        text: result.text,
-      });
-      const latencyMs = Date.now() - start;
-      await ctx.runMutation(internal.ai.log.logRequest, {
-        userId,
-        workspaceId: project.workspaceId,
-        feature: "project-section",
-        model: result.model,
-        tier: gate.tier,
-        inputTokens: result.inputTokens,
-        outputTokens: result.outputTokens,
-        latencyMs,
-        status: "success",
-        promptId: prompt.id,
-        promptVersion: prompt.version,
-        costMicroUsd: estimateCostMicroUsd(
-          result.model,
-          result.inputTokens,
-          result.outputTokens,
-        ),
-      });
-      return { words, model: result.model, latencyMs };
-    } catch (err) {
-      const latencyMs = Date.now() - start;
-      const kind = classifyProviderError(err);
-      await ctx.runMutation(internal.ai.quota.refund, {
-        userId,
-        tier: gate.tier,
-      });
-      await ctx.runMutation(internal.ai.log.logRequest, {
-        userId,
-        workspaceId: project.workspaceId,
-        feature: "project-section",
-        model: gate.model,
-        tier: gate.tier,
-        inputTokens: 0,
-        outputTokens: 0,
-        latencyMs,
-        status: "error",
-        errorMessage: (err instanceof Error ? err.message : String(err)).slice(
-          0,
-          500,
-        ),
-        promptId: prompt.id,
-        promptVersion: prompt.version,
-      });
-      throw new Error(friendlyErrorMessage(kind));
-    }
+    return { words: value, model, latencyMs };
   },
 });
 
 // ─── extractEvidence ────────────────────────────────────────────────
+
+type EvidenceResult = {
+  evidenceId: Id<"claimEvidence"> | null;
+  role: "supporting" | "conflicting" | "gap" | "context" | "unrelated";
+  quote: string;
+  confidence: number;
+};
 
 export const extractEvidence = action({
   args: {
@@ -333,9 +298,9 @@ export const extractEvidence = action({
     quote: v.string(),
     confidence: v.number(),
   }),
-  handler: async (ctx, args) => {
+  handler: async (ctx, args): Promise<EvidenceResult> => {
     const userId = await getAuthUserId(ctx);
-    if (userId === null) throw new Error("Not authenticated");
+    if (userId === null) throw new ConvexError("Not authenticated");
     const bundle = await ctx.runQuery(
       internal.academicProjectsInternal.getEvidenceBundle,
       {
@@ -346,7 +311,7 @@ export const extractEvidence = action({
       },
     );
     if (bundle === null)
-      throw new Error("Project, source, or section not accessible");
+      throw new ConvexError("Project, source, or section not accessible");
     const { project, source } = bundle;
     const spec = [
       `Claim from the draft:`,
@@ -364,100 +329,55 @@ export const extractEvidence = action({
       .filter(Boolean)
       .join("\n");
 
-    const gate = await ctx.runMutation(internal.ai.quota.checkAndConsume, {
-      userId,
-      textLength: spec.length,
-      intent: "ask",
-    });
-
     const prompt = getPrompt("project.evidence.v1");
-    const contextPreamble: string = await ctx.runQuery(
-      internal.aiContext.buildPreambleForUser,
-      { userId, workspaceId: project.workspaceId },
-    );
-    const start = Date.now();
-    try {
-      const result = await generateTextWithFallback({
-        system: contextPreamble + prompt.system,
-        prompt: prompt.user(spec),
-        model: gate.model,
-        planKey: gate.planKey,
-        maxTokens: 512,
-      });
-      const parsed = parseEvidenceJson(result.text);
-      const latencyMs = Date.now() - start;
-      await ctx.runMutation(internal.ai.log.logRequest, {
-        userId,
-        workspaceId: project.workspaceId,
-        feature: "project-evidence",
-        model: result.model,
-        tier: gate.tier,
-        inputTokens: result.inputTokens,
-        outputTokens: result.outputTokens,
-        latencyMs,
-        status: "success",
-        promptId: prompt.id,
-        promptVersion: prompt.version,
-        costMicroUsd: estimateCostMicroUsd(
-          result.model,
-          result.inputTokens,
-          result.outputTokens,
-        ),
-      });
-      if (parsed.role === "unrelated") {
+    const run = await startProjectRun(ctx, {
+      userId,
+      workspaceId: project.workspaceId,
+      feature: "project-evidence",
+      intent: "ask",
+      prompt,
+      spec,
+    });
+    const { value } = await generateAndFinish(
+      run,
+      prompt,
+      spec,
+      512,
+      async (text): Promise<EvidenceResult> => {
+        const parsed = parseEvidenceJson(text);
+        if (parsed.role === "unrelated") {
+          return {
+            evidenceId: null,
+            role: "unrelated" as const,
+            quote: "",
+            confidence: parsed.confidence,
+          };
+        }
+        // Explicit annotation breaks the circular type inference where
+        // the action's return validator references `v.id("claimEvidence")`
+        // which in turn tries to look up this file's exports.
+        const evidenceId: Id<"claimEvidence"> = await ctx.runMutation(
+          internal.academicProjectsInternal.saveEvidence,
+          {
+            projectId: args.projectId,
+            sectionId: args.sectionId,
+            sourceId: args.sourceId,
+            claim: args.claim,
+            role: parsed.role,
+            quote: parsed.quote,
+            notes: parsed.notes,
+            aiConfidence: parsed.confidence,
+          },
+        );
         return {
-          evidenceId: null,
-          role: "unrelated" as const,
-          quote: "",
-          confidence: parsed.confidence,
-        };
-      }
-      // Explicit annotation breaks the circular type inference where
-      // the action's return validator references `v.id("claimEvidence")`
-      // which in turn tries to look up this file's exports.
-      const evidenceId: import("../_generated/dataModel").Id<"claimEvidence"> =
-        await ctx.runMutation(internal.academicProjectsInternal.saveEvidence, {
-          projectId: args.projectId,
-          sectionId: args.sectionId,
-          sourceId: args.sourceId,
-          claim: args.claim,
+          evidenceId,
           role: parsed.role,
           quote: parsed.quote,
-          notes: parsed.notes,
-          aiConfidence: parsed.confidence,
-        });
-      return {
-        evidenceId,
-        role: parsed.role,
-        quote: parsed.quote,
-        confidence: parsed.confidence,
-      };
-    } catch (err) {
-      const latencyMs = Date.now() - start;
-      const kind = classifyProviderError(err);
-      await ctx.runMutation(internal.ai.quota.refund, {
-        userId,
-        tier: gate.tier,
-      });
-      await ctx.runMutation(internal.ai.log.logRequest, {
-        userId,
-        workspaceId: project.workspaceId,
-        feature: "project-evidence",
-        model: gate.model,
-        tier: gate.tier,
-        inputTokens: 0,
-        outputTokens: 0,
-        latencyMs,
-        status: "error",
-        errorMessage: (err instanceof Error ? err.message : String(err)).slice(
-          0,
-          500,
-        ),
-        promptId: prompt.id,
-        promptVersion: prompt.version,
-      });
-      throw new Error(friendlyErrorMessage(kind));
-    }
+          confidence: parsed.confidence,
+        };
+      },
+    );
+    return value;
   },
 });
 
@@ -466,14 +386,14 @@ export const extractEvidence = action({
 export const generateReview = action({
   args: { projectId: v.id("academicProjects") },
   returns: v.id("projectReviews"),
-  handler: async (ctx, { projectId }) => {
+  handler: async (ctx, { projectId }): Promise<Id<"projectReviews">> => {
     const userId = await getAuthUserId(ctx);
-    if (userId === null) throw new Error("Not authenticated");
+    if (userId === null) throw new ConvexError("Not authenticated");
     const bundle = await ctx.runQuery(
       internal.academicProjectsInternal.getReviewBundle,
       { projectId, userId },
     );
-    if (bundle === null) throw new Error("Project not found");
+    if (bundle === null) throw new ConvexError("Project not found");
     const { project, sections, sourceCount } = bundle;
 
     const draftText = sections
@@ -483,7 +403,7 @@ export const generateReview = action({
       )
       .join("\n\n");
     if (draftText.length === 0) {
-      throw new Error(
+      throw new ConvexError(
         "No section drafts to review yet. Draft at least one section first.",
       );
     }
@@ -494,80 +414,33 @@ export const generateReview = action({
       `\nDraft (concatenated section text):\n\n${draftText.slice(0, 12_000)}`,
     ].join("\n");
 
-    const gate = await ctx.runMutation(internal.ai.quota.checkAndConsume, {
-      userId,
-      textLength: spec.length,
-      intent: "ask",
-    });
-
     const prompt = getPrompt("project.review.v1");
-    const contextPreamble: string = await ctx.runQuery(
-      internal.aiContext.buildPreambleForUser,
-      { userId, workspaceId: project.workspaceId },
+    const run = await startProjectRun(ctx, {
+      userId,
+      workspaceId: project.workspaceId,
+      feature: "project-review",
+      intent: "ask",
+      prompt,
+      spec,
+    });
+    const { value } = await generateAndFinish(
+      run,
+      prompt,
+      spec,
+      2000,
+      async (text): Promise<Id<"projectReviews">> => {
+        const parsed = parseReviewJson(text);
+        return await ctx.runMutation(
+          internal.academicProjectsInternal.saveReview,
+          {
+            projectId,
+            overallScore: parsed.overallScore,
+            summary: parsed.summary,
+            dimensions: parsed.dimensions,
+          },
+        );
+      },
     );
-    const start = Date.now();
-    try {
-      const result = await generateTextWithFallback({
-        system: contextPreamble + prompt.system,
-        prompt: prompt.user(spec),
-        model: gate.model,
-        planKey: gate.planKey,
-        maxTokens: 2000,
-      });
-      const parsed = parseReviewJson(result.text);
-      const reviewId: import("../_generated/dataModel").Id<"projectReviews"> =
-        await ctx.runMutation(internal.academicProjectsInternal.saveReview, {
-          projectId,
-          overallScore: parsed.overallScore,
-          summary: parsed.summary,
-          dimensions: parsed.dimensions,
-        });
-      const latencyMs = Date.now() - start;
-      await ctx.runMutation(internal.ai.log.logRequest, {
-        userId,
-        workspaceId: project.workspaceId,
-        feature: "project-review",
-        model: result.model,
-        tier: gate.tier,
-        inputTokens: result.inputTokens,
-        outputTokens: result.outputTokens,
-        latencyMs,
-        status: "success",
-        promptId: prompt.id,
-        promptVersion: prompt.version,
-        costMicroUsd: estimateCostMicroUsd(
-          result.model,
-          result.inputTokens,
-          result.outputTokens,
-        ),
-      });
-      return reviewId;
-    } catch (err) {
-      const latencyMs = Date.now() - start;
-      const kind = classifyProviderError(err);
-      await ctx.runMutation(internal.ai.quota.refund, {
-        userId,
-        tier: gate.tier,
-      });
-      await ctx.runMutation(internal.ai.log.logRequest, {
-        userId,
-        workspaceId: project.workspaceId,
-        feature: "project-review",
-        model: gate.model,
-        tier: gate.tier,
-        inputTokens: 0,
-        outputTokens: 0,
-        latencyMs,
-        status: "error",
-        errorMessage: (err instanceof Error ? err.message : String(err)).slice(
-          0,
-          500,
-        ),
-        promptId: prompt.id,
-        promptVersion: prompt.version,
-      });
-      throw new Error(friendlyErrorMessage(kind));
-    }
+    return value;
   },
 });
-

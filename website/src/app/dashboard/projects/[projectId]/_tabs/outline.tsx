@@ -15,7 +15,7 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { cn } from "@/lib/utils";
+import { cn, errorMessage } from "@/lib/utils";
 
 // Display-only labels; the ellipsis on `drafting` is UX
 // affordance, not a status literal (server enum uses "drafting").
@@ -52,7 +52,7 @@ export function OutlineTab({
       await create({ projectId, title });
       setNewTitle("");
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Failed.");
+      toast.error(errorMessage(err, "Failed."));
     } finally {
       setAdding(false);
     }
@@ -73,7 +73,7 @@ export function OutlineTab({
         orderedIds: swapped.map((s) => s._id),
       });
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Reorder failed.");
+      toast.error(errorMessage(err, "Reorder failed."));
     }
   };
 
@@ -92,7 +92,7 @@ export function OutlineTab({
       const res = await generateOutline({ projectId });
       toast.success(`Generated ${res.sectionCount} sections.`);
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Generation failed.");
+      toast.error(errorMessage(err, "Generation failed."));
     } finally {
       setGenerating(false);
     }
@@ -175,7 +175,7 @@ export function OutlineTab({
                   await remove({ sectionId: s._id });
                 } catch (err) {
                   toast.error(
-                    err instanceof Error ? err.message : "Failed.",
+                    errorMessage(err, "Failed."),
                   );
                 }
               }}
@@ -223,7 +223,7 @@ function SectionRow({
       toast.success(`Drafted ~${res.words} words.`);
       setExpanded(true);
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Failed.");
+      toast.error(errorMessage(err, "Failed."));
     } finally {
       setDrafting(false);
     }

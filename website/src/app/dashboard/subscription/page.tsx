@@ -19,7 +19,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { formatDate, formatUsdCents } from "@/lib/format";
 import { takePendingPlan } from "@/lib/pending-plan";
-import { cn } from "@/lib/utils";
+import { cn, errorMessage } from "@/lib/utils";
 
 /**
  * Subscription surface. Renders:
@@ -97,7 +97,7 @@ export default function SubscriptionPage() {
         });
         window.location.assign(checkoutUrl);
       } catch (err) {
-        toast.error(err instanceof Error ? err.message : "Checkout failed.");
+        toast.error(errorMessage(err, "Checkout failed."));
         setBusyPlanKey(null);
         setAutoCheckoutRunning(false);
       }
@@ -117,7 +117,7 @@ export default function SubscriptionPage() {
         await switchToFree({});
         toast.success("You're on the Free plan.");
       } catch (err) {
-        toast.error(err instanceof Error ? err.message : "Failed.");
+        toast.error(errorMessage(err, "Failed."));
       }
       return;
     }
@@ -131,7 +131,7 @@ export default function SubscriptionPage() {
       });
       window.location.assign(checkoutUrl);
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Checkout failed.");
+      toast.error(errorMessage(err, "Checkout failed."));
       setBusyPlanKey(null);
     }
   };
@@ -143,7 +143,7 @@ export default function SubscriptionPage() {
       toast.success("Subscription will end at the current period.");
       setCancelDialogOpen(false);
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Cancel failed.");
+      toast.error(errorMessage(err, "Cancel failed."));
     } finally {
       setCancelling(false);
     }
@@ -155,7 +155,7 @@ export default function SubscriptionPage() {
       await resume({});
       toast.success("Subscription resumed.");
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Resume failed.");
+      toast.error(errorMessage(err, "Resume failed."));
     } finally {
       setResuming(false);
     }
@@ -167,7 +167,7 @@ export default function SubscriptionPage() {
       const { portalUrl } = await openPortal({ returnUrl });
       window.location.assign(portalUrl);
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Portal failed.");
+      toast.error(errorMessage(err, "Portal failed."));
       setOpeningPortal(false);
     }
   };

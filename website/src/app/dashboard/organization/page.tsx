@@ -23,7 +23,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useNow } from "@/hooks/use-now";
-import { cn } from "@/lib/utils";
+import { cn, errorMessage } from "@/lib/utils";
 
 /**
  * Organization admin surface (Phase 9.3.1). Lists the orgs the
@@ -100,7 +100,7 @@ export default function OrganizationPage() {
       setEmailDomain("");
       toast.success(`Created “${trimmed}”.`);
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Create failed.");
+      toast.error(errorMessage(err, "Create failed."));
     } finally {
       setCreating(false);
     }
@@ -263,7 +263,7 @@ function OrganizationDetail({ organization }: { organization: Organization }) {
     } catch (err) {
       // Strip the ERR_NO_ACCOUNT: prefix the server emits so users
       // don't see the raw error code in their toast. Review fix #21.
-      let msg = err instanceof Error ? err.message : "Invite failed.";
+      let msg = errorMessage(err, "Invite failed.");
       if (msg.startsWith("ERR_NO_ACCOUNT:")) {
         msg = msg.slice("ERR_NO_ACCOUNT:".length).trim();
       }
@@ -301,7 +301,7 @@ function OrganizationDetail({ organization }: { organization: Organization }) {
       });
       toast.success("Role updated.");
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Failed.");
+      toast.error(errorMessage(err, "Failed."));
     }
   };
 
@@ -318,7 +318,7 @@ function OrganizationDetail({ organization }: { organization: Organization }) {
       });
       toast.success("Member removed.");
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Failed.");
+      toast.error(errorMessage(err, "Failed."));
     }
   };
 
@@ -331,7 +331,7 @@ function OrganizationDetail({ organization }: { organization: Organization }) {
       });
       toast.success("Organization instructions saved.");
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Save failed.");
+      toast.error(errorMessage(err, "Save failed."));
     } finally {
       setSavingPrompt(false);
     }
@@ -611,7 +611,7 @@ function AssignmentsSection({
       setShowCreate(false);
       toast.success("Assignment created.");
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Create failed.");
+      toast.error(errorMessage(err, "Create failed."));
     } finally {
       setCreating(false);
     }
@@ -631,7 +631,7 @@ function AssignmentsSection({
       await deleteAssignment({ assignmentId });
       toast.success("Assignment deleted.");
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Delete failed.");
+      toast.error(errorMessage(err, "Delete failed."));
     }
   };
 
@@ -775,7 +775,7 @@ function AssignmentRow({
           : "Student added.",
       );
     } catch (err) {
-      let msg = err instanceof Error ? err.message : "Add failed.";
+      let msg = errorMessage(err, "Add failed.");
       if (msg.startsWith("ERR_NO_ACCOUNT:")) {
         msg = msg.slice("ERR_NO_ACCOUNT:".length).trim();
       }
@@ -805,7 +805,7 @@ function AssignmentRow({
       await removeStudent({ studentAssignmentId });
       toast.success("Removed.");
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Failed.");
+      toast.error(errorMessage(err, "Failed."));
     }
   };
 
@@ -1107,7 +1107,7 @@ function StudentAssignmentsPanel({
       await updateStatus({ studentAssignmentId: id, status: "submitted" });
       toast.success("Submitted.");
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Failed.");
+      toast.error(errorMessage(err, "Failed."));
     }
   };
   return (

@@ -4,6 +4,7 @@ import type { Id } from "@convex/_generated/dataModel";
 import { useAuthToken } from "@convex-dev/auth/react";
 import { useCallback, useRef, useState } from "react";
 import { convexSiteUrl, readSse } from "./sse";
+import { errorMessage } from "@/lib/utils";
 
 /**
  * Client hook for the streaming chat endpoint at
@@ -78,7 +79,7 @@ export function useStreamingChat() {
         }
         setStatus({
           kind: "error",
-          message: err instanceof Error ? err.message : "Network error",
+          message: errorMessage(err, "Network error"),
         });
         return;
       }
@@ -129,7 +130,7 @@ export function useStreamingChat() {
         }
         setStatus({
           kind: "error",
-          message: err instanceof Error ? err.message : "Stream error",
+          message: errorMessage(err, "Stream error"),
         });
         return;
       }

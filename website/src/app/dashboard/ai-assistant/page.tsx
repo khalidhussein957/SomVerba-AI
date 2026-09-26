@@ -15,7 +15,7 @@ import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { useStreamingChat } from "@/lib/use-streaming-chat";
-import { cn } from "@/lib/utils";
+import { cn, errorMessage } from "@/lib/utils";
 
 /**
  * AI Assistant surface. Two-pane layout: left rail of conversations,
@@ -36,7 +36,7 @@ export default function AiAssistantPage() {
       const id = await create({});
       setActiveId(id);
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Failed.");
+      toast.error(errorMessage(err, "Failed."));
     }
   };
 
@@ -46,7 +46,7 @@ export default function AiAssistantPage() {
       await del({ conversationId: id });
       if (activeId === id) setActiveId(null);
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Failed.");
+      toast.error(errorMessage(err, "Failed."));
     }
   };
 

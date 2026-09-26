@@ -20,6 +20,7 @@ import { useAuthActions } from "@convex-dev/auth/react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { errorMessage } from "@/lib/utils";
 
 type AcademicLevel =
   | "high-school"
@@ -122,7 +123,7 @@ function PrivacySection() {
       URL.revokeObjectURL(url);
       toast.success("Export downloaded.");
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Export failed.");
+      toast.error(errorMessage(err, "Export failed."));
     } finally {
       setExporting(false);
     }
@@ -136,7 +137,7 @@ function PrivacySection() {
       await signOut();
       router.replace("/");
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Delete failed.");
+      toast.error(errorMessage(err, "Delete failed."));
       setDeleting(false);
     }
   };
@@ -331,7 +332,7 @@ function WritingProfileForm({
       });
       toast.success("Writing profile saved.");
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Save failed.");
+      toast.error(errorMessage(err, "Save failed."));
     } finally {
       setSaving(false);
     }

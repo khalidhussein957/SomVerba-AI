@@ -4,6 +4,7 @@ import type { Id } from "@convex/_generated/dataModel";
 import { useAuthToken } from "@convex-dev/auth/react";
 import { useCallback, useRef, useState } from "react";
 import { convexSiteUrl, readSse } from "./sse";
+import { errorMessage } from "@/lib/utils";
 
 /**
  * Client hook for the streaming rewrite endpoint at
@@ -107,7 +108,7 @@ export function useStreamingRewrite() {
         }
         setStatus({
           kind: "error",
-          message: err instanceof Error ? err.message : "Network error",
+          message: errorMessage(err, "Network error"),
         });
         return;
       }
@@ -159,7 +160,7 @@ export function useStreamingRewrite() {
         }
         setStatus({
           kind: "error",
-          message: err instanceof Error ? err.message : "Stream error",
+          message: errorMessage(err, "Stream error"),
         });
         return;
       }

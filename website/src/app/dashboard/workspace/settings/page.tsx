@@ -19,6 +19,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useNow } from "@/hooks/use-now";
 import { useUIStore } from "@/stores/ui";
+import { errorMessage } from "@/lib/utils";
 
 type Role = "viewer" | "editor" | "admin";
 
@@ -52,7 +53,7 @@ export default function WorkspacePage() {
       setShowCreate(false);
       toast.success(`Created “${trimmed}”.`);
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Create failed.");
+      toast.error(errorMessage(err, "Create failed."));
     } finally {
       setCreating(false);
     }
@@ -191,7 +192,7 @@ function WorkspaceAdmin({
       });
       toast.success("Workspace instructions saved.");
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Failed.");
+      toast.error(errorMessage(err, "Failed."));
     } finally {
       setSavingPrompt(false);
     }
@@ -219,7 +220,7 @@ function WorkspaceAdmin({
       );
       setInviteEmail("");
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Invite failed.");
+      toast.error(errorMessage(err, "Invite failed."));
     } finally {
       setInviting(false);
     }
@@ -234,7 +235,7 @@ function WorkspaceAdmin({
       await revokeInvitation({ invitationId });
       toast.success("Invitation revoked.");
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Revoke failed.");
+      toast.error(errorMessage(err, "Revoke failed."));
     }
   };
 
@@ -250,7 +251,7 @@ function WorkspaceAdmin({
       onDeleted();
       toast.success("Workspace deleted.");
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Delete failed.");
+      toast.error(errorMessage(err, "Delete failed."));
     }
   };
 
@@ -455,7 +456,7 @@ function WorkspaceAdmin({
                     );
                   } catch (err) {
                     toast.error(
-                      err instanceof Error ? err.message : "Failed.",
+                      errorMessage(err, "Failed."),
                     );
                   }
                 }}
@@ -474,7 +475,7 @@ function WorkspaceAdmin({
                     toast.success("Member removed.");
                   } catch (err) {
                     toast.error(
-                      err instanceof Error ? err.message : "Failed.",
+                      errorMessage(err, "Failed."),
                     );
                   }
                 }}

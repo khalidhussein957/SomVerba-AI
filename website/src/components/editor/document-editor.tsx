@@ -79,6 +79,7 @@ import { ListStyle } from "./extensions/list-style";
 import { PageLayout } from "./extensions/page-layout";
 import { ParagraphSpacing } from "./extensions/paragraph-spacing";
 import { TextDecor } from "./extensions/text-decor";
+import { errorMessage } from "@/lib/utils";
 
 type SaveStatus = "idle" | "saving" | "retrying" | "saved" | "error";
 
@@ -545,9 +546,7 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
       }
       setSaveStatus("error");
       toast.error(
-        lastError instanceof Error
-          ? `Save failed after 3 attempts: ${lastError.message}`
-          : "Save failed after 3 attempts.",
+        `Save failed after 3 attempts: ${errorMessage(lastError, "unknown error")}`,
       );
     },
     [docId, updateContent],
@@ -771,7 +770,7 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
       await remove({ id: docId });
       router.replace("/dashboard/documents");
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Delete failed.");
+      toast.error(errorMessage(err, "Delete failed."));
     }
   };
 
@@ -812,7 +811,7 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
           );
         }
       } catch (err) {
-        toast.error(err instanceof Error ? err.message : "DOCX export failed.", {
+        toast.error(errorMessage(err, "DOCX export failed."), {
           id: t,
         });
       }
@@ -857,7 +856,7 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
           );
         }
       } catch (err) {
-        toast.error(err instanceof Error ? err.message : "PDF export failed.", {
+        toast.error(errorMessage(err, "PDF export failed."), {
           id: t,
         });
       }
@@ -1067,7 +1066,7 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
         .run();
       toast.success(`Inserted ${file.name}`);
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Image upload failed.");
+      toast.error(errorMessage(err, "Image upload failed."));
     }
   };
 
@@ -1123,7 +1122,7 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
         );
       }
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Import failed.", {
+      toast.error(errorMessage(err, "Import failed."), {
         id: t,
       });
     }
@@ -1238,7 +1237,7 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
       await createSnapshot({ documentId: docId, ...(label ? { label } : {}) });
       toast.success(label ? `Saved "${label}".` : "Version saved.");
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Save failed.");
+      toast.error(errorMessage(err, "Save failed."));
     } finally {
       setSavingVersion(false);
     }
@@ -1298,7 +1297,7 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
       setPreviewContent(null);
       toast.success("Version restored.");
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Restore failed.");
+      toast.error(errorMessage(err, "Restore failed."));
     } finally {
       setRestoringVersionId(null);
     }
@@ -1337,7 +1336,7 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
         text: extractPlainText(v.contentJson),
       });
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Preview failed.");
+      toast.error(errorMessage(err, "Preview failed."));
       setPreviewingVersionId(null);
     }
   };
