@@ -11,7 +11,6 @@ import {
   SidebarProvider,
   SidebarTrigger,
 } from "@/components/ui/sidebar";
-import { cn } from "@/lib/utils";
 import { hydrateUIStore, useUIStore } from "@/stores/ui";
 
 type Props = {
@@ -70,12 +69,10 @@ export function AppShell({ children, section }: Props) {
             )}
           </header>
         )}
-        <div
-          className={cn(
-            "min-w-0 py-8 lg:py-10",
-            focusMode ? "mx-auto max-w-4xl px-5 sm:px-8" : "px-5 sm:px-8",
-          )}
-        >
+        {/* Focus mode only hides the chrome; the editor centres its
+            own page, so no narrow container (it squeezed the page to
+            ~450px beside the tool panel). */}
+        <div className="min-w-0 px-5 py-8 sm:px-8 lg:py-10">
           {children}
         </div>
       </SidebarInset>

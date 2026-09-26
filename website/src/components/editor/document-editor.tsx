@@ -324,6 +324,10 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
   const setPanelTab = useUIStore((s) => s.setEditorPanelTab);
   const focusMode = useUIStore((s) => s.focusMode);
   const toggleFocusMode = useUIStore((s) => s.toggleFocusMode);
+  const setFocusMode = useUIStore((s) => s.setFocusMode);
+  // Focus mode belongs to the editor: leaving it (All documents, the
+  // sidebar, back button) must bring the app chrome back.
+  useEffect(() => () => setFocusMode(false), [setFocusMode]);
   const wordCountGoal = useUIStore(
     (s) => s.wordCountGoals[String(docId)] ?? null,
   );
