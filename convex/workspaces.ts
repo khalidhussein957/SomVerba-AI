@@ -1,12 +1,15 @@
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { v } from "convex/values";
-import type { Doc, Id } from "./_generated/dataModel";
+import { internal } from "./_generated/api";
+import type { Doc, Id, TableNames } from "./_generated/dataModel";
 import {
+  internalMutation,
   mutation,
   query,
   type MutationCtx,
   type QueryCtx,
 } from "./_generated/server";
+import { incrementOrgWorkspaceCount } from "./organizations";
 import { assertSeatAvailable } from "./workspaceBilling";
 
 /**
@@ -69,7 +72,10 @@ export async function getMembership(
  *      (Phase 9.3.2). Org roles map to effective workspace roles:
  *          orgAdmin   → admin
  *          supervisor → viewer  (read-only across the org)
- *          faculty    → editor  (can create + edit under the org)
+ *          faculty    → editor, but ONLY on student workspaces
+ *                       linked (via `studentAssignments`) to an
+ *                       assignment the faculty member owns — per the
+ *                       schema's organizationMembers contract.
  *          student    → (no implicit access — see fallback #3)
  *   3. Their `studentAssignments` linkage as a submission-workspace
  *      fallback: if the caller is the student on a linkage pointing
@@ -115,7 +121,23 @@ export async function resolveEffectiveWorkspaceRole(
       )
       .unique();
     if (orgMembership !== null) {
-      const mapped = mapOrgRoleToWorkspaceRole(orgMembership.role);
+      let mapped = mapOrgRoleToWorkspaceRole(orgMembership.role);
+      if (orgMembership.role === "faculty") {
+        const links = await ctx.db
+          .query("studentAssignments")
+          .withIndex("by_workspace", (q) => q.eq("workspaceId", workspaceId))
+          .take(20);
+        for (const link of links) {
+          const assignment = await ctx.db.get(link.assignmentId);
+          if (
+            assignment?.ownerUserId === userId &&
+            assignment.organizationId === workspace.organizationId
+          ) {
+            mapped = "editor";
+            break;
+          }
+        }
+      }
       if (mapped !== null) {
         if (best === null || roleAtLeast(mapped, best.role)) {
           if (best === null || !roleAtLeast(best.role, mapped)) {
@@ -154,7 +176,9 @@ function mapOrgRoleToWorkspaceRole(
     case "supervisor":
       return "viewer";
     case "faculty":
-      return "editor";
+      // Scoped to own-assignment workspaces in
+      // resolveEffectiveWorkspaceRole; no org-wide grant.
+      return null;
     case "student":
       return null;
   }
@@ -178,6 +202,24 @@ export async function requireWorkspaceRole(
 }> {
   const userId = await getAuthUserId(ctx);
   if (userId === null) throw new Error("Not authenticated");
+  return await requireWorkspaceRoleFor(ctx, workspaceId, userId, minimum);
+}
+
+/**
+ * Same check as `requireWorkspaceRole` for an explicit userId —
+ * for internal functions invoked by actions that pass the already-
+ * authenticated caller's id through.
+ */
+export async function requireWorkspaceRoleFor(
+  ctx: QueryCtx | MutationCtx,
+  workspaceId: Id<"workspaces">,
+  userId: Id<"users">,
+  minimum: Role,
+): Promise<{
+  userId: Id<"users">;
+  role: Role;
+  membership: Doc<"workspaceMembers"> | null;
+}> {
   const effective = await resolveEffectiveWorkspaceRole(
     ctx,
     workspaceId,
@@ -296,17 +338,13 @@ async function backfillLegacyDocumentsIfNeeded(
   userId: Id<"users">,
   workspaceId: Id<"workspaces">,
 ): Promise<void> {
-  const firstOrphan = await ctx.db
-    .query("documents")
-    .withIndex("by_user", (q) => q.eq("userId", userId))
-    .filter((q) => q.eq(q.field("workspaceId"), undefined))
-    .first();
-  if (firstOrphan === null) return;
+  // Bounded batch; any remainder is picked up on the next call (this
+  // runs on every ensurePersonalWorkspace).
   const orphans = await ctx.db
     .query("documents")
     .withIndex("by_user", (q) => q.eq("userId", userId))
     .filter((q) => q.eq(q.field("workspaceId"), undefined))
-    .collect();
+    .take(200);
   for (const doc of orphans) {
     await ctx.db.patch(doc._id, { workspaceId });
   }
@@ -323,7 +361,7 @@ export const listMine = query({
     const memberships = await ctx.db
       .query("workspaceMembers")
       .withIndex("by_user", (q) => q.eq("userId", userId))
-      .collect();
+      .take(500);
     // Fetch workspace docs in parallel — the sequential loop otherwise
     // pays for a round-trip per membership. Filter nulls (workspace
     // deleted but membership row wasn't cleaned up) before mapping.
@@ -482,8 +520,12 @@ export const inviteByEmail = mutation({
       v.literal("admin"),
     ),
   },
+  // Existing members get a role patch (`membershipId`); everyone else
+  // gets a pending `workspaceInvitations` row (`invitationId`) they
+  // must accept — nobody is added to a workspace without consent.
   returns: v.object({
-    membershipId: v.id("workspaceMembers"),
+    membershipId: v.optional(v.id("workspaceMembers")),
+    invitationId: v.optional(v.id("workspaceInvitations")),
     updated: v.boolean(),
   }),
   handler: async (ctx, { workspaceId, email, role }) => {
@@ -493,41 +535,70 @@ export const inviteByEmail = mutation({
       "admin",
     );
     const normalized = email.trim().toLowerCase();
-    if (normalized.length === 0) throw new Error("Email required");
-    // Look up an existing user by email. This scans users.email —
-    // users table is bounded (admins-only invitations at MVP) and
-    // there's no `by_email` index yet, so cap the scan at 10k.
-    const users = await ctx.db.query("users").take(10_000);
-    const target = users.find((u) => u.email?.toLowerCase() === normalized);
-    if (!target) {
-      // Prefixed with `ERR_NO_ACCOUNT:` so the client can decide to
-      // fall back to the pending-invitation flow without matching on
-      // the human copy (which is a translator's problem to change).
-      throw new Error(
-        "ERR_NO_ACCOUNT: No account with that email. They need to sign up first.",
-      );
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalized)) {
+      throw new Error("Enter a valid email address.");
     }
+    const target = await ctx.db
+      .query("users")
+      .withIndex("email", (q) => q.eq("email", normalized))
+      .first();
     // If they're already a member, patch their role instead of
-    // inserting a duplicate — preserves the "no duplicate membership"
-    // invariant even without a unique index.
-    const existing = await getMembership(ctx, workspaceId, target._id);
+    // inserting a duplicate.
+    const existing =
+      target === null ? null : await getMembership(ctx, workspaceId, target._id);
     if (existing !== null) {
       await ctx.db.patch(existing._id, { role });
       return { membershipId: existing._id, updated: true };
     }
-    // Phase 9.2: refuse when the workspace is at its plan seat cap.
-    // Role patches above don't count against the cap — this is only
-    // for genuinely new memberships.
+    // Phase 9.2: tell the admin now if the workspace is full; accept
+    // re-checks since pending invites don't hold a seat.
     await assertSeatAvailable(ctx, workspaceId);
-    const membershipId = await ctx.db.insert("workspaceMembers", {
+    const invitationId = await upsertWorkspaceInvitation(ctx, {
       workspaceId,
-      userId: target._id,
+      email: normalized,
       role,
       invitedBy: callerId,
     });
-    return { membershipId, updated: false };
+    return { invitationId, updated: false };
   },
 });
+
+const INVITATION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
+
+/** Create or refresh the pending invitation for (workspace, email).
+ *  Shared by `inviteByEmail` and `workspaceInvitations.invite`. */
+export async function upsertWorkspaceInvitation(
+  ctx: MutationCtx,
+  args: {
+    workspaceId: Id<"workspaces">;
+    email: string;
+    role: Role;
+    invitedBy: Id<"users">;
+  },
+): Promise<Id<"workspaceInvitations">> {
+  const prior = await ctx.db
+    .query("workspaceInvitations")
+    .withIndex("by_workspace_and_email", (q) =>
+      q.eq("workspaceId", args.workspaceId).eq("email", args.email),
+    )
+    .first();
+  const now = Date.now();
+  const fields = {
+    role: args.role,
+    invitedBy: args.invitedBy,
+    createdAt: now,
+    expiresAt: now + INVITATION_TTL_MS,
+  };
+  if (prior !== null) {
+    await ctx.db.patch(prior._id, fields);
+    return prior._id;
+  }
+  return await ctx.db.insert("workspaceInvitations", {
+    workspaceId: args.workspaceId,
+    email: args.email,
+    ...fields,
+  });
+}
 
 // ─── Public mutation: remove a member (admin only) ──────────────────
 
@@ -572,10 +643,9 @@ export const removeMember = mutation({
 // ─── Public mutation: delete workspace + cascade ────────────────────
 
 /**
- * Delete a workspace, its members, and every document (and each
- * document's version rows). Refuses to delete personal workspaces —
- * those are the user's fallback and deleting one would strand the
- * user in a "no workspaces" state. Admin-only.
+ * Delete a workspace and everything in it. Refuses to delete personal
+ * workspaces — those are the user's fallback and deleting one would
+ * strand the user in a "no workspaces" state. Admin-only.
  */
 export const deleteWorkspace = mutation({
   args: { workspaceId: v.id("workspaces") },
@@ -587,41 +657,235 @@ export const deleteWorkspace = mutation({
     if (ws.personal) {
       throw new Error("Personal workspaces can't be deleted");
     }
-    // Delete every document in the workspace, plus each doc's
-    // versions. Take a bounded slice so a runaway workspace can't
-    // hit the mutation's function-limit ceiling; a follow-up call
-    // will finish the tail if needed.
-    const docs = await ctx.db
-      .query("documents")
-      .withIndex("by_workspace_and_updated", (q) =>
-        q.eq("workspaceId", workspaceId),
-      )
-      .take(500);
-    for (const d of docs) {
-      const versions = await ctx.db
-        .query("versions")
-        .withIndex("by_document", (q) => q.eq("documentId", d._id))
-        .collect();
-      for (const v of versions) await ctx.db.delete(v._id);
-      await ctx.db.delete(d._id);
+    const sub = await ctx.db
+      .query("workspaceSubscriptions")
+      .withIndex("by_workspace", (q) => q.eq("workspaceId", workspaceId))
+      .first();
+    if (
+      sub?.snapSubscriptionId !== undefined &&
+      sub.status !== "canceled" &&
+      sub.status !== "incomplete_expired"
+    ) {
+      throw new Error(
+        "Cancel the workspace subscription first — deleting the workspace would leave it billing.",
+      );
     }
-    // Delete every membership row.
-    const memberships = await ctx.db
-      .query("workspaceMembers")
-      .withIndex("by_workspace", (q) => q.eq("workspaceId", workspaceId))
-      .take(500);
-    for (const m of memberships) await ctx.db.delete(m._id);
-    // Sweep any pending invitations so they don't linger in the
-    // invitee's inbox pointing at a dead workspace.
-    const invites = await ctx.db
-      .query("workspaceInvitations")
-      .withIndex("by_workspace", (q) => q.eq("workspaceId", workspaceId))
-      .take(500);
-    for (const inv of invites) await ctx.db.delete(inv._id);
-    await ctx.db.delete(workspaceId);
+    await startWorkspaceDeletion(ctx, ws);
     return null;
   },
 });
+
+/**
+ * Delete the workspace row now (so it vanishes from every list and
+ * the org-role path stops resolving), then sweep its children in
+ * bounded batches: the first inline, the rest in scheduled
+ * `cascadeDeleteWorkspace` transactions. No auth needed past this
+ * point, so follow-up batches can't be locked out. Also used by
+ * `privacy.deleteMyAccount` for personal workspaces.
+ */
+export async function startWorkspaceDeletion(
+  ctx: MutationCtx,
+  ws: Doc<"workspaces">,
+): Promise<void> {
+  await ctx.db.delete(ws._id);
+  if (ws.organizationId !== undefined) {
+    await incrementOrgWorkspaceCount(ctx, ws.organizationId, -1);
+  }
+  if (await deleteWorkspaceChildrenBatch(ctx, ws._id)) {
+    await ctx.scheduler.runAfter(0, internal.workspaces.cascadeDeleteWorkspace, {
+      workspaceId: ws._id,
+    });
+  }
+}
+
+export const cascadeDeleteWorkspace = internalMutation({
+  args: { workspaceId: v.id("workspaces") },
+  returns: v.null(),
+  handler: async (ctx, { workspaceId }) => {
+    if (await deleteWorkspaceChildrenBatch(ctx, workspaceId)) {
+      await ctx.scheduler.runAfter(
+        0,
+        internal.workspaces.cascadeDeleteWorkspace,
+        { workspaceId },
+      );
+    }
+    return null;
+  },
+});
+
+// ponytail: fixed row budget per transaction; switch to
+// ctx.meta.getTransactionMetrics() if huge documents hit byte limits.
+export const CASCADE_BATCH = 100;
+
+/**
+ * Deletes up to CASCADE_BATCH rows belonging to a (deleted) workspace.
+ * Access-granting rows go first; children always before parents so a
+ * partial run never orphans anything unreachable. Returns true while
+ * work remains.
+ */
+async function deleteWorkspaceChildrenBatch(
+  ctx: MutationCtx,
+  workspaceId: Id<"workspaces">,
+): Promise<boolean> {
+  let budget = CASCADE_BATCH;
+  // Returns true once the budget is spent (caller should stop).
+  const drain = async (rows: Array<{ _id: Id<TableNames> }>) => {
+    for (const r of rows) await ctx.db.delete(r._id);
+    budget -= rows.length;
+    return budget <= 0;
+  };
+
+  if (
+    await drain(
+      await ctx.db
+        .query("workspaceMembers")
+        .withIndex("by_workspace", (q) => q.eq("workspaceId", workspaceId))
+        .take(budget),
+    )
+  )
+    return true;
+  const links = await ctx.db
+    .query("studentAssignments")
+    .withIndex("by_workspace", (q) => q.eq("workspaceId", workspaceId))
+    .take(budget);
+  for (const link of links) {
+    const assignment = await ctx.db.get(link.assignmentId);
+    if (assignment !== null) {
+      await ctx.db.patch(assignment._id, {
+        studentCount: Math.max(0, (assignment.studentCount ?? 1) - 1),
+      });
+    }
+  }
+  if (await drain(links)) return true;
+  if (
+    await drain(
+      await ctx.db
+        .query("workspaceInvitations")
+        .withIndex("by_workspace", (q) => q.eq("workspaceId", workspaceId))
+        .take(budget),
+    )
+  )
+    return true;
+  // deleteWorkspace refuses while a SNAP subscription is live, so
+  // whatever row remains here is canceled/expired or an admin grant.
+  if (
+    await drain(
+      await ctx.db
+        .query("workspaceSubscriptions")
+        .withIndex("by_workspace", (q) => q.eq("workspaceId", workspaceId))
+        .take(budget),
+    )
+  )
+    return true;
+
+  // Academic projects + their children.
+  const projects = await ctx.db
+    .query("academicProjects")
+    .withIndex("by_workspace_and_updated", (q) =>
+      q.eq("workspaceId", workspaceId),
+    )
+    .take(budget);
+  for (const p of projects) {
+    if (
+      (await drain(
+        await ctx.db
+          .query("claimEvidence")
+          .withIndex("by_project", (q) => q.eq("projectId", p._id))
+          .take(budget),
+      )) ||
+      (await drain(
+        await ctx.db
+          .query("outlineSections")
+          .withIndex("by_project_and_order", (q) => q.eq("projectId", p._id))
+          .take(budget),
+      )) ||
+      (await drain(
+        await ctx.db
+          .query("projectReviews")
+          .withIndex("by_project", (q) => q.eq("projectId", p._id))
+          .take(budget),
+      )) ||
+      (await drain([p]))
+    )
+      return true;
+  }
+
+  // Research sources, file chunks, files (+ storage blobs).
+  if (
+    await drain(
+      await ctx.db
+        .query("researchSources")
+        .withIndex("by_workspace", (q) => q.eq("workspaceId", workspaceId))
+        .take(budget),
+    )
+  )
+    return true;
+  if (
+    await drain(
+      await ctx.db
+        .query("fileChunks")
+        .withIndex("by_workspace", (q) => q.eq("workspaceId", workspaceId))
+        .take(budget),
+    )
+  )
+    return true;
+  const files = await ctx.db
+    .query("files")
+    .withIndex("by_workspace_and_updated", (q) =>
+      q.eq("workspaceId", workspaceId),
+    )
+    .take(budget);
+  for (const f of files) {
+    await ctx.storage.delete(f.storageId).catch(() => {
+      /* best effort — blob may already be gone */
+    });
+  }
+  if (await drain(files)) return true;
+
+  // Documents + their versions, comment threads and inline images.
+  const docs = await ctx.db
+    .query("documents")
+    .withIndex("by_workspace_and_updated", (q) =>
+      q.eq("workspaceId", workspaceId),
+    )
+    .take(budget);
+  for (const d of docs) {
+    const images = await ctx.db
+      .query("editorImages")
+      .withIndex("by_document", (q) => q.eq("documentId", d._id))
+      .take(budget);
+    const exhausted = await drain(images);
+    for (const img of images) {
+      // Assignment templates share blobs across cloned docs — only
+      // drop the blob once nothing references it.
+      const stillUsed = await ctx.db
+        .query("editorImages")
+        .withIndex("by_storage", (q) => q.eq("storageId", img.storageId))
+        .first();
+      if (stillUsed === null) {
+        await ctx.storage.delete(img.storageId).catch(() => {});
+      }
+    }
+    if (exhausted) return true;
+    if (
+      (await drain(
+        await ctx.db
+          .query("versions")
+          .withIndex("by_document", (q) => q.eq("documentId", d._id))
+          .take(budget),
+      )) ||
+      (await drain(
+        await ctx.db
+          .query("commentThreads")
+          .withIndex("by_document", (q) => q.eq("documentId", d._id))
+          .take(budget),
+      )) ||
+      (await drain([d]))
+    )
+      return true;
+  }
+  return false;
+}
 
 // ─── Public mutation: update workspace-level AI instructions ────────
 

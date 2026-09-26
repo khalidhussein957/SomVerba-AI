@@ -1,6 +1,7 @@
 /**
  * Per-model pricing table used to estimate the $ cost of every AI
- * request. All figures are in USD per million tokens as of 2026-07;
+ * request. All figures are in USD per million tokens, checked against
+ * the official Anthropic / OpenAI / Google price pages on 2026-09-26;
  * update these whenever a provider changes their public price sheet.
  *
  * Costs are stored on aiRequests as `costMicroUsd` (millionths of a
@@ -21,16 +22,18 @@ const TABLE: Record<string, Pricing> = {
   // Anthropic
   "claude-haiku-4-5-20251001": { inputPerMillion: 1.0, outputPerMillion: 5.0 },
   "claude-sonnet-4-5": { inputPerMillion: 3.0, outputPerMillion: 15.0 },
-  "claude-opus-4-7": { inputPerMillion: 15.0, outputPerMillion: 75.0 },
+  "claude-opus-4-7": { inputPerMillion: 5.0, outputPerMillion: 25.0 },
 
   // OpenAI
   "gpt-4o-mini": { inputPerMillion: 0.15, outputPerMillion: 0.6 },
   "gpt-4o": { inputPerMillion: 2.5, outputPerMillion: 10.0 },
-  "o1-mini": { inputPerMillion: 3.0, outputPerMillion: 12.0 },
+  // o1-mini is no longer on OpenAI's price page; last list price.
+  "o1-mini": { inputPerMillion: 1.1, outputPerMillion: 4.4 },
   "o1": { inputPerMillion: 15.0, outputPerMillion: 60.0 },
 
   // Google Gemini (direct)
-  "gemini-2.5-flash-lite": { inputPerMillion: 0.075, outputPerMillion: 0.3 },
+  // Gemini output prices include thinking tokens.
+  "gemini-2.5-flash-lite": { inputPerMillion: 0.1, outputPerMillion: 0.4 },
   "gemini-2.5-flash": { inputPerMillion: 0.3, outputPerMillion: 2.5 },
   "gemini-2.5-pro": { inputPerMillion: 1.25, outputPerMillion: 10.0 },
 
@@ -39,8 +42,8 @@ const TABLE: Record<string, Pricing> = {
   // synonyms for the direct models so switching provider doesn't
   // change the recorded cost meaningfully.
   "openrouter/google/gemini-2.5-flash-lite": {
-    inputPerMillion: 0.075,
-    outputPerMillion: 0.3,
+    inputPerMillion: 0.1,
+    outputPerMillion: 0.4,
   },
   "openrouter/google/gemini-2.5-flash": {
     inputPerMillion: 0.3,

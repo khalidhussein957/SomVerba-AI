@@ -12,6 +12,11 @@
  * against each provider's public REST API. Same async-iterable +
  * finalize shape as `providers.generateTextStream` so the httpAction
  * handlers don't have to change beyond swapping the import.
+ *
+ * Also the single home of the provider routing helpers
+ * (`providerForModel`, `requireKey`, Gemini generation config) — the
+ * "use node" provider files import them from here, since default-
+ * runtime files can't import from Node files.
  */
 
 export type Provider = "anthropic" | "openai" | "gemini" | "openrouter";
@@ -45,21 +50,59 @@ export function providerForModel(model: string): Provider {
     m.startsWith("chatgpt")
   )
     return "openai";
-  throw new Error(`Unknown model prefix: "${model}"`);
+  throw new Error(
+    `Unknown model prefix: "${model}". Use claude-*, gpt-*/o*, gemini-*, or openrouter/<vendor>/<model>.`,
+  );
 }
 
-function requireKey(provider: Provider): string {
-  const envName =
-    provider === "anthropic"
-      ? "ANTHROPIC_API_KEY"
-      : provider === "openai"
-        ? "OPENAI_API_KEY"
-        : provider === "gemini"
-          ? "GEMINI_API_KEY"
-          : "OPENROUTER_API_KEY";
+export const PROVIDER_KEY_ENV: Record<Provider, string> = {
+  anthropic: "ANTHROPIC_API_KEY",
+  openai: "OPENAI_API_KEY",
+  gemini: "GEMINI_API_KEY",
+  openrouter: "OPENROUTER_API_KEY",
+};
+
+export function requireKey(provider: Provider): string {
+  const envName = PROVIDER_KEY_ENV[provider];
   const value = process.env[envName];
-  if (!value) throw new Error(`${envName} is not set`);
+  if (!value) {
+    throw new Error(
+      `${envName} is not set on the Convex deployment. ` +
+        `Run: npx convex env set ${envName} <key>`,
+    );
+  }
   return value;
+}
+
+/**
+ * Gemini 2.5 counts thinking tokens against `maxOutputTokens`, so a
+ * 1024 cap can be eaten by thoughts before any visible text. Flash /
+ * Flash-Lite can turn thinking off; Pro can't, so it gets a fixed
+ * thinking budget on top of the visible-output cap. Same shape works
+ * for the SDK `config` and the REST `generationConfig`.
+ */
+export function geminiGenerationConfig(
+  model: string,
+  maxTokens: number,
+): {
+  maxOutputTokens: number;
+  thinkingConfig?: { thinkingBudget: number };
+} {
+  if (!model.startsWith("gemini-2.5")) return { maxOutputTokens: maxTokens };
+  const thinkingBudget = model.includes("-pro") ? 1024 : 0;
+  return {
+    maxOutputTokens: maxTokens + thinkingBudget,
+    thinkingConfig: { thinkingBudget },
+  };
+}
+
+/** Billable Gemini output = visible candidates + thinking tokens. */
+export function geminiOutputTokens(usage?: {
+  candidatesTokenCount?: number;
+  thoughtsTokenCount?: number;
+}): number | undefined {
+  if (usage?.candidatesTokenCount === undefined) return undefined;
+  return usage.candidatesTokenCount + (usage.thoughtsTokenCount ?? 0);
 }
 
 /**
@@ -172,6 +215,26 @@ async function* streamAnthropic(
     throw makeStatusError(response.status, `Anthropic: ${errBody}`);
   }
   for await (const event of parseSse(response.body)) {
+    if (event.event === "error") {
+      // Mid-stream failure (e.g. overloaded_error) arrives as an SSE
+      // event on a 200 response. Surface it so the caller logs a
+      // failure and refunds instead of finishing with partial text.
+      let type = "error";
+      let message = event.data;
+      try {
+        const data = JSON.parse(event.data) as {
+          error?: { type?: string; message?: string };
+        };
+        type = data.error?.type ?? type;
+        message = data.error?.message ?? message;
+      } catch {
+        /* keep raw data */
+      }
+      throw makeStatusError(
+        type === "overloaded_error" ? 529 : type === "rate_limit_error" ? 429 : 500,
+        `Anthropic stream ${type}: ${message}`,
+      );
+    }
     if (event.event === "content_block_delta") {
       try {
         const data = JSON.parse(event.data) as {
@@ -286,9 +349,9 @@ async function* streamGemini(
     usage?: { input?: number; output?: number },
   ) => void,
 ): AsyncGenerator<string> {
-  const url =
-    `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(args.model)}:streamGenerateContent` +
-    `?alt=sse&key=${encodeURIComponent(apiKey)}`;
+  // Key goes in a header, not the query string, so it can't leak via
+  // URL logging.
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(args.model)}:streamGenerateContent?alt=sse`;
   // Gemini expects "user" / "model" role names.
   const contents = args.history.map((m) => ({
     role: m.role === "assistant" ? "model" : "user",
@@ -296,11 +359,11 @@ async function* streamGemini(
   }));
   const response = await fetch(url, {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", "x-goog-api-key": apiKey },
     body: JSON.stringify({
       contents,
       systemInstruction: { role: "user", parts: [{ text: args.system }] },
-      generationConfig: { maxOutputTokens: args.maxTokens },
+      generationConfig: geminiGenerationConfig(args.model, args.maxTokens),
     }),
   });
   if (!response.ok || response.body === null) {
@@ -314,12 +377,13 @@ async function* streamGemini(
         usageMetadata?: {
           promptTokenCount?: number;
           candidatesTokenCount?: number;
+          thoughtsTokenCount?: number;
         };
       };
       if (chunk.usageMetadata) {
         onChunk("", {
           input: chunk.usageMetadata.promptTokenCount,
-          output: chunk.usageMetadata.candidatesTokenCount,
+          output: geminiOutputTokens(chunk.usageMetadata),
         });
       }
       const parts = chunk.candidates?.[0]?.content?.parts ?? [];

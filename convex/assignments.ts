@@ -7,7 +7,11 @@ import {
   type MutationCtx,
   type QueryCtx,
 } from "./_generated/server";
-import { getOrgMembership, requireOrgRole } from "./organizations";
+import {
+  getOrgMembership,
+  requireOrgRole,
+  upsertOrgInvitation,
+} from "./organizations";
 
 /**
  * Classroom assignments — Phase 9.3.2. A faculty member creates an
@@ -233,13 +237,26 @@ export const addStudent = mutation({
     assignmentId: v.id("assignments"),
     email: v.string(),
   },
+  // Students who are already org members are enrolled immediately
+  // (they consented when joining the org). Anyone else gets a pending
+  // org invitation (`invitationId`); accepting it enrolls them.
   returns: v.object({
-    studentAssignmentId: v.id("studentAssignments"),
-    workspaceId: v.id("workspaces"),
+    studentAssignmentId: v.optional(v.id("studentAssignments")),
+    workspaceId: v.optional(v.id("workspaces")),
     documentId: v.optional(v.id("documents")),
+    invitationId: v.optional(v.id("organizationInvitations")),
     created: v.boolean(),
   }),
-  handler: async (ctx, { assignmentId, email }) => {
+  handler: async (
+    ctx,
+    { assignmentId, email },
+  ): Promise<{
+    studentAssignmentId?: Id<"studentAssignments">;
+    workspaceId?: Id<"workspaces">;
+    documentId?: Id<"documents">;
+    invitationId?: Id<"organizationInvitations">;
+    created: boolean;
+  }> => {
     const assignment = await ctx.db.get(assignmentId);
     if (assignment === null) throw new Error("Assignment not found");
     const { userId: callerId, membership } = await requireOrgRole(
@@ -278,15 +295,56 @@ export const addStudent = mutation({
       .query("users")
       .withIndex("email", (q) => q.eq("email", normalized))
       .first();
-    if (student === null) {
-      throw new Error(
-        "ERR_NO_ACCOUNT: No account with that email. They need to sign up first.",
+    if (
+      student !== null &&
+      (await getOrgMembership(ctx, assignment.organizationId, student._id)) !==
+        null
+    ) {
+      return await enrollStudent(ctx, assignment, student._id, callerId);
+    }
+    // Review fix P0 #4: check template access now so a broken
+    // template fails for the faculty, not later for the student.
+    if (assignment.templateDocumentId !== undefined) {
+      await assertTemplateAccess(
+        ctx,
+        assignment.templateDocumentId,
+        callerId,
       );
     }
+    const invitationId = await upsertOrgInvitation(ctx, {
+      organizationId: assignment.organizationId,
+      email: normalized,
+      role: "student",
+      assignmentId,
+      invitedBy: callerId,
+    });
+    return { invitationId, created: false };
+  },
+});
+
+/**
+ * Provision `studentId`'s submission workspace + cloned template doc
+ * for `assignment`. Idempotent per (assignment, student). Callers
+ * must already have the student's consent — i.e. the student is an
+ * org member (addStudent) or just accepted an invitation
+ * (organizations.acceptInvitation).
+ */
+export async function enrollStudent(
+  ctx: MutationCtx,
+  assignment: Doc<"assignments">,
+  studentId: Id<"users">,
+  callerId: Id<"users">,
+): Promise<{
+  studentAssignmentId: Id<"studentAssignments">;
+  workspaceId: Id<"workspaces">;
+  documentId?: Id<"documents">;
+  created: boolean;
+}> {
+    const assignmentId = assignment._id;
     const existing = await ctx.db
       .query("studentAssignments")
       .withIndex("by_assignment_and_student", (q) =>
-        q.eq("assignmentId", assignmentId).eq("studentUserId", student._id),
+        q.eq("assignmentId", assignmentId).eq("studentUserId", studentId),
       )
       .unique();
     if (existing !== null) {
@@ -297,9 +355,9 @@ export const addStudent = mutation({
         created: false,
       };
     }
-    // Review fix P0 #4: re-check template access at addStudent-time.
+    // Review fix P0 #4: re-check template access at enrollment time.
     // The faculty could have been removed from the template's
-    // workspace between create + addStudent.
+    // workspace between create + enrollment.
     if (assignment.templateDocumentId !== undefined) {
       await assertTemplateAccess(
         ctx,
@@ -307,24 +365,8 @@ export const addStudent = mutation({
         callerId,
       );
     }
-    const orgMembership = await getOrgMembership(
-      ctx,
-      assignment.organizationId,
-      student._id,
-    );
-    if (orgMembership === null) {
-      await ctx.db.insert("organizationMembers", {
-        organizationId: assignment.organizationId,
-        userId: student._id,
-        role: "student",
-        invitedBy: callerId,
-      });
-      if (org !== null) {
-        await ctx.db.patch(assignment.organizationId, {
-          memberCount: (org.memberCount ?? 0) + 1,
-        });
-      }
-    }
+    const student = await ctx.db.get(studentId);
+    if (student === null) throw new Error("Student not found");
     // Provision the child workspace + clone the template.
     const workspaceName = truncate(
       `${assignment.title} — ${student.name ?? student.email ?? "Student"}`,
@@ -404,8 +446,7 @@ export const addStudent = mutation({
       documentId,
       created: true,
     };
-  },
-});
+}
 
 export const removeStudent = mutation({
   args: { studentAssignmentId: v.id("studentAssignments") },
@@ -526,6 +567,12 @@ export const deleteAssignment = mutation({
       );
     }
     for (const link of links) await ctx.db.delete(link._id);
+    // Pending enrollment invites would otherwise dangle.
+    const invites = await ctx.db
+      .query("organizationInvitations")
+      .withIndex("by_assignment", (q) => q.eq("assignmentId", assignmentId))
+      .take(500);
+    for (const inv of invites) await ctx.db.delete(inv._id);
     await ctx.db.delete(assignmentId);
     return null;
   },

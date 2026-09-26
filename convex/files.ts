@@ -6,12 +6,17 @@ import {
   mutation,
   query,
   internalMutation,
+  internalQuery,
   type QueryCtx,
   type MutationCtx,
 } from "./_generated/server";
 import { requireFileStorageQuota } from "./billing/resourceQuota";
 import { rateLimiter } from "./rateLimiter";
-import { getMembership, roleAtLeast } from "./workspaces";
+import { deleteSourceWithEvidence } from "./researchSources";
+import {
+  requireWorkspaceRole,
+  resolveEffectiveWorkspaceRole,
+} from "./workspaces";
 
 /**
  * File uploads. Convex file storage holds the actual bytes; this
@@ -26,8 +31,9 @@ import { getMembership, roleAtLeast } from "./workspaces";
  *
  * Server-side we validate:
  *   - workspace editor+ (viewers can't upload)
+ *   - the storageId isn't already referenced by another row
  *   - contentType in ALLOWED_TYPES
- *   - size <= MAX_FILE_SIZE_BYTES
+ *   - size <= MAX_FILE_SIZE_BYTES (read from `_storage`, not args)
  */
 
 // PDFs + DOCXs only for MVP. Add more types (Markdown, plain text,
@@ -58,19 +64,25 @@ const fileShape = v.object({
   updatedAt: v.number(),
 });
 
-async function requireWorkspace(
+/**
+ * True if any app row (files, editorImages) points at this blob.
+ * Upload-registration paths use it so a caller can't adopt — or get
+ * us to delete — a blob that already belongs to someone else.
+ */
+export async function isStorageReferenced(
   ctx: QueryCtx | MutationCtx,
-  workspaceId: Id<"workspaces">,
-  minimum: "viewer" | "editor" | "admin",
-): Promise<Id<"users">> {
-  const userId = await getAuthUserId(ctx);
-  if (userId === null) throw new Error("Not authenticated");
-  const membership = await getMembership(ctx, workspaceId, userId);
-  if (membership === null) throw new Error("Not authorized");
-  if (!roleAtLeast(membership.role, minimum)) {
-    throw new Error(`Requires ${minimum} role`);
-  }
-  return userId;
+  storageId: Id<"_storage">,
+): Promise<boolean> {
+  const file = await ctx.db
+    .query("files")
+    .withIndex("by_storage", (q) => q.eq("storageId", storageId))
+    .first();
+  if (file !== null) return true;
+  const image = await ctx.db
+    .query("editorImages")
+    .withIndex("by_storage", (q) => q.eq("storageId", storageId))
+    .first();
+  return image !== null;
 }
 
 // ─── Upload URL generation ──────────────────────────────────────────
@@ -84,7 +96,7 @@ export const generateUploadUrl = mutation({
   args: { workspaceId: v.id("workspaces") },
   returns: v.string(),
   handler: async (ctx, { workspaceId }) => {
-    await requireWorkspace(ctx, workspaceId, "editor");
+    await requireWorkspaceRole(ctx, workspaceId, "editor");
     return await ctx.storage.generateUploadUrl();
   },
 });
@@ -96,35 +108,52 @@ export const saveUpload = mutation({
     workspaceId: v.id("workspaces"),
     storageId: v.id("_storage"),
     name: v.string(),
+    // Client-declared; `contentType` is only a fallback when the upload
+    // carried no Content-Type, `size` is ignored (`_storage.size` wins).
     contentType: v.string(),
     size: v.number(),
   },
   returns: v.id("files"),
   handler: async (ctx, args) => {
-    const userId = await requireWorkspace(ctx, args.workspaceId, "editor");
+    const { userId } = await requireWorkspaceRole(
+      ctx,
+      args.workspaceId,
+      "editor",
+    );
     // Per-user upload rate limit — token bucket sized so a normal
     // dropzone-of-5 works but a runaway loop can't burn Node action
     // budget with 200 concurrent extractions.
     await rateLimiter.limit(ctx, "fileUpload", { key: userId, throws: true });
-    if (!ALLOWED_TYPES.has(args.contentType)) {
-      // Best-effort: try to reclaim the storage blob so a bad upload
+    const meta = await ctx.db.system.get(args.storageId);
+    if (meta === null) throw new Error("Uploaded file is missing.");
+    // A blob another row already owns can't be adopted — and must never
+    // reach the delete-on-reject paths below.
+    if (await isStorageReferenced(ctx, args.storageId)) {
+      throw new Error("This upload is already registered.");
+    }
+    // Storage-recorded type wins; the extractor's magic-byte sniff is
+    // the final gate either way.
+    const contentType = meta.contentType ?? args.contentType;
+    const size = meta.size;
+    if (!ALLOWED_TYPES.has(contentType)) {
+      // Best-effort: reclaim the (unreferenced) blob so a bad upload
       // doesn't leak a byte we'll never reference.
       await ctx.storage.delete(args.storageId).catch(() => {
         /* best effort */
       });
       throw new Error(
-        `Unsupported file type: ${args.contentType}. Only PDF and DOCX are allowed.`,
+        `Unsupported file type: ${contentType}. Only PDF and DOCX are allowed.`,
       );
     }
-    if (args.size > MAX_FILE_SIZE_BYTES) {
+    if (size > MAX_FILE_SIZE_BYTES) {
       await ctx.storage.delete(args.storageId).catch(() => {});
       throw new Error(
-        `File too large: ${args.size} bytes (limit: ${MAX_FILE_SIZE_BYTES} bytes).`,
+        `File too large: ${size} bytes (limit: ${MAX_FILE_SIZE_BYTES} bytes).`,
       );
     }
     // Plan-scoped storage cap (sum of file sizes vs plan.maxFileStorageMb).
     try {
-      await requireFileStorageQuota(ctx, userId, args.size);
+      await requireFileStorageQuota(ctx, userId, size);
     } catch (err) {
       await ctx.storage.delete(args.storageId).catch(() => {});
       throw err;
@@ -135,8 +164,8 @@ export const saveUpload = mutation({
       userId,
       storageId: args.storageId,
       name,
-      contentType: args.contentType,
-      size: args.size,
+      contentType,
+      size,
       processingStatus: "pending",
       updatedAt: Date.now(),
     });
@@ -158,7 +187,7 @@ export const listForWorkspace = query({
   args: { workspaceId: v.id("workspaces") },
   returns: v.array(fileShape),
   handler: async (ctx, { workspaceId }) => {
-    await requireWorkspace(ctx, workspaceId, "viewer");
+    await requireWorkspaceRole(ctx, workspaceId, "viewer");
     const rows = await ctx.db
       .query("files")
       .withIndex("by_workspace_and_updated", (q) =>
@@ -201,8 +230,12 @@ async function loadOwnedForRead(
   if (userId === null) return null;
   const file = await ctx.db.get(fileId);
   if (file === null) return null;
-  const membership = await getMembership(ctx, file.workspaceId, userId);
-  if (membership === null) return null;
+  const effective = await resolveEffectiveWorkspaceRole(
+    ctx,
+    file.workspaceId,
+    userId,
+  );
+  if (effective === null) return null;
   return file;
 }
 
@@ -218,23 +251,12 @@ export const retryProcessing = mutation({
   handler: async (ctx, { fileId }) => {
     const file = await ctx.db.get(fileId);
     if (file === null) throw new Error("File not found");
-    await requireWorkspace(ctx, file.workspaceId, "editor");
+    await requireWorkspaceRole(ctx, file.workspaceId, "editor");
     if (file.processingStatus === "processing") {
       throw new Error(
         "Already processing. Wait for the current run to finish before retrying.",
       );
     }
-    // Clean up anything the previous attempt might have left behind.
-    const chunks = await ctx.db
-      .query("fileChunks")
-      .withIndex("by_file_and_chunk", (q) => q.eq("fileId", file._id))
-      .collect();
-    for (const c of chunks) await ctx.db.delete(c._id);
-    const sources = await ctx.db
-      .query("researchSources")
-      .withIndex("by_file", (q) => q.eq("fileId", file._id))
-      .collect();
-    for (const s of sources) await ctx.db.delete(s._id);
     await ctx.db.patch(file._id, {
       processingStatus: "pending",
       errorMessage: undefined,
@@ -242,11 +264,9 @@ export const retryProcessing = mutation({
       sourceCount: undefined,
       updatedAt: Date.now(),
     });
-    await ctx.scheduler.runAfter(
-      0,
-      internal.ai.fileProcess.processFileById,
-      { fileId },
-    );
+    // Clean up anything the previous attempt left behind; extraction
+    // is scheduled only once that cleanup has fully finished.
+    await cleanupThen(ctx, file._id, true);
     return null;
   },
 });
@@ -267,26 +287,72 @@ export const remove = mutation({
   handler: async (ctx, { fileId }) => {
     const file = await ctx.db.get(fileId);
     if (file === null) throw new Error("File not found");
-    await requireWorkspace(ctx, file.workspaceId, "editor");
-    // Chunks first (the biggest table), then metadata rows, then the
-    // file row itself. All deletes go through the same mutation so
-    // they commit atomically.
-    const chunks = await ctx.db
-      .query("fileChunks")
-      .withIndex("by_file_and_chunk", (q) => q.eq("fileId", file._id))
-      .collect();
-    for (const c of chunks) await ctx.db.delete(c._id);
-    const sources = await ctx.db
-      .query("researchSources")
-      .withIndex("by_file", (q) => q.eq("fileId", file._id))
-      .collect();
-    for (const s of sources) await ctx.db.delete(s._id);
+    await requireWorkspaceRole(ctx, file.workspaceId, "editor");
     await ctx.db.delete(file._id);
-    // Storage blob comes last — the DB rows are the source of truth,
-    // and a lingering blob will be swept by a future cleanup pass.
-    await ctx.storage.delete(file.storageId).catch(() => {
-      /* best-effort; blob may already be gone */
+    // Derived rows (chunks, sources + their claimEvidence): one bounded
+    // batch inline, the rest via a scheduled continuation.
+    await cleanupThen(ctx, file._id, false);
+    // Only delete the blob this row owned, and only if no other row
+    // still points at it (legacy rows could share a storageId).
+    if (!(await isStorageReferenced(ctx, file.storageId))) {
+      await ctx.storage.delete(file.storageId).catch(() => {
+        /* best-effort; blob may already be gone */
+      });
+    }
+    return null;
+  },
+});
+
+const CASCADE_BATCH = 500;
+
+/** Delete one bounded batch of a file's derived rows; true once none remain. */
+async function deleteDerivedRows(
+  ctx: MutationCtx,
+  fileId: Id<"files">,
+): Promise<boolean> {
+  const chunks = await ctx.db
+    .query("fileChunks")
+    .withIndex("by_file_and_chunk", (q) => q.eq("fileId", fileId))
+    .take(CASCADE_BATCH);
+  for (const c of chunks) await ctx.db.delete(c._id);
+  if (chunks.length === CASCADE_BATCH) return false;
+  const sources = await ctx.db
+    .query("researchSources")
+    .withIndex("by_file", (q) => q.eq("fileId", fileId))
+    .take(10);
+  for (const s of sources) {
+    if (!(await deleteSourceWithEvidence(ctx, s._id))) return false;
+  }
+  return sources.length < 10;
+}
+
+/** Run a cleanup batch; reschedule until done, then optionally reprocess. */
+async function cleanupThen(
+  ctx: MutationCtx,
+  fileId: Id<"files">,
+  reprocess: boolean,
+): Promise<void> {
+  if (!(await deleteDerivedRows(ctx, fileId))) {
+    await ctx.scheduler.runAfter(0, internal.files.cleanupDerivedRows, {
+      fileId,
+      reprocess,
     });
+    return;
+  }
+  if (reprocess) {
+    await ctx.scheduler.runAfter(
+      0,
+      internal.ai.fileProcess.processFileById,
+      { fileId },
+    );
+  }
+}
+
+export const cleanupDerivedRows = internalMutation({
+  args: { fileId: v.id("files"), reprocess: v.boolean() },
+  returns: v.null(),
+  handler: async (ctx, { fileId, reprocess }) => {
+    await cleanupThen(ctx, fileId, reprocess);
     return null;
   },
 });
@@ -347,7 +413,7 @@ export const markFailed = internalMutation({
  * (not throws) so the extraction action can fail cleanly if the
  * blob disappeared mid-pipeline.
  */
-export const getFileForProcessing = internalMutation({
+export const getFileForProcessing = internalQuery({
   args: { fileId: v.id("files") },
   returns: v.union(
     v.null(),

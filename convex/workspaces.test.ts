@@ -1,6 +1,6 @@
 /// <reference types="vite/client" />
 import { convexTest } from "convex-test";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import rateLimiterSchema from "../node_modules/@convex-dev/rate-limiter/src/component/schema";
 import { api } from "./_generated/api";
 import schema from "./schema";
@@ -230,7 +230,7 @@ describe("workspaces — RBAC on documents", () => {
     ).rejects.toThrow(/editor role/);
   });
 
-  test("inviteByEmail adds membership; second call updates the role", async () => {
+  test("inviteByEmail only invites; membership needs the invitee's accept", async () => {
     const t = setupTest();
     const alice = await t.run(async (ctx) =>
       ctx.db.insert("users", { email: "alice-invite@example.com" }),
@@ -239,16 +239,24 @@ describe("workspaces — RBAC on documents", () => {
       ctx.db.insert("users", { email: "bob-invite@example.com" }),
     );
     const asAlice = t.withIdentity({ subject: alice, issuer: "test" });
+    const asBob = t.withIdentity({ subject: bob, issuer: "test" });
     const wsId = await asAlice.mutation(api.workspaces.createWorkspace, {
       name: "Squad",
     });
-    // First invite: inserts.
+    // First invite: pending invitation, no membership yet.
     const first = await asAlice.mutation(api.workspaces.inviteByEmail, {
       workspaceId: wsId,
       email: "bob-invite@example.com",
       role: "editor",
     });
     expect(first.updated).toBe(false);
+    expect(first.invitationId).toBeDefined();
+    expect(first.membershipId).toBeUndefined();
+    expect(await asBob.query(api.workspaces.listMine, {})).toHaveLength(0);
+    // Bob accepts through the existing invitations flow.
+    await asBob.mutation(api.workspaceInvitations.accept, {
+      invitationId: first.invitationId!,
+    });
     // Second invite (same person, different role): patches, doesn't
     // duplicate the row.
     const second = await asAlice.mutation(api.workspaces.inviteByEmail, {
@@ -257,7 +265,6 @@ describe("workspaces — RBAC on documents", () => {
       role: "admin",
     });
     expect(second.updated).toBe(true);
-    expect(second.membershipId).toBe(first.membershipId);
     // Only one membership row for Bob.
     const bobMemberships = await t.run(async (ctx) =>
       ctx.db
@@ -266,6 +273,7 @@ describe("workspaces — RBAC on documents", () => {
         .collect(),
     );
     expect(bobMemberships).toHaveLength(1);
+    expect(bobMemberships[0]._id).toBe(second.membershipId);
     expect(bobMemberships[0].role).toBe("admin");
   });
 
@@ -281,11 +289,15 @@ describe("workspaces — RBAC on documents", () => {
     const wsId = await asAlice.mutation(api.workspaces.createWorkspace, {
       name: "Crew",
     });
-    await asAlice.mutation(api.workspaces.inviteByEmail, {
-      workspaceId: wsId,
-      email: "bob-remove@example.com",
-      role: "editor",
-    });
+    const { invitationId } = await asAlice.mutation(
+      api.workspaces.inviteByEmail,
+      { workspaceId: wsId, email: "bob-remove@example.com", role: "editor" },
+    );
+    await t
+      .withIdentity({ subject: bob, issuer: "test" })
+      .mutation(api.workspaceInvitations.accept, {
+        invitationId: invitationId!,
+      });
     await asAlice.mutation(api.workspaces.removeMember, {
       workspaceId: wsId,
       userId: bob,
@@ -347,6 +359,92 @@ describe("workspaces — RBAC on documents", () => {
         workspaceId: personalId,
       }),
     ).rejects.toThrow(/personal/i);
+  });
+
+  test("deleteWorkspace sweeps >1 batch of children via scheduled continuations", async () => {
+    vi.useFakeTimers();
+    try {
+      const t = setupTest();
+      const alice = await t.run(async (ctx) =>
+        ctx.db.insert("users", { email: "alice-bigdel@example.com" }),
+      );
+      const asAlice = t.withIdentity({ subject: alice, issuer: "test" });
+      const wsId = await asAlice.mutation(api.workspaces.createWorkspace, {
+        name: "Big",
+      });
+      // 150 docs x 2 versions + a project with sections: well past one
+      // CASCADE_BATCH, so the tail must run in scheduled batches.
+      const projectId = await t.run(async (ctx) => {
+        for (let i = 0; i < 150; i++) {
+          const documentId = await ctx.db.insert("documents", {
+            userId: alice,
+            workspaceId: wsId,
+            title: `d${i}`,
+            contentJson: "{}",
+            updatedAt: i,
+          });
+          for (let j = 0; j < 2; j++) {
+            await ctx.db.insert("versions", {
+              documentId,
+              userId: alice,
+              title: "v",
+              contentJson: "{}",
+              source: "manual",
+            });
+          }
+        }
+        const projectId = await ctx.db.insert("academicProjects", {
+          workspaceId: wsId,
+          userId: alice,
+          title: "P",
+          status: "draft",
+          updatedAt: 0,
+        });
+        for (let i = 0; i < 5; i++) {
+          await ctx.db.insert("outlineSections", {
+            projectId,
+            workspaceId: wsId,
+            order: i,
+            title: "s",
+            status: "outline",
+            updatedAt: 0,
+          });
+        }
+        return projectId;
+      });
+      await asAlice.mutation(api.workspaces.deleteWorkspace, {
+        workspaceId: wsId,
+      });
+      // Workspace row + access are gone immediately.
+      expect(await t.run(async (ctx) => ctx.db.get(wsId))).toBeNull();
+      expect(
+        (await asAlice.query(api.workspaces.listMine, {})).some(
+          (w) => w._id === wsId,
+        ),
+      ).toBe(false);
+      await t.finishAllScheduledFunctions(vi.runAllTimers);
+      const counts = await t.run(async (ctx) => ({
+        docs: (await ctx.db.query("documents").collect()).length,
+        versions: (await ctx.db.query("versions").collect()).length,
+        sections: (await ctx.db.query("outlineSections").collect()).length,
+        project: await ctx.db.get(projectId),
+        members: (
+          await ctx.db
+            .query("workspaceMembers")
+            .withIndex("by_workspace", (q) => q.eq("workspaceId", wsId))
+            .collect()
+        ).length,
+      }));
+      expect(counts).toEqual({
+        docs: 0,
+        versions: 0,
+        sections: 0,
+        project: null,
+        members: 0,
+      });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   test("versions.list requires membership; restore requires editor", async () => {

@@ -8,7 +8,11 @@ import {
   type QueryCtx,
 } from "./_generated/server";
 import { assertSeatAvailable } from "./workspaceBilling";
-import { getMembership, requireWorkspaceRole } from "./workspaces";
+import {
+  getMembership,
+  requireWorkspaceRole,
+  upsertWorkspaceInvitation,
+} from "./workspaces";
 
 /**
  * Workspace invitations. Admins invite people by email; the
@@ -52,8 +56,6 @@ const invitationShape = v.object({
   expiresAt: v.number(),
 });
 
-const DEFAULT_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
-
 // ─── Admin: send an invitation ────────────────────────────────────
 
 export const invite = mutation({
@@ -87,29 +89,11 @@ export const invite = mutation({
     }
     // Upsert on (workspaceId, email) — re-inviting bumps role +
     // expiry rather than stacking duplicate rows.
-    const prior = await ctx.db
-      .query("workspaceInvitations")
-      .withIndex("by_workspace_and_email", (q) =>
-        q.eq("workspaceId", workspaceId).eq("email", normalizedEmail),
-      )
-      .unique();
-    const now = Date.now();
-    if (prior !== null) {
-      await ctx.db.patch(prior._id, {
-        role,
-        invitedBy: userId,
-        createdAt: now,
-        expiresAt: now + DEFAULT_TTL_MS,
-      });
-      return prior._id;
-    }
-    return await ctx.db.insert("workspaceInvitations", {
+    return await upsertWorkspaceInvitation(ctx, {
       workspaceId,
       email: normalizedEmail,
       role,
       invitedBy: userId,
-      createdAt: now,
-      expiresAt: now + DEFAULT_TTL_MS,
     });
   },
 });
@@ -240,10 +224,10 @@ export const decline = mutation({
 // ─── Internal: nightly sweep of expired invitations ───────────────
 
 /**
- * Deletes invitation rows whose `expiresAt` is in the past. Runs
- * from `convex/crons.ts` daily. Bounded per-call so a runaway
- * backlog can't trip function limits — the cron will chew through
- * the rest tomorrow.
+ * Deletes workspace AND organization invitation rows whose
+ * `expiresAt` is in the past. Runs from `convex/crons.ts` daily.
+ * Bounded per-call so a runaway backlog can't trip function limits —
+ * the cron will chew through the rest tomorrow.
  */
 export const sweepExpired = internalMutation({
   args: {},
@@ -255,24 +239,12 @@ export const sweepExpired = internalMutation({
       .withIndex("by_expiresAt", (q) => q.lt("expiresAt", now))
       .take(500);
     for (const r of rows) await ctx.db.delete(r._id);
-    return rows.length;
-  },
-});
-
-// ─── Internal: cascade-delete when a workspace is torn down ───────
-
-/** Called from `workspaces.deleteWorkspace` to keep listMine /
- *  listForWorkspace from serving invites into a dead workspace. */
-export const deleteForWorkspace = internalMutation({
-  args: { workspaceId: v.id("workspaces") },
-  returns: v.number(),
-  handler: async (ctx, { workspaceId }) => {
-    const rows = await ctx.db
-      .query("workspaceInvitations")
-      .withIndex("by_workspace", (q) => q.eq("workspaceId", workspaceId))
+    const orgRows = await ctx.db
+      .query("organizationInvitations")
+      .withIndex("by_expiresAt", (q) => q.lt("expiresAt", now))
       .take(500);
-    for (const r of rows) await ctx.db.delete(r._id);
-    return rows.length;
+    for (const r of orgRows) await ctx.db.delete(r._id);
+    return rows.length + orgRows.length;
   },
 });
 

@@ -1,8 +1,6 @@
-import { getAuthUserId } from "@convex-dev/auth/server";
 import { v } from "convex/values";
 import { mutation, query } from "./_generated/server";
 import { requireProjectAccess } from "./academicProjects";
-import { getMembership } from "./workspaces";
 
 /**
  * Public read + delete surface for project reviews. Reviews are
@@ -30,16 +28,7 @@ export const listForProject = query({
   args: { projectId: v.id("academicProjects") },
   returns: v.array(reviewShape),
   handler: async (ctx, { projectId }) => {
-    const project = await ctx.db.get(projectId);
-    if (project === null) throw new Error("Project not found");
-    const userId = await getAuthUserId(ctx);
-    if (userId === null) throw new Error("Not authenticated");
-    const membership = await getMembership(
-      ctx,
-      project.workspaceId,
-      userId,
-    );
-    if (membership === null) throw new Error("Not authorized");
+    await requireProjectAccess(ctx, projectId, "viewer");
     const rows = await ctx.db
       .query("projectReviews")
       .withIndex("by_project", (q) => q.eq("projectId", projectId))

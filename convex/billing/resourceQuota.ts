@@ -18,7 +18,30 @@ import type { MutationCtx, QueryCtx } from "../_generated/server";
 
 const FREE_PLAN_KEY = "free";
 
-async function loadPlanKey(
+/**
+ * The plan a subscription row actually entitles its holder to. A paid
+ * `planKey` only counts while SNAP says the subscription is `active` or
+ * `trialing`; incomplete / past_due / canceled rows fall back to free
+ * (there is no grace-period concept in billing yet). Rows with no SNAP
+ * subscription attached and no status are manual grants (admin
+ * `setUserPlan`) and are honoured as-is. Works for both
+ * `userSubscriptions` and `workspaceSubscriptions` rows.
+ */
+export function effectivePlanKey(
+  sub: Pick<
+    Doc<"userSubscriptions">,
+    "planKey" | "status" | "snapSubscriptionId"
+  > | null,
+): string {
+  if (sub === null) return FREE_PLAN_KEY;
+  if (sub.status === "active" || sub.status === "trialing") return sub.planKey;
+  if (sub.status === undefined && sub.snapSubscriptionId === undefined) {
+    return sub.planKey;
+  }
+  return FREE_PLAN_KEY;
+}
+
+export async function loadEffectivePlanKey(
   ctx: QueryCtx | MutationCtx,
   userId: Id<"users">,
 ): Promise<string> {
@@ -26,7 +49,7 @@ async function loadPlanKey(
     .query("userSubscriptions")
     .withIndex("by_user", (q) => q.eq("userId", userId))
     .unique();
-  return sub?.planKey ?? FREE_PLAN_KEY;
+  return effectivePlanKey(sub);
 }
 
 async function loadPlan(
@@ -43,7 +66,7 @@ async function loadPlanForUser(
   ctx: QueryCtx | MutationCtx,
   userId: Id<"users">,
 ): Promise<Doc<"plans"> | null> {
-  const key = await loadPlanKey(ctx, userId);
+  const key = await loadEffectivePlanKey(ctx, userId);
   const primary = await loadPlan(ctx, key);
   if (primary !== null) return primary;
   if (key !== FREE_PLAN_KEY) return await loadPlan(ctx, FREE_PLAN_KEY);
@@ -61,10 +84,11 @@ export async function requireDocumentQuota(
 ): Promise<void> {
   const plan = await loadPlanForUser(ctx, userId);
   if (plan === null || plan.maxDocuments === undefined) return;
+  // Reading at most `maxDocuments` rows is enough to know the cap is hit.
   const owned = await ctx.db
     .query("documents")
     .withIndex("by_user", (q) => q.eq("userId", userId))
-    .collect();
+    .take(plan.maxDocuments);
   if (owned.length >= plan.maxDocuments) {
     throw new Error(
       `Document limit reached (${plan.maxDocuments} on ${plan.displayName}). Upgrade to add more.`,
@@ -86,11 +110,16 @@ export async function requireFileStorageQuota(
   const plan = await loadPlanForUser(ctx, userId);
   if (plan === null || plan.maxFileStorageMb === undefined) return;
   const capBytes = plan.maxFileStorageMb * 1024 * 1024;
-  const rows = await ctx.db
+  // ponytail: stops as soon as the cap is crossed, but an under-cap user
+  // with many tiny files still reads them all. Upgrade path: a per-user
+  // storedBytes counter maintained by files.ts insert/delete.
+  let used = 0;
+  for await (const r of ctx.db
     .query("files")
-    .withIndex("by_user", (q) => q.eq("userId", userId))
-    .collect();
-  const used = rows.reduce((sum, r) => sum + r.size, 0);
+    .withIndex("by_user", (q) => q.eq("userId", userId))) {
+    used += r.size;
+    if (used + incomingBytes > capBytes) break;
+  }
   if (used + incomingBytes > capBytes) {
     const usedMb = Math.round(used / (1024 * 1024));
     throw new Error(
@@ -101,9 +130,10 @@ export async function requireFileStorageQuota(
 
 /**
  * Throw when the caller has already hit their monthly research-query
- * cap. "Research query" = an aiRequests row whose feature starts with
- * "research-" (from ai/research.ts). Counted inside the current UTC
- * month, matching the AI-quota reset boundary.
+ * cap. "Research query" = an aiRequests row with feature
+ * "research-search" (the marker ai/log.ts:checkResearchLimit inserts).
+ * Counted inside the current UTC month, matching the AI-quota reset
+ * boundary. Reads at most `monthlyResearchQueries` rows.
  */
 export async function requireResearchQuota(
   ctx: MutationCtx,
@@ -112,13 +142,15 @@ export async function requireResearchQuota(
   const plan = await loadPlanForUser(ctx, userId);
   if (plan === null || plan.monthlyResearchQueries === undefined) return;
   const boundary = startOfMonthUnixMs(new Date());
-  const rows = await ctx.db
+  const monthly = await ctx.db
     .query("aiRequests")
-    .withIndex("by_user", (q) => q.eq("userId", userId))
-    .collect();
-  const monthly = rows.filter(
-    (r) => r.feature.startsWith("research-") && r._creationTime >= boundary,
-  );
+    .withIndex("by_user_and_feature", (q) =>
+      q
+        .eq("userId", userId)
+        .eq("feature", "research-search")
+        .gte("_creationTime", boundary),
+    )
+    .take(plan.monthlyResearchQueries);
   if (monthly.length >= plan.monthlyResearchQueries) {
     throw new Error(
       `Monthly research search limit reached (${plan.monthlyResearchQueries} on ${plan.displayName}). Resets on the 1st.`,

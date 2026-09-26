@@ -1,7 +1,11 @@
 import { v } from "convex/values";
 import type { Doc } from "./_generated/dataModel";
 import { internalMutation, internalQuery } from "./_generated/server";
-import { getMembership } from "./workspaces";
+import {
+  deleteProjectChildren,
+  MAX_SECTIONS_PER_PROJECT,
+} from "./academicProjects";
+import { resolveEffectiveWorkspaceRole } from "./workspaces";
 
 /**
  * Default-runtime internal helpers used by ai/projectActions.ts
@@ -70,8 +74,12 @@ export const getForAi = internalQuery({
   handler: async (ctx, { projectId, userId }) => {
     const project = await ctx.db.get(projectId);
     if (project === null) return null;
-    const membership = await getMembership(ctx, project.workspaceId, userId);
-    if (membership === null) return null;
+    const effective = await resolveEffectiveWorkspaceRole(
+      ctx,
+      project.workspaceId,
+      userId,
+    );
+    if (effective === null) return null;
     return pickProjectForAi(project);
   },
 });
@@ -104,14 +112,18 @@ export const getSectionForAi = internalQuery({
     if (section === null) return null;
     const project = await ctx.db.get(section.projectId);
     if (project === null) return null;
-    const membership = await getMembership(ctx, project.workspaceId, userId);
-    if (membership === null) return null;
+    const effective = await resolveEffectiveWorkspaceRole(
+      ctx,
+      project.workspaceId,
+      userId,
+    );
+    if (effective === null) return null;
     const priorSections = await ctx.db
       .query("outlineSections")
       .withIndex("by_project_and_order", (q) =>
         q.eq("projectId", project._id),
       )
-      .collect();
+      .take(MAX_SECTIONS_PER_PROJECT);
     return {
       project: pickProjectForAi(project),
       section: {
@@ -154,8 +166,12 @@ export const getEvidenceBundle = internalQuery({
   handler: async (ctx, { projectId, sourceId, sectionId, userId }) => {
     const project = await ctx.db.get(projectId);
     if (project === null) return null;
-    const membership = await getMembership(ctx, project.workspaceId, userId);
-    if (membership === null) return null;
+    const effective = await resolveEffectiveWorkspaceRole(
+      ctx,
+      project.workspaceId,
+      userId,
+    );
+    if (effective === null) return null;
     const source = await ctx.db.get(sourceId);
     if (source === null || source.workspaceId !== project.workspaceId) {
       return null;
@@ -198,14 +214,18 @@ export const getReviewBundle = internalQuery({
   handler: async (ctx, { projectId, userId }) => {
     const project = await ctx.db.get(projectId);
     if (project === null) return null;
-    const membership = await getMembership(ctx, project.workspaceId, userId);
-    if (membership === null) return null;
+    const effective = await resolveEffectiveWorkspaceRole(
+      ctx,
+      project.workspaceId,
+      userId,
+    );
+    if (effective === null) return null;
     const sections = await ctx.db
       .query("outlineSections")
       .withIndex("by_project_and_order", (q) =>
         q.eq("projectId", projectId),
       )
-      .collect();
+      .take(MAX_SECTIONS_PER_PROJECT);
     const sources = await ctx.db
       .query("researchSources")
       .withIndex("by_workspace", (q) =>
@@ -224,6 +244,16 @@ export const getReviewBundle = internalQuery({
 });
 
 // ─── Mutations ──────────────────────────────────────────────────────
+
+/** Continuation for `academicProjects.remove`'s child-row cascade. */
+export const deleteProjectChildrenBatch = internalMutation({
+  args: { projectId: v.id("academicProjects") },
+  returns: v.null(),
+  handler: async (ctx, { projectId }) => {
+    await deleteProjectChildren(ctx, projectId);
+    return null;
+  },
+});
 
 /** Persist an AI-generated section draft. */
 export const setSectionDraft = internalMutation({

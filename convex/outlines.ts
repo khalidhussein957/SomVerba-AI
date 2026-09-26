@@ -8,8 +8,14 @@ import {
   type QueryCtx,
   type MutationCtx,
 } from "./_generated/server";
-import { requireProjectAccess } from "./academicProjects";
-import { getMembership } from "./workspaces";
+import {
+  MAX_SECTIONS_PER_PROJECT,
+  requireProjectAccess,
+} from "./academicProjects";
+import {
+  requireWorkspaceRoleFor,
+  resolveEffectiveWorkspaceRole,
+} from "./workspaces";
 
 /**
  * Outline management for academic projects. Each project has an
@@ -56,16 +62,16 @@ export const list = query({
     if (project === null) return [];
     const userId = await getAuthUserId(ctx);
     if (userId === null) return [];
-    const membership = await getMembership(
+    const effective = await resolveEffectiveWorkspaceRole(
       ctx,
       project.workspaceId,
       userId,
     );
-    if (membership === null) return [];
+    if (effective === null) return [];
     const rows = await ctx.db
       .query("outlineSections")
       .withIndex("by_project_and_order", (q) => q.eq("projectId", projectId))
-      .collect();
+      .take(MAX_SECTIONS_PER_PROJECT);
     return rows.map(reshape);
   },
 });
@@ -78,12 +84,12 @@ export const get = query({
     if (section === null) return null;
     const userId = await getAuthUserId(ctx);
     if (userId === null) return null;
-    const membership = await getMembership(
+    const effective = await resolveEffectiveWorkspaceRole(
       ctx,
       section.workspaceId,
       userId,
     );
-    if (membership === null) return null;
+    if (effective === null) return null;
     return reshape(section);
   },
 });
@@ -123,6 +129,12 @@ export const create = mutation({
       args.projectId,
       "editor",
     );
+    if (args.parentId !== undefined) {
+      const parent = await ctx.db.get(args.parentId);
+      if (parent === null || parent.projectId !== args.projectId) {
+        throw new Error("Parent section belongs to a different project");
+      }
+    }
     const order = args.order ?? (await nextOrder(ctx, args.projectId));
     return await ctx.db.insert("outlineSections", {
       projectId: args.projectId,
@@ -257,13 +269,12 @@ export const replaceAll = internalMutation({
     if (project === null) throw new Error("Project not found");
     // Defense-in-depth: verify the invoking user still has editor
     // access even though the caller (AI action) already checked.
-    const membership = await getMembership(ctx, project.workspaceId, userId);
-    if (membership === null) throw new Error("Not authorized");
+    await requireWorkspaceRoleFor(ctx, project.workspaceId, userId, "editor");
     // Wipe existing sections + their evidence.
     const existing = await ctx.db
       .query("outlineSections")
       .withIndex("by_project_and_order", (q) => q.eq("projectId", projectId))
-      .collect();
+      .take(MAX_SECTIONS_PER_PROJECT);
     for (const s of existing) {
       const evidence = await ctx.db
         .query("claimEvidence")
@@ -304,10 +315,10 @@ async function nextOrder(
   ctx: QueryCtx | MutationCtx,
   projectId: Id<"academicProjects">,
 ): Promise<number> {
-  const sections = await ctx.db
+  const last = await ctx.db
     .query("outlineSections")
     .withIndex("by_project_and_order", (q) => q.eq("projectId", projectId))
-    .collect();
-  if (sections.length === 0) return 0;
-  return Math.max(...sections.map((s) => s.order)) + 1;
+    .order("desc")
+    .first();
+  return last === null ? 0 : last.order + 1;
 }

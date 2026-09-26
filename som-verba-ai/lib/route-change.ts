@@ -5,7 +5,7 @@
  * replaceState calls (which don't emit an event of their own, so we
  * monkey-patch them once to emit a synthetic `somverba-route` event).
  *
- * Idempotent: mounting from multiple places (floater + adapters)
+ * Idempotent: mounting from multiple places (e.g. the floater)
  * shares one patch instead of stacking wrappers.
  */
 export function onSpaRouteChange(cb: () => void): () => void {

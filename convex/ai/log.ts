@@ -28,10 +28,19 @@ export const logRequest = internalMutation({
     // Estimated cost in micro-USD, computed from per-model pricing
     // in convex/ai/pricing.ts. Optional for backwards compat.
     costMicroUsd: v.optional(v.number()),
+    // Attributes usage to a workspace for team/institutional analytics.
+    // documentId is only used to derive the workspace; it isn't stored.
+    workspaceId: v.optional(v.id("workspaces")),
+    documentId: v.optional(v.id("documents")),
   },
   returns: v.null(),
-  handler: async (ctx, args) => {
-    await ctx.db.insert("aiRequests", args);
+  handler: async (ctx, { documentId, ...args }) => {
+    const workspaceId =
+      args.workspaceId ??
+      (documentId !== undefined
+        ? (await ctx.db.get(documentId))?.workspaceId
+        : undefined);
+    await ctx.db.insert("aiRequests", { ...args, workspaceId });
     return null;
   },
 });

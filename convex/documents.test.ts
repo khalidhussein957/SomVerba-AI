@@ -119,3 +119,62 @@ describe("documents.updateContent + remove", () => {
     expect(doc?.title).toBe("Untitled");
   });
 });
+
+describe("faculty scope (org role composition)", () => {
+  test("faculty A can't read a workspace from faculty B's assignment; B can edit it", async () => {
+    const t = setupTest();
+    const seeded = await t.run(async (ctx) => {
+      const facultyA = await ctx.db.insert("users", { email: "fa@uni.edu" });
+      const facultyB = await ctx.db.insert("users", { email: "fb@uni.edu" });
+      const student = await ctx.db.insert("users", { email: "st@uni.edu" });
+      const organizationId = await ctx.db.insert("organizations", {
+        name: "Uni",
+        createdBy: facultyB,
+      });
+      for (const userId of [facultyA, facultyB]) {
+        await ctx.db.insert("organizationMembers", {
+          organizationId,
+          userId,
+          role: "faculty",
+        });
+      }
+      const workspaceId = await ctx.db.insert("workspaces", {
+        name: "Student WS",
+        ownerUserId: student,
+        personal: false,
+        organizationId,
+      });
+      const assignmentId = await ctx.db.insert("assignments", {
+        organizationId,
+        ownerUserId: facultyB,
+        title: "B's essay",
+        createdAt: Date.now(),
+      });
+      await ctx.db.insert("studentAssignments", {
+        assignmentId,
+        organizationId,
+        studentUserId: student,
+        workspaceId,
+        status: "assigned",
+      });
+      const documentId = await ctx.db.insert("documents", {
+        userId: student,
+        workspaceId,
+        title: "Draft",
+        contentJson: JSON.stringify({ type: "doc", content: [] }),
+        updatedAt: Date.now(),
+      });
+      return { facultyA, facultyB, documentId };
+    });
+    const asA = t.withIdentity({ subject: seeded.facultyA, issuer: "test" });
+    const asB = t.withIdentity({ subject: seeded.facultyB, issuer: "test" });
+
+    expect(await asA.query(api.documents.get, { id: seeded.documentId })).toBeNull();
+    await expect(
+      asA.query(api.versions.list, { documentId: seeded.documentId }),
+    ).rejects.toThrow(/Not authorized/);
+
+    const asOwner = await asB.query(api.documents.get, { id: seeded.documentId });
+    expect(asOwner?.role).toBe("editor");
+  });
+});

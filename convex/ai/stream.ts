@@ -7,6 +7,7 @@ import {
   classifyProviderError,
   friendlyErrorMessage,
 } from "./providerErrors";
+import { MAX_HINT_CHARS, REWRITE_INTENTS } from "./intents";
 import { streamRewrite } from "./providerStreams";
 import { getPrompt, promptIdForRewriteIntent } from "./prompts";
 
@@ -54,34 +55,36 @@ export const rewriteStream = httpAction(async (ctx, request) => {
       ? (body.workspaceId as Id<"workspaces">)
       : undefined;
   const includeResearch = body.includeResearch === true;
-  const validIntents = [
-    "improve",
-    "rewrite",
-    "fix",
-    "shorten",
-    "expand",
-    "tone",
-    "ask",
-    "continue",
-    "outline",
-    "humanize",
-    "simplify",
-    "formalize",
-    "professional",
-    "creative",
-    "introduction",
-    "conclusion",
-    "title",
-    "abstract",
-  ] as const;
   const intent =
     typeof body.intent === "string" &&
-    (validIntents as readonly string[]).includes(body.intent)
-      ? (body.intent as (typeof validIntents)[number])
+    (REWRITE_INTENTS as readonly string[]).includes(body.intent)
+      ? (body.intent as (typeof REWRITE_INTENTS)[number])
       : null;
   if (intent === null) return jsonError(400, "Invalid intent");
   if (text.trim().length === 0)
     return jsonError(400, "Selected text is empty");
+  if (hint !== undefined && hint.length > MAX_HINT_CHARS)
+    return jsonError(400, `Hint too long (${MAX_HINT_CHARS} char cap)`);
+
+  // Build (and authorize) the context preamble BEFORE reserving quota
+  // so an access failure doesn't burn a slot. For `continue`, the
+  // client sends trailing doc text as the prompt, so duplicating it via
+  // the context preamble wastes tokens.
+  let contextPreamble: string;
+  try {
+    contextPreamble = await ctx.runQuery(
+      internal.aiContext.buildPreambleForUser,
+      {
+        userId,
+        documentId,
+        workspaceId,
+        includeResearch,
+        documentContextChars: intent === "continue" ? 0 : undefined,
+      },
+    );
+  } catch {
+    return jsonError(404, "Not found");
+  }
 
   let gate: { model: string; tier: "small" | "large"; planKey: string };
   try {
@@ -98,18 +101,6 @@ export const rewriteStream = httpAction(async (ctx, request) => {
   }
 
   const prompt = getPrompt(promptIdForRewriteIntent(intent));
-  // For `continue`, the client sends trailing doc text as the prompt,
-  // so duplicating it via the context preamble wastes tokens.
-  const contextPreamble: string = await ctx.runQuery(
-    internal.aiContext.buildPreambleForUser,
-    {
-      userId,
-      documentId,
-      workspaceId,
-      includeResearch,
-      documentContextChars: intent === "continue" ? 0 : undefined,
-    },
-  );
 
   const start = Date.now();
   const encoder = new TextEncoder();
@@ -120,6 +111,9 @@ export const rewriteStream = httpAction(async (ctx, request) => {
           encoder.encode(`data: ${JSON.stringify(payload)}\n\n`),
         );
       };
+      // Set once the provider has delivered the full reply. Failures
+      // after that (client gone, log write) must not refund quota.
+      let completed = false;
       try {
         const handle = streamRewrite({
           system: contextPreamble + prompt.system,
@@ -130,16 +124,11 @@ export const rewriteStream = httpAction(async (ctx, request) => {
         });
         for await (const chunk of handle.chunks) push({ chunk });
         const final = await handle.finalize();
+        completed = true;
         const latencyMs = Date.now() - start;
-        push({
-          done: true,
-          model: final.model,
-          inputTokens: final.inputTokens,
-          outputTokens: final.outputTokens,
-          latencyMs,
-        });
         await ctx.runMutation(internal.ai.log.logRequest, {
           userId,
+          workspaceId, documentId,
           feature: intent,
           model: final.model,
           tier: gate.tier,
@@ -155,7 +144,15 @@ export const rewriteStream = httpAction(async (ctx, request) => {
             final.outputTokens,
           ),
         });
+        push({
+          done: true,
+          model: final.model,
+          inputTokens: final.inputTokens,
+          outputTokens: final.outputTokens,
+          latencyMs,
+        });
       } catch (err) {
+        if (completed) return;
         const latencyMs = Date.now() - start;
         const kind = classifyProviderError(err);
         const raw = err instanceof Error ? err.message : String(err);
@@ -168,6 +165,7 @@ export const rewriteStream = httpAction(async (ctx, request) => {
         await ctx
           .runMutation(internal.ai.log.logRequest, {
             userId,
+            workspaceId, documentId,
             feature: intent,
             model: gate.model,
             tier: gate.tier,

@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 export default function AdminOverviewPage() {
   const stats = useQuery(api.admin.getDashboardStats);
   const plans = useQuery(api.admin.listPlans);
-  const seed = useMutation(api.plans.seedDefaults);
+  const seed = useMutation(api.admin.seedPlans);
 
   const cards = [
     { label: "Total users", value: stats?.totalUsers ?? "—" },

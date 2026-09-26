@@ -2,7 +2,7 @@
 import { convexTest } from "convex-test";
 import { describe, expect, test } from "vitest";
 import rateLimiterSchema from "../node_modules/@convex-dev/rate-limiter/src/component/schema";
-import { api } from "./_generated/api";
+import { api, internal } from "./_generated/api";
 import schema from "./schema";
 
 const appModules = import.meta.glob("./**/*.ts");
@@ -91,10 +91,9 @@ describe("Phase 4 intent gates", () => {
     const alice = await t.run(async (ctx) =>
       ctx.db.insert("users", { email: "alice-free@example.com" }),
     );
-    const asAlice = t.withIdentity({ subject: alice, issuer: "test" });
-    // seedDefaults is idempotent + public — forces plans into a known
+    // seedDefaults is idempotent (internal) — forces plans into a known
     // state without needing a quota gate call.
-    await asAlice.mutation(api.plans.seedDefaults, {});
+    await t.mutation(internal.plans.seedDefaults, {});
     const plans = await t.run(async (ctx) =>
       ctx.db.query("plans").collect(),
     );
@@ -109,8 +108,7 @@ describe("Phase 4 intent gates", () => {
     const alice = await t.run(async (ctx) =>
       ctx.db.insert("users", { email: "alice-pro@example.com" }),
     );
-    const asAlice = t.withIdentity({ subject: alice, issuer: "test" });
-    await asAlice.mutation(api.plans.seedDefaults, {});
+    await t.mutation(internal.plans.seedDefaults, {});
     const plans = await t.run(async (ctx) =>
       ctx.db.query("plans").collect(),
     );

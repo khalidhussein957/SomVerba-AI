@@ -147,7 +147,10 @@ export const lookupDoi = action({
   args: { doi: v.string() },
   returns: v.union(v.null(), normalizedShape),
   handler: async (ctx, { doi }) => {
-    void ctx;
+    const userId = await getAuthUserId(ctx);
+    if (userId === null) throw new Error("Not authenticated");
+    // Same per-user research bucket as `search`.
+    await ctx.runMutation(internal.ai.log.checkResearchLimit, { userId });
     const cleaned = normalizeDoi(doi);
     if (!isValidDoi(cleaned)) throw new Error("Invalid DOI format");
     // Crossref first.

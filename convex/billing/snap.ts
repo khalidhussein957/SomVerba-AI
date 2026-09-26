@@ -11,6 +11,7 @@
  *   SNAP_API_BASE_URL      e.g. https://api.snap.example.com  (no trailing /)
  *   SNAP_SECRET_KEY        sk_test_... / sk_live_...
  *   SNAP_WEBHOOK_SECRET    whsec_...
+ *   SITE_URL               public app origin; redirect URLs must match it
  *
  * Missing env vars throw when a function that needs them is called
  * so mutations that don't touch billing still work in dev without
@@ -139,9 +140,37 @@ async function snapFetch<T>(
   return JSON.parse(text) as T;
 }
 
+// ─── Redirect URLs ─────────────────────────────────────────────────
+
+/**
+ * Client-supplied success/cancel/return URLs must stay on our own site
+ * (SITE_URL) so checkout / portal can't be used as an open redirect.
+ * Accepts absolute URLs or site-relative paths; returns the absolute URL.
+ */
+export function requireSiteUrl(url: string): string {
+  const site = new URL(requireEnv("SITE_URL"));
+  let parsed: URL;
+  try {
+    parsed = new URL(url, site);
+  } catch {
+    throw new Error("Invalid redirect URL");
+  }
+  if (parsed.origin !== site.origin) {
+    throw new Error("Redirect URL must point at this site");
+  }
+  return parsed.toString();
+}
+
 // ─── Checkout sessions ─────────────────────────────────────────────
 
+/**
+ * Recurring-subscription checkout: SNAP creates the subscription on
+ * `priceId` × `quantity` once the customer pays. `amountCents` is sent
+ * alongside as the expected total (display / sanity check).
+ */
 export async function createCheckoutSession(args: {
+  priceId: string;
+  quantity?: number;
   amountCents: number;
   successUrl: string;
   cancelUrl: string;
@@ -153,6 +182,9 @@ export async function createCheckoutSession(args: {
     method: "POST",
     idempotencyKey: args.idempotencyKey,
     body: {
+      mode: "subscription",
+      price_id: args.priceId,
+      quantity: args.quantity ?? 1,
       amount: args.amountCents,
       successUrl: args.successUrl,
       cancelUrl: args.cancelUrl,
@@ -163,23 +195,6 @@ export async function createCheckoutSession(args: {
 }
 
 // ─── Subscriptions ─────────────────────────────────────────────────
-
-export async function createSubscription(args: {
-  customerId: string;
-  priceId: string;
-  metadata?: Record<string, string>;
-  idempotencyKey?: string;
-}): Promise<SnapSubscription> {
-  return await snapFetch<SnapSubscription>("/v1/subscriptions", {
-    method: "POST",
-    idempotencyKey: args.idempotencyKey,
-    body: {
-      customer_id: args.customerId,
-      price_id: args.priceId,
-      metadata: args.metadata,
-    },
-  });
-}
 
 export async function cancelSubscription(
   id: string,

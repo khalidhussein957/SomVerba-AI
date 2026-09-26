@@ -2,6 +2,7 @@
 
 import { v } from "convex/values";
 import mammoth from "mammoth";
+import { internal } from "./_generated/api";
 import { action } from "./_generated/server";
 
 /**
@@ -37,6 +38,11 @@ export const run = action({
     ctx,
     { storageId },
   ): Promise<{ json: string; title: string; warnings: string[] }> => {
+    // Auth + ownership gate BEFORE the try/finally below, so a rejected
+    // storageId is never read or deleted.
+    await ctx.runMutation(internal.importDocxUpload.claimImportUpload, {
+      storageId,
+    });
     // Read + validate + always clean up. Mammoth's ZIP inflater will
     // OOM on truly malicious inputs, so we sniff the magic bytes AND
     // enforce the size cap BEFORE handing the buffer over. And we

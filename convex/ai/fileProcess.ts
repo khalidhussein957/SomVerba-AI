@@ -39,7 +39,7 @@ export const processFileById = internalAction({
   handler: async (ctx, { fileId }) => {
     // Load file metadata + mark as processing so the UI shows progress
     // while we're extracting.
-    const meta = await ctx.runMutation(internal.files.getFileForProcessing, {
+    const meta = await ctx.runQuery(internal.files.getFileForProcessing, {
       fileId,
     });
     if (meta === null) return null;

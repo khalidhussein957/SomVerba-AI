@@ -6,7 +6,6 @@ import {
   internalMutation,
   internalQuery,
   mutation,
-  query,
 } from "./_generated/server";
 import { rateLimiter } from "./rateLimiter";
 
@@ -44,8 +43,11 @@ export const mintForCurrentUser = mutation({
   },
 });
 
-export const userForExtensionToken = query({
-  args: { token: v.string(), now: v.number() },
+// A (read-only) mutation rather than a query so expiry is checked against
+// the server clock: queries can't read Date.now(), and a client-supplied
+// `now` would let a caller keep using an expired token.
+export const userForExtensionToken = mutation({
+  args: { token: v.string() },
   returns: v.union(
     v.null(),
     v.object({
@@ -54,13 +56,13 @@ export const userForExtensionToken = query({
       email: v.union(v.string(), v.null()),
     }),
   ),
-  handler: async (ctx, { token, now }) => {
+  handler: async (ctx, { token }) => {
     const tokenHash = await hashToken(token);
     const row = await ctx.db
       .query("extensionTokens")
       .withIndex("by_hash", (q) => q.eq("tokenHash", tokenHash))
       .unique();
-    if (row === null || row.expiresAt < now) return null;
+    if (row === null || row.expiresAt < Date.now()) return null;
     const user = (await ctx.db.get(row.userId)) as Doc<"users"> | null;
     if (user === null) return null;
     return {
@@ -148,3 +150,22 @@ export const deleteMoreForUser = internalMutation({
   },
 });
 
+
+/** Daily cron: delete expired tokens in batches, rescheduling until done. */
+export const purgeExpired = internalMutation({
+  args: {},
+  returns: v.null(),
+  handler: async (ctx) => {
+    const rows = await ctx.db
+      .query("extensionTokens")
+      .withIndex("by_expires", (q) => q.lt("expiresAt", Date.now()))
+      .take(200);
+    for (const row of rows) {
+      await ctx.db.delete(row._id);
+    }
+    if (rows.length === 200) {
+      await ctx.scheduler.runAfter(0, internal.extension.purgeExpired, {});
+    }
+    return null;
+  },
+});

@@ -22,6 +22,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useDebouncedCallback } from "@/lib/debounce";
+import { useNow } from "@/hooks/use-now";
 import { useStreamingRewrite } from "@/lib/use-streaming-rewrite";
 import { useUIStore } from "@/stores/ui";
 import { EditorRibbon } from "./editor-ribbon";
@@ -352,7 +353,11 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
   // Fetch the caller's plan so we can right-size the auto-check payload
   // (Free tops out at 1000 chars — sending the whole doc would 400 and
   // silently blank the panel).
-  const usage = useQuery(api.users.myUsage);
+  const usage = useQuery(api.users.myUsage, {
+    // Client clock (queries can't read it); hourly tick is plenty for
+    // the month key.
+    now: useNow(3_600_000),
+  });
   const maxInputChars = usage?.maxInputChars ?? 1000;
 
   // Workspace-level AI instructions: surface a badge in the editor
@@ -556,6 +561,23 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
     (nextTitle: string) => void persist({ title: nextTitle }),
     500,
   );
+
+  // Never drop a pending autosave: flush on unmount, on doc switch
+  // (cleanup runs before the debouncers pick up the new docId's
+  // `persist`), and when the tab is being hidden/closed.
+  useEffect(() => {
+    const flush = () => {
+      debouncedSaveContent.flush();
+      debouncedSaveTitle.flush();
+    };
+    window.addEventListener("pagehide", flush);
+    window.addEventListener("beforeunload", flush);
+    return () => {
+      window.removeEventListener("pagehide", flush);
+      window.removeEventListener("beforeunload", flush);
+      flush();
+    };
+  }, [docId, debouncedSaveContent, debouncedSaveTitle]);
 
   const runGrammarCheck = useCallback(async () => {
     if (!editor) return;

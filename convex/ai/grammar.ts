@@ -10,6 +10,8 @@ import { getPrompt } from "./prompts";
 import {
   classifyProviderError,
   friendlyErrorMessage,
+} from "./providerErrors";
+import {
   generateTextWithFallback,
   type FallbackAttempt,
 } from "./providers";
@@ -120,21 +122,10 @@ export const check = action({
       throw new Error("Text is empty");
     }
 
-    // Grammar checks count as "fix" against the user's plan (already the
-    // cheapest supported intent). Reuses the same tier + quota logic.
-    const gate: {
-      model: string;
-      tier: "small" | "large";
-      planKey: string;
-    } = await ctx.runMutation(internal.ai.quota.checkAndConsume, {
-      userId,
-      textLength: args.text.length,
-      intent: "fix",
-    });
-
     // Grammar picks up per-user tone/level preferences via the same
     // preamble the rewrite path uses. Skipped for extension callers
-    // since they have no doc/workspace anchor.
+    // since they have no doc/workspace anchor. Runs before the quota
+    // reservation so an access failure doesn't burn a slot.
     let contextPreamble = "";
     if (args.extensionToken === undefined) {
       contextPreamble = await ctx.runQuery(
@@ -147,14 +138,31 @@ export const check = action({
       );
     }
 
+    // Grammar checks count as "fix" against the user's plan (already the
+    // cheapest supported intent). Reuses the same tier + quota logic.
+    const gate: {
+      model: string;
+      tier: "small" | "large";
+      planKey: string;
+    } = await ctx.runMutation(internal.ai.quota.checkAndConsume, {
+      userId,
+      textLength: args.text.length,
+      intent: "fix",
+    });
+
     const start = Date.now();
+    // Set once the provider returned; later failures (log writes)
+    // must not refund the slot.
+    let completed = false;
     try {
       const result = await generateTextWithFallback({
         system: contextPreamble + PROMPT.system,
         prompt: PROMPT.user(args.text),
         model: gate.model,
+        planKey: gate.planKey,
         maxTokens: 1024,
       });
+      completed = true;
       const latencyMs = Date.now() - start;
       const issues = safeParseIssues(result.text);
 
@@ -163,6 +171,7 @@ export const check = action({
       for (const attempt of result.attempts) {
         await ctx.runMutation(internal.ai.log.logRequest, {
           userId,
+          workspaceId: args.workspaceId, documentId: args.documentId,
           feature: "grammar",
           model: attempt.model,
           tier: gate.tier,
@@ -178,6 +187,7 @@ export const check = action({
 
       await ctx.runMutation(internal.ai.log.logRequest, {
         userId,
+        workspaceId: args.workspaceId, documentId: args.documentId,
         feature: "grammar",
         model: result.model,
         tier: gate.tier,
@@ -204,6 +214,7 @@ export const check = action({
         latencyMs,
       };
     } catch (err) {
+      if (completed) throw err;
       const latencyMs = Date.now() - start;
       const attempts =
         (err as { attempts?: FallbackAttempt[] }).attempts ?? [];
@@ -216,6 +227,7 @@ export const check = action({
         for (const attempt of attempts) {
           await ctx.runMutation(internal.ai.log.logRequest, {
             userId,
+            workspaceId: args.workspaceId, documentId: args.documentId,
             feature: "grammar",
             model: attempt.model,
             tier: gate.tier,
@@ -230,6 +242,7 @@ export const check = action({
         const raw = err instanceof Error ? err.message : String(err);
         await ctx.runMutation(internal.ai.log.logRequest, {
           userId,
+          workspaceId: args.workspaceId, documentId: args.documentId,
           feature: "grammar",
           model: gate.model,
           tier: gate.tier,

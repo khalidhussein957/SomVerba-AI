@@ -21,4 +21,21 @@ crons.daily(
   internal.workspaceInvitations.sweepExpired,
 );
 
+// Delete expired extension tokens (30-day TTL) so the table doesn't
+// accumulate dead rows. Batches + reschedules itself.
+crons.cron(
+  "purge expired extension tokens",
+  "15 3 * * *",
+  internal.extension.purgeExpired,
+  {},
+);
+
+// Drop notifications older than 90 days. Batches + reschedules itself.
+crons.cron(
+  "purge old notifications",
+  "30 3 * * *",
+  internal.notifications.purgeOld,
+  {},
+);
+
 export default crons;

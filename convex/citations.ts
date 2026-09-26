@@ -9,7 +9,11 @@ import {
   type CitationRecord,
 } from "./citationFormatters";
 import { query } from "./_generated/server";
-import { getMembership } from "./workspaces";
+import {
+  requireWorkspaceRole,
+  requireWorkspaceRoleFor,
+  resolveEffectiveWorkspaceRole,
+} from "./workspaces";
 
 /**
  * Citation surface. Backed by researchSources rows (which already
@@ -44,10 +48,7 @@ export const renderAll = query({
   },
   returns: v.array(renderedShape),
   handler: async (ctx, { workspaceId, style }) => {
-    const userId = await getAuthUserId(ctx);
-    if (userId === null) throw new Error("Not authenticated");
-    const membership = await getMembership(ctx, workspaceId, userId);
-    if (membership === null) throw new Error("Not authorized");
+    await requireWorkspaceRole(ctx, workspaceId, "viewer");
     const sources = await ctx.db
       .query("researchSources")
       .withIndex("by_workspace", (q) => q.eq("workspaceId", workspaceId))
@@ -87,8 +88,7 @@ export const renderForDocument = query({
       // Legacy doc has no workspace scope; no citations possible.
       return [];
     }
-    const membership = await getMembership(ctx, doc.workspaceId, userId);
-    if (membership === null) throw new Error("Not authorized");
+    await requireWorkspaceRoleFor(ctx, doc.workspaceId, userId, "viewer");
     const sources = await ctx.db
       .query("researchSources")
       .withIndex("by_workspace", (q) =>
@@ -120,8 +120,12 @@ export const renderOne = query({
     if (userId === null) return null;
     const source = await ctx.db.get(sourceId);
     if (source === null) return null;
-    const membership = await getMembership(ctx, source.workspaceId, userId);
-    if (membership === null) return null;
+    const effective = await resolveEffectiveWorkspaceRole(
+      ctx,
+      source.workspaceId,
+      userId,
+    );
+    if (effective === null) return null;
     return renderForRow(source, style);
   },
 });
@@ -167,8 +171,7 @@ export const audit = query({
     if (doc.workspaceId === undefined) {
       if (doc.userId !== userId) throw new Error("Not authorized");
     } else {
-      const membership = await getMembership(ctx, doc.workspaceId, userId);
-      if (membership === null) throw new Error("Not authorized");
+      await requireWorkspaceRoleFor(ctx, doc.workspaceId, userId, "viewer");
     }
     const sources = doc.workspaceId
       ? await ctx.db

@@ -26,7 +26,7 @@ import { Input } from "@/components/ui/input";
 import { PhoneInput } from "@/components/ui/phone-input";
 import { Separator } from "@/components/ui/separator";
 import { getCountry } from "@/lib/countries";
-import { toastFirstError } from "@/lib/form";
+import { safeRedirect, toastFirstError } from "@/lib/form";
 import {
   readPendingPlanFromQuery,
   stashPendingPlan,
@@ -39,12 +39,6 @@ import {
 } from "@/validations/auth";
 
 const DEFAULT_REDIRECT = "/dashboard";
-function safeRedirect(value: string | null): string {
-  if (!value || !value.startsWith("/") || value.startsWith("//")) {
-    return DEFAULT_REDIRECT;
-  }
-  return value;
-}
 
 type AuthMode = "sign-in" | "sign-up";
 type FormValues = SignInValues | SignUpValues;
@@ -192,17 +186,8 @@ export function AuthForm({ mode }: AuthFormProps) {
           return;
         }
         const phone = `${country.dial}${values.phoneNumber}`;
-        const available = await convex.query(api.users.isPhoneAvailable, {
-          phone,
-        });
-        if (!available) {
-          form.setError("phoneNumber", {
-            message: "This phone number is already in use.",
-          });
-          toast.error("That phone number is already in use.");
-          setIsLoading(false);
-          return;
-        }
+        // Uniqueness is enforced server-side at sign-up (see
+        // convex/auth.ts); the error is mapped in the catch below.
         params.phone = phone;
       }
 
@@ -247,7 +232,15 @@ export function AuthForm({ mode }: AuthFormProps) {
         err instanceof Error ? err.message : "Unknown error, please try again.";
       const message = raw.toLowerCase();
       let friendly: string;
-      if (message.includes("already") || message.includes("account exists")) {
+      if (isSignUp && message.includes("phone number is already in use")) {
+        form.setError("phoneNumber", {
+          message: "This phone number is already in use.",
+        });
+        friendly = "That phone number is already in use.";
+      } else if (
+        message.includes("already") ||
+        message.includes("account exists")
+      ) {
         friendly = "An account with that email already exists. Try signing in.";
       } else if (
         !isSignUp &&

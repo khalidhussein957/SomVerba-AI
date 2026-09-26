@@ -3,6 +3,7 @@ import { convexTest } from "convex-test";
 import { describe, expect, test } from "vitest";
 import rateLimiterSchema from "../node_modules/@convex-dev/rate-limiter/src/component/schema";
 import { api } from "./_generated/api";
+import type { Id } from "./_generated/dataModel";
 import schema from "./schema";
 
 const appModules = import.meta.glob("./**/*.ts");
@@ -23,6 +24,70 @@ async function makeUser(t: ReturnType<typeof setupTest>, email: string) {
   return { userId, as: t.withIdentity({ subject: userId, issuer: "test" }) };
 }
 
+// Org invites need the invitee's consent: invite, then accept as them.
+async function acceptAs(t: ReturnType<typeof setupTest>, email: string) {
+  const user = await t.run(async (ctx) =>
+    ctx.db
+      .query("users")
+      .withIndex("email", (q) => q.eq("email", email))
+      .first(),
+  );
+  return t.withIdentity({ subject: user!._id, issuer: "test" });
+}
+
+async function joinOrg(
+  t: ReturnType<typeof setupTest>,
+  admin: { as: ReturnType<ReturnType<typeof setupTest>["withIdentity"]> },
+  organizationId: Id<"organizations">,
+  email: string,
+  role: "student" | "faculty" | "supervisor" | "orgAdmin",
+) {
+  const res = await admin.as.mutation(api.organizations.inviteMember, {
+    organizationId,
+    email,
+    role,
+  });
+  const invitee = await acceptAs(t, email);
+  await invitee.mutation(api.organizations.acceptInvitation, {
+    invitationId: res.invitationId!,
+  });
+}
+
+// addStudent invites non-members; enrollment happens on accept.
+async function enroll(
+  t: ReturnType<typeof setupTest>,
+  faculty: { as: ReturnType<ReturnType<typeof setupTest>["withIdentity"]> },
+  assignmentId: Id<"assignments">,
+  email: string,
+) {
+  const res = await faculty.as.mutation(api.assignments.addStudent, {
+    assignmentId,
+    email,
+  });
+  if (res.invitationId === undefined) {
+    return { ...res, workspaceId: res.workspaceId!, documentId: res.documentId };
+  }
+  const student = await acceptAs(t, email);
+  const accepted = await student.mutation(
+    api.organizations.acceptInvitation,
+    { invitationId: res.invitationId },
+  );
+  const link = await t.run(async (ctx) =>
+    ctx.db
+      .query("studentAssignments")
+      .withIndex("by_workspace", (q) =>
+        q.eq("workspaceId", accepted.workspaceId!),
+      )
+      .unique(),
+  );
+  return {
+    studentAssignmentId: link!._id,
+    workspaceId: link!.workspaceId,
+    documentId: link!.documentId,
+    created: true,
+  };
+}
+
 describe("institutionalAnalytics.forOrganization", () => {
   test("faculty+ gate: students refused", async () => {
     const t = setupTest();
@@ -32,11 +97,7 @@ describe("institutionalAnalytics.forOrganization", () => {
       { name: "Uni" },
     );
     const bob = await makeUser(t, "stu-a@example.com");
-    await alice.as.mutation(api.organizations.inviteMember, {
-      organizationId: orgId,
-      email: "stu-a@example.com",
-      role: "student",
-    });
+    await joinOrg(t, alice, orgId, "stu-a@example.com", "student");
     await expect(
       bob.as.query(api.institutionalAnalytics.forOrganization, {
         organizationId: orgId,
@@ -58,10 +119,7 @@ describe("institutionalAnalytics.forOrganization", () => {
     );
     // Add a student — that provisions a workspace + document.
     await makeUser(t, "s-agg-1@example.com");
-    const res = await alice.as.mutation(api.assignments.addStudent, {
-      assignmentId,
-      email: "s-agg-1@example.com",
-    });
+    const res = await enroll(t, alice, assignmentId, "s-agg-1@example.com");
     // Student submits.
     const link = await t.run(async (ctx) =>
       ctx.db

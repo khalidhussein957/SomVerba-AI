@@ -3,6 +3,19 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { GoogleGenAI } from "@google/genai";
 import OpenAI from "openai";
+import {
+  classifyProviderError,
+  friendlyErrorMessage,
+  type ProviderFailureKind,
+} from "./providerErrors";
+import {
+  geminiGenerationConfig,
+  geminiOutputTokens,
+  PROVIDER_KEY_ENV,
+  providerForModel,
+  requireKey,
+  type Provider,
+} from "./providerStreams";
 
 /**
  * Provider-neutral text-generation shim.
@@ -30,9 +43,11 @@ import OpenAI from "openai";
  * tier so a deployment with only OPENROUTER_API_KEY set works out of the
  * box. Free plan uses OpenRouter, Pro/Academic plans use Gemini direct.
  *   npx convex env set AI_DEFAULT_MODEL     openrouter/google/gemini-2.5-flash-lite
+ *
+ * Routing (`providerForModel`, `requireKey`) and error classification
+ * live in the default-runtime providerStreams.ts / providerErrors.ts so
+ * the streaming httpActions share them.
  */
-
-type Provider = "anthropic" | "openai" | "gemini" | "openrouter";
 
 const HARDCODED_DEFAULT_MODEL = "openrouter/google/gemini-2.5-flash-lite";
 
@@ -44,120 +59,19 @@ export type GenerateResult = {
   provider: Provider;
 };
 
-function providerForModel(model: string): Provider {
-  if (model.startsWith("openrouter/")) return "openrouter";
-  const m = model.toLowerCase();
-  if (m.startsWith("claude")) return "anthropic";
-  if (m.startsWith("gemini")) return "gemini";
-  if (
-    m.startsWith("gpt") ||
-    m.startsWith("o1") ||
-    m.startsWith("o3") ||
-    m.startsWith("o4") ||
-    m.startsWith("chatgpt")
-  ) {
-    return "openai";
-  }
-  throw new Error(
-    `Unknown model prefix: "${model}". Use claude-*, gpt-*/o*, gemini-*, or openrouter/<vendor>/<model>.`,
-  );
-}
-
-function requireKey(provider: Provider): string {
-  const map: Record<Provider, string> = {
-    anthropic: "ANTHROPIC_API_KEY",
-    openai: "OPENAI_API_KEY",
-    gemini: "GEMINI_API_KEY",
-    openrouter: "OPENROUTER_API_KEY",
-  };
-  const envName = map[provider];
-  const value = process.env[envName];
-  if (!value) {
-    throw new Error(
-      `${envName} is not set on the Convex deployment. ` +
-        `Run: npx convex env set ${envName} <key>`,
-    );
-  }
-  return value;
-}
-
-/**
- * Classify a provider error so we know whether it's worth retrying and
- * whether to skip the same provider on fallback.
- *
- *   credit     -> OpenRouter 402 or similar; same account is broke, skip provider
- *   auth       -> 401/403; misconfigured key on our side, skip provider
- *   rate       -> 429; ok to jump to a different provider immediately
- *   context    -> input too long for the model; retrying same size elsewhere may still fail
- *   upstream   -> 5xx / network / timeout; retryable anywhere
- *   unknown    -> everything else
- */
-export type ProviderFailureKind =
-  | "credit"
-  | "auth"
-  | "rate"
-  | "context"
-  | "upstream"
-  | "unknown";
-
-export function classifyProviderError(err: unknown): ProviderFailureKind {
-  const status =
-    (typeof err === "object" && err && "status" in err
-      ? Number((err as { status?: unknown }).status)
-      : NaN) || 0;
-  const msg = (err instanceof Error ? err.message : String(err)).toLowerCase();
-  if (
-    status === 402 ||
-    msg.includes("insufficient") ||
-    msg.includes("more credits") ||
-    msg.includes("payment required") ||
-    msg.includes("balance")
-  )
-    return "credit";
-  if (status === 401 || status === 403 || msg.includes("api key"))
-    return "auth";
-  if (status === 429 || msg.includes("rate limit") || msg.includes("too many"))
-    return "rate";
-  if (msg.includes("context length") || msg.includes("too long"))
-    return "context";
-  if (status >= 500 || msg.includes("timeout") || msg.includes("fetch failed"))
-    return "upstream";
-  return "unknown";
-}
-
-/**
- * User-safe message. NEVER expose upstream provider details (billing,
- * account balance, key hints, model names) to end users — send them a
- * short, friendly note instead. The raw error still lands in the
- * aiRequests log so admins can diagnose from /admin.
- */
-export function friendlyErrorMessage(kind: ProviderFailureKind): string {
-  switch (kind) {
-    case "credit":
-      return "AI credits are exhausted on this deployment. An admin needs to top up the provider account.";
-    case "auth":
-      return "The AI provider rejected its API key. An admin needs to fix the deployment credentials.";
-    case "upstream":
-      return "The AI provider is having issues. Try again in a moment.";
-    case "rate":
-      return "You're going a bit fast. Try that again in a few seconds.";
-    case "context":
-      return "That text is too long for the current model. Try selecting a shorter passage.";
-    default:
-      return "AI action failed. Please try again.";
-  }
-}
-
 /**
  * Build an ordered list of fallback models to try when the requested
  * one fails. Only includes providers with an API key configured, skips
  * the primary provider on `credit`/`auth` failures (same account won't
  * suddenly succeed on a different model), and dedupes against the
  * primary. Order is roughly cheap→premium so we don't burn budget.
+ * Zero-cost `:free` models are only a fallback for the free plan —
+ * paying users never silently drop to them.
  */
 function fallbackChain(
   primary: string,
   skipProvider: Provider | null,
+  planKey: string,
 ): string[] {
   const candidates: string[] = [
     "gemini-2.5-flash-lite",
@@ -171,10 +85,11 @@ function fallbackChain(
   const out: string[] = [];
   for (const c of candidates) {
     if (seen.has(c)) continue;
+    if (c.endsWith(":free") && planKey !== "free") continue;
     const p = safeProviderForModel(c);
     if (!p) continue;
     if (skipProvider && p === skipProvider) continue;
-    if (!process.env[envNameFor(p)]) continue;
+    if (!process.env[PROVIDER_KEY_ENV[p]]) continue;
     seen.add(c);
     out.push(c);
   }
@@ -187,16 +102,6 @@ function safeProviderForModel(model: string): Provider | null {
   } catch {
     return null;
   }
-}
-
-function envNameFor(p: Provider): string {
-  return p === "anthropic"
-    ? "ANTHROPIC_API_KEY"
-    : p === "openai"
-      ? "OPENAI_API_KEY"
-      : p === "gemini"
-        ? "GEMINI_API_KEY"
-        : "OPENROUTER_API_KEY";
 }
 
 export type FallbackAttempt = {
@@ -215,6 +120,8 @@ export async function generateTextWithFallback(args: {
   prompt: string;
   maxTokens?: number;
   model?: string;
+  // Caller's plan; gates which fallback models are allowed.
+  planKey: string;
 }): Promise<GenerateResult & { attempts: FallbackAttempt[] }> {
   const primary =
     args.model ?? process.env.AI_DEFAULT_MODEL ?? HARDCODED_DEFAULT_MODEL;
@@ -232,7 +139,7 @@ export async function generateTextWithFallback(args: {
       kind === "credit" || kind === "auth"
         ? safeProviderForModel(primary)
         : null;
-    const chain = fallbackChain(primary, skipProvider);
+    const chain = fallbackChain(primary, skipProvider, args.planKey);
     for (const fallbackModel of chain) {
       try {
         const res = await generateText({ ...args, model: fallbackModel });
@@ -382,7 +289,7 @@ export async function generateTextStream(args: {
     contents: [{ role: "user", parts: [{ text: args.prompt }] }],
     config: {
       systemInstruction: args.system,
-      maxOutputTokens: maxTokens,
+      ...geminiGenerationConfig(model, maxTokens),
     },
   });
   async function* iterate() {
@@ -391,7 +298,7 @@ export async function generateTextStream(args: {
       const usage = chunk.usageMetadata;
       if (usage) {
         inputTokens = usage.promptTokenCount ?? inputTokens;
-        outputTokens = usage.candidatesTokenCount ?? outputTokens;
+        outputTokens = geminiOutputTokens(usage) ?? outputTokens;
       }
       if (delta.length > 0) {
         text += delta;
@@ -487,14 +394,14 @@ export async function generateText(args: {
     contents: [{ role: "user", parts: [{ text: args.prompt }] }],
     config: {
       systemInstruction: args.system,
-      maxOutputTokens: maxTokens,
+      ...geminiGenerationConfig(model, maxTokens),
     },
   });
   const text = (response.text ?? "").trim();
   return {
     text,
     inputTokens: response.usageMetadata?.promptTokenCount ?? 0,
-    outputTokens: response.usageMetadata?.candidatesTokenCount ?? 0,
+    outputTokens: geminiOutputTokens(response.usageMetadata) ?? 0,
     model,
     provider,
   };

@@ -669,7 +669,7 @@ function ResearchView() {
           <li>Search papers by keyword, DOI, or author</li>
           <li>Save verified sources into a workspace collection</li>
           <li>Insert APA / MLA / IEEE / Chicago citations</li>
-          <li>Turn selected text into a research query with Alt+Shift+S</li>
+          <li>Rewrite selected text on any page with Alt+Shift+S</li>
         </ul>
       </section>
     </main>

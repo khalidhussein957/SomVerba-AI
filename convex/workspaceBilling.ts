@@ -14,8 +14,10 @@ import {
   cancelSubscription,
   createCheckoutSession,
   createPortalSession,
+  requireSiteUrl,
   resumeSubscription,
 } from "./billing/snap";
+import { effectivePlanKey } from "./billing/resourceQuota";
 import { requireWorkspaceRole } from "./workspaces";
 
 /**
@@ -87,7 +89,7 @@ export const forWorkspace = query({
     const { role } = await requireWorkspaceRole(ctx, workspaceId, "viewer");
     const isAdmin = role === "admin";
     const sub = await getWorkspaceSubscription(ctx, workspaceId);
-    const planKey = sub?.planKey ?? "free";
+    const planKey = effectivePlanKey(sub);
     const plan = await ctx.db
       .query("plans")
       .withIndex("by_key", (q) => q.eq("key", planKey))
@@ -415,10 +417,15 @@ export const startCheckout = action({
         `Plan ${plan.displayName} has no ${interval}ly price configured for ${seats} seat${seats === 1 ? "" : "s"}.`,
       );
     }
+    // ponytail: one SNAP price × seats. Assumes the price id is a
+    // per-seat price; plans with a flat base + extra-seat surcharge need
+    // a second (per-seat) SNAP price id to bill exactly `total`.
     const session = await createCheckoutSession({
+      priceId: snapPriceId,
+      quantity: seats,
       amountCents: total,
-      successUrl,
-      cancelUrl,
+      successUrl: requireSiteUrl(successUrl),
+      cancelUrl: requireSiteUrl(cancelUrl),
       metadata: {
         workspaceId,
         planKey: plan.key,
@@ -448,9 +455,9 @@ export const cancel = action({
     if (sub === null || !sub.snapSubscriptionId) {
       throw new Error("No paid subscription to cancel");
     }
+    // Fresh idempotency key per request (see billing.ts cancel).
     await cancelSubscription(sub.snapSubscriptionId, {
       atPeriodEnd: !immediate,
-      idempotencyKey: `wsCancel:${sub.snapSubscriptionId}:${immediate ? "now" : "period"}`,
     });
     await ctx.runMutation(internal.workspaceBilling.patchCancelIntent, {
       subscriptionId: sub._id,
@@ -474,9 +481,7 @@ export const resume = action({
     if (sub === null || !sub.snapSubscriptionId) {
       throw new Error("No subscription to resume");
     }
-    await resumeSubscription(sub.snapSubscriptionId, {
-      idempotencyKey: `wsResume:${sub.snapSubscriptionId}`,
-    });
+    await resumeSubscription(sub.snapSubscriptionId);
     await ctx.runMutation(internal.workspaceBilling.patchCancelIntent, {
       subscriptionId: sub._id,
       cancelAtPeriodEnd: false,
@@ -506,7 +511,7 @@ export const openPortal = action({
     }
     const session = await createPortalSession({
       customerId: sub.snapCustomerId,
-      returnUrl,
+      returnUrl: requireSiteUrl(returnUrl),
       expiresInSeconds: 60 * 60,
     });
     return { portalUrl: session.url };
@@ -557,7 +562,8 @@ export async function countWorkspaceMembers(
 
 /** Effective seat limit for a workspace. Precedence:
  *   1. No sub row → plan.includedSeats (or FREE_WORKSPACE_SEATS)
- *   2. Sub row with status="canceled" → plan.includedSeats
+ *   2. Sub row with status="canceled", or a paid plan whose status
+ *      isn't active/trialing (unpaid) → plan.includedSeats
  *      (or FREE_WORKSPACE_SEATS). Prevents the paid seatCount from
  *      lingering between SNAP cancel + the webhook fire, which
  *      would otherwise let admins invite past the eventual cap
@@ -569,7 +575,7 @@ export function computeSeatLimit(
   sub: Doc<"workspaceSubscriptions"> | null,
 ): number {
   if (sub === null) return plan?.includedSeats ?? FREE_WORKSPACE_SEATS;
-  if (sub.status === "canceled")
+  if (sub.status === "canceled" || effectivePlanKey(sub) !== sub.planKey)
     return plan?.includedSeats ?? FREE_WORKSPACE_SEATS;
   if (sub.seatCount > 0) return sub.seatCount;
   return plan?.includedSeats ?? FREE_WORKSPACE_SEATS;
@@ -597,7 +603,7 @@ export async function assertSeatAvailable(
   const workspace = await ctx.db.get(workspaceId);
   if (workspace === null || workspace.personal) return;
   const sub = await getWorkspaceSubscription(ctx, workspaceId);
-  const planKey = sub?.planKey ?? "free";
+  const planKey = effectivePlanKey(sub);
   const plan = await ctx.db
     .query("plans")
     .withIndex("by_key", (q) => q.eq("key", planKey))

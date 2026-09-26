@@ -1,5 +1,7 @@
 import { getAuthUserId } from "@convex-dev/auth/server";
-import { mutation } from "./_generated/server";
+import { v } from "convex/values";
+import { internalMutation, mutation } from "./_generated/server";
+import { isStorageReferenced } from "./files";
 import { rateLimiter } from "./rateLimiter";
 
 /**
@@ -21,5 +23,37 @@ export const generateImportUploadUrl = mutation({
     if (userId === null) throw new Error("Not authenticated");
     await rateLimiter.limit(ctx, "fileUpload", { key: userId, throws: true });
     return await ctx.storage.generateUploadUrl();
+  },
+});
+
+/** Import uploads are consumed right after upload; older blobs aren't. */
+const IMPORT_UPLOAD_MAX_AGE_MS = 60 * 60 * 1000;
+
+/**
+ * Gate for `importDocx.run`, which reads and then DELETES the blob.
+ * Requires auth and only accepts a fresh blob that no app row
+ * (files, editorImages) owns — so a caller can't read or destroy
+ * someone else's stored file by passing its storageId.
+ *
+ * ponytail: stateless check — any signed-in user holding a fresh,
+ * unregistered storageId passes. Storage ids are only returned to the
+ * uploader, so that's the uploader in practice; a strict per-user
+ * binding needs an `importUploads` table (userId, storageId).
+ */
+export const claimImportUpload = internalMutation({
+  args: { storageId: v.id("_storage") },
+  returns: v.null(),
+  handler: async (ctx, { storageId }) => {
+    const userId = await getAuthUserId(ctx);
+    if (userId === null) throw new Error("Not authenticated");
+    const meta = await ctx.db.system.get(storageId);
+    if (meta === null) throw new Error("Uploaded file is missing.");
+    if (
+      Date.now() - meta._creationTime > IMPORT_UPLOAD_MAX_AGE_MS ||
+      (await isStorageReferenced(ctx, storageId))
+    ) {
+      throw new Error("Not an import upload.");
+    }
+    return null;
   },
 });

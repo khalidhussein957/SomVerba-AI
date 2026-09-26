@@ -5,7 +5,7 @@ import { mutation, query } from "./_generated/server";
 import { loadDocumentWithRole } from "./documents";
 import { parseMentionRefs } from "./mentionRefs";
 import { notifyForComment, notifyForCommentMention } from "./notifications";
-import { getMembership } from "./workspaces";
+import { resolveEffectiveWorkspaceRole } from "./workspaces";
 
 /**
  * Comment threads. Each thread lives here (bodies + author metadata
@@ -47,7 +47,7 @@ export const listForDocument = query({
     const rows = await ctx.db
       .query("commentThreads")
       .withIndex("by_document", (q) => q.eq("documentId", documentId))
-      .collect();
+      .take(500);
     return rows.map(threadRowShape);
   },
 });
@@ -159,6 +159,19 @@ export const assignThread = mutation({
     if (thread === null) throw new Error("Thread not found");
     const doc = await loadDocumentWithRole(ctx, thread.documentId, "editor");
     const userId = await requireUserId(ctx);
+    if (assigneeId !== null) {
+      const hasAccess =
+        doc.workspaceId === undefined
+          ? assigneeId === doc.userId
+          : (await resolveEffectiveWorkspaceRole(
+              ctx,
+              doc.workspaceId,
+              assigneeId,
+            )) !== null;
+      if (!hasAccess) {
+        throw new Error("Assignee doesn't have access to this document");
+      }
+    }
     await ctx.db.patch(threadRowId, {
       assignedTo: assigneeId ?? undefined,
     });
@@ -308,7 +321,7 @@ async function notifyBodyMentions(
   } else {
     const workspaceId = doc.workspaceId;
     const memberships = await Promise.all(
-      validIds.map((u) => getMembership(ctx, workspaceId, u)),
+      validIds.map((u) => resolveEffectiveWorkspaceRole(ctx, workspaceId, u)),
     );
     targets = validIds.filter((_, i) => memberships[i] !== null);
   }

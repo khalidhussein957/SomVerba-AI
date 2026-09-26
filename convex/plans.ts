@@ -1,6 +1,6 @@
 import { v } from "convex/values";
 import type { Doc } from "./_generated/dataModel";
-import { mutation, query } from "./_generated/server";
+import { internalMutation, query, type MutationCtx } from "./_generated/server";
 
 /**
  * Plan definitions. Nothing here is authoritative — it just seeds the
@@ -17,7 +17,7 @@ import { mutation, query } from "./_generated/server";
  * through OpenRouter so we can pick the cheapest model available at any
  * time without redeploying.
  */
-const SEED_PLANS = [
+export const SEED_PLANS = [
   {
     key: "free",
     displayName: "Free",
@@ -176,73 +176,34 @@ const planShape = v.object({
 });
 
 /**
- * Insert any seed plans that don't already exist. Idempotent — safe to
- * call multiple times. Public so /admin can trigger a re-seed after wipes.
+ * Insert any seed plans that don't already exist. Never touches existing
+ * rows — admin edits (removed intents, caps cleared to unlimited) stick.
+ * Shared by `seedDefaults`, `admin.seedPlans` and the ai/quota auto-seed.
  */
-export const seedDefaults = mutation({
+export async function insertMissingPlans(ctx: MutationCtx): Promise<number> {
+  let inserted = 0;
+  for (const plan of SEED_PLANS) {
+    const existing = await ctx.db
+      .query("plans")
+      .withIndex("by_key", (q) => q.eq("key", plan.key))
+      .unique();
+    if (existing === null) {
+      await ctx.db.insert("plans", {
+        ...plan,
+        allowedIntents: [...plan.allowedIntents],
+      });
+      inserted++;
+    }
+  }
+  return inserted;
+}
+
+/** Internal: admins go through `admin.seedPlans`. Idempotent. */
+export const seedDefaults = internalMutation({
   args: {},
   returns: v.object({ inserted: v.number() }),
   handler: async (ctx) => {
-    let inserted = 0;
-    for (const plan of SEED_PLANS) {
-      const existing = await ctx.db
-        .query("plans")
-        .withIndex("by_key", (q) => q.eq("key", plan.key))
-        .unique();
-      if (existing === null) {
-        await ctx.db.insert("plans", {
-          ...plan,
-          allowedIntents: [...plan.allowedIntents],
-        });
-        inserted++;
-      } else {
-        // Backfill Phase-7 fields on plans that were seeded before
-        // this migration. Only fills undefined-on-DB fields so admin
-        // edits + intentionally-unlimited fields are preserved.
-        const seedFields = [
-          "maxDocuments",
-          "maxFileStorageMb",
-          "monthlyResearchQueries",
-          "priceMonthlyCents",
-          "priceYearlyCents",
-        ] as const;
-        const patch: Record<string, unknown> = {};
-        for (const field of seedFields) {
-          if (existing[field] === undefined) {
-            const seedValue = (plan as Record<string, unknown>)[field];
-            if (seedValue !== undefined) patch[field] = seedValue;
-          }
-        }
-        if (Object.keys(patch).length > 0) {
-          await ctx.db.patch(existing._id, patch);
-        }
-        // Phase-7.5 + 7.6 intent-union widening. Free stays lean
-        // (approachability rewrites); paid tiers get the full generation
-        // toolkit. Mirrors migratePhase75Intents / migratePhase76Intents
-        // in convex/admin.ts so operators don't have to remember to call
-        // the admin migration by hand after deploy.
-        const additions = existing.key === "free"
-          ? ["simplify"]
-          : [
-              "humanize",
-              "simplify",
-              "formalize",
-              "professional",
-              "creative",
-              "introduction",
-              "conclusion",
-              "title",
-              "abstract",
-            ];
-        const merged = Array.from(
-          new Set([...existing.allowedIntents, ...additions]),
-        );
-        if (merged.length !== existing.allowedIntents.length) {
-          await ctx.db.patch(existing._id, { allowedIntents: merged });
-        }
-      }
-    }
-    return { inserted };
+    return { inserted: await insertMissingPlans(ctx) };
   },
 });
 
@@ -279,5 +240,4 @@ export async function getPlanByKey(
 }
 
 // bootstrapIfEmpty was removed once auto-seed landed in ai/quota.ts —
-// public `seedDefaults` above is still available for the admin dashboard
-// "Seed defaults" button.
+// the admin dashboard "Seed defaults" button calls `admin.seedPlans`.

@@ -13,6 +13,7 @@ import {
   cancelSubscription,
   createCheckoutSession,
   createPortalSession,
+  requireSiteUrl,
   resumeSubscription,
 } from "./billing/snap";
 
@@ -282,9 +283,10 @@ export const startCheckout = action({
       );
     }
     const session = await createCheckoutSession({
+      priceId: snapPriceId,
       amountCents: priceCents,
-      successUrl,
-      cancelUrl,
+      successUrl: requireSiteUrl(successUrl),
+      cancelUrl: requireSiteUrl(cancelUrl),
       metadata: {
         userId,
         planKey: plan.key,
@@ -315,9 +317,11 @@ export const cancel = action({
     if (sub === null || !sub.snapSubscriptionId) {
       throw new Error("No paid subscription to cancel");
     }
+    // No fixed idempotency key: a stable one would make SNAP replay the
+    // first cancel after a cancel → resume → cancel sequence. snapFetch
+    // generates a fresh key per request.
     await cancelSubscription(sub.snapSubscriptionId, {
       atPeriodEnd: !immediate,
-      idempotencyKey: `cancel:${sub.snapSubscriptionId}:${immediate ? "now" : "period"}`,
     });
     // Optimistic patch — the webhook will also fire.
     await ctx.runMutation(internal.billing.patchCancelIntent, {
@@ -340,9 +344,7 @@ export const resume = action({
     if (sub === null || !sub.snapSubscriptionId) {
       throw new Error("No subscription to resume");
     }
-    await resumeSubscription(sub.snapSubscriptionId, {
-      idempotencyKey: `resume:${sub.snapSubscriptionId}`,
-    });
+    await resumeSubscription(sub.snapSubscriptionId);
     await ctx.runMutation(internal.billing.patchCancelIntent, {
       subscriptionId: sub._id,
       cancelAtPeriodEnd: false,
@@ -365,7 +367,7 @@ export const openPortal = action({
     }
     const session = await createPortalSession({
       customerId: sub.snapCustomerId,
-      returnUrl,
+      returnUrl: requireSiteUrl(returnUrl),
       expiresInSeconds: 60 * 60, // 1h
     });
     return { portalUrl: session.url };

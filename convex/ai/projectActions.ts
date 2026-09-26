@@ -134,6 +134,7 @@ export const generateOutline = action({
         system: contextPreamble + prompt.system,
         prompt: prompt.user(buildProjectSpec(project)),
         model: gate.model,
+        planKey: gate.planKey,
         maxTokens: 2000,
       });
       const parsed = parseOutlineJson(result.text);
@@ -151,6 +152,7 @@ export const generateOutline = action({
       const latencyMs = Date.now() - start;
       await ctx.runMutation(internal.ai.log.logRequest, {
         userId,
+        workspaceId: project.workspaceId,
         feature: "project-outline",
         model: result.model,
         tier: gate.tier,
@@ -176,6 +178,7 @@ export const generateOutline = action({
       });
       await ctx.runMutation(internal.ai.log.logRequest, {
         userId,
+        workspaceId: project.workspaceId,
         feature: "project-outline",
         model: gate.model,
         tier: gate.tier,
@@ -252,6 +255,7 @@ export const draftSection = action({
         system: contextPreamble + prompt.system,
         prompt: prompt.user(spec),
         model: gate.model,
+        planKey: gate.planKey,
         maxTokens: Math.min(4000, (section.targetWordCount ?? 500) * 6),
       });
       const words = result.text.trim().split(/\s+/).length;
@@ -262,6 +266,7 @@ export const draftSection = action({
       const latencyMs = Date.now() - start;
       await ctx.runMutation(internal.ai.log.logRequest, {
         userId,
+        workspaceId: project.workspaceId,
         feature: "project-section",
         model: result.model,
         tier: gate.tier,
@@ -287,6 +292,7 @@ export const draftSection = action({
       });
       await ctx.runMutation(internal.ai.log.logRequest, {
         userId,
+        workspaceId: project.workspaceId,
         feature: "project-section",
         model: gate.model,
         tier: gate.tier,
@@ -375,12 +381,14 @@ export const extractEvidence = action({
         system: contextPreamble + prompt.system,
         prompt: prompt.user(spec),
         model: gate.model,
+        planKey: gate.planKey,
         maxTokens: 512,
       });
       const parsed = parseEvidenceJson(result.text);
       const latencyMs = Date.now() - start;
       await ctx.runMutation(internal.ai.log.logRequest, {
         userId,
+        workspaceId: project.workspaceId,
         feature: "project-evidence",
         model: result.model,
         tier: gate.tier,
@@ -433,6 +441,7 @@ export const extractEvidence = action({
       });
       await ctx.runMutation(internal.ai.log.logRequest, {
         userId,
+        workspaceId: project.workspaceId,
         feature: "project-evidence",
         model: gate.model,
         tier: gate.tier,
@@ -502,6 +511,7 @@ export const generateReview = action({
         system: contextPreamble + prompt.system,
         prompt: prompt.user(spec),
         model: gate.model,
+        planKey: gate.planKey,
         maxTokens: 2000,
       });
       const parsed = parseReviewJson(result.text);
@@ -515,6 +525,7 @@ export const generateReview = action({
       const latencyMs = Date.now() - start;
       await ctx.runMutation(internal.ai.log.logRequest, {
         userId,
+        workspaceId: project.workspaceId,
         feature: "project-review",
         model: result.model,
         tier: gate.tier,
@@ -540,6 +551,7 @@ export const generateReview = action({
       });
       await ctx.runMutation(internal.ai.log.logRequest, {
         userId,
+        workspaceId: project.workspaceId,
         feature: "project-review",
         model: gate.model,
         tier: gate.tier,
