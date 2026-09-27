@@ -146,13 +146,13 @@ export default function AiAssistantPage() {
               key={activeId}
               conversationId={activeId}
               onSend={async (userMessage) => {
-                await streamingChat.run({
+                const result = await streamingChat.run({
                   conversationId: activeId,
                   userMessage,
                 });
-                if (streamingChat.status.kind === "error") {
-                  toast.error(streamingChat.status.message);
-                }
+                if (result.kind !== "error") return true;
+                toast.error(result.message);
+                return result.sent === true;
               }}
               pending={pending}
               activity={
@@ -205,7 +205,8 @@ function ChatPane({
   activity,
 }: {
   conversationId: Id<"conversations">;
-  onSend: (userMessage: string) => Promise<void>;
+  /** Resolves false when the server never took the message (caller toasted). */
+  onSend: (userMessage: string) => Promise<boolean>;
   pending: boolean;
   streamingPartial: string | null;
   activity: string;
@@ -233,8 +234,11 @@ function ChatPane({
   const submit = async () => {
     const trimmed = draft.trim();
     if (trimmed.length === 0 || pending) return;
+    const text = draft;
     setDraft("");
-    await onSend(trimmed);
+    // Give the text back if it never reached the server, unless the
+    // user has typed something new since.
+    if (!(await onSend(trimmed))) setDraft((d) => d || text);
   };
 
   return (

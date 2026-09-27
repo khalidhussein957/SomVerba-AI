@@ -381,7 +381,13 @@ test("documents: the page lists the workspace's documents", async ({ page }) => 
   for (const title of titles) {
     await newDocument(page, "Body.");
     await page.getByPlaceholder("Untitled").fill(title);
-    await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+    // The title saves on a 500ms debounce, after the body's "Saved":
+    // wait for the server copy before navigating away.
+    const id = page.url().split("/").pop() as Id<"documents">;
+    const convex = await convexAs(page);
+    await expect
+      .poll(async () => (await convex.query(api.documents.get, { id }))?.title)
+      .toBe(title);
   }
   const workspaces = await (await convexAs(page)).query(api.workspaces.listMine, {});
   await page.goto("/dashboard/documents");
@@ -467,6 +473,59 @@ test("assistant: a new conversation gets a streamed reply", async ({ page }) => 
     page.getByText("Improved: How can I cite a journal article?", { exact: true }),
   ).toBeVisible();
   await expect(box).toBeEnabled();
+});
+
+test("assistant: a refused message shows the error and keeps the text", async ({
+  page,
+}) => {
+  await signUp(page, `refused-${digits()}@example.test`);
+  await page.goto("/dashboard/ai-assistant");
+  await page.getByRole("button", { name: "New conversation" }).first().click();
+  const box = page.getByPlaceholder("Ask me anything about your writing…");
+  const error =
+    "The AI Assistant isn't on your Free plan. Upgrade your plan to use it.";
+  await page.route("**/ai/chat/stream", (r) =>
+    r.fulfill({
+      status: 429,
+      contentType: "application/json",
+      body: JSON.stringify({ error }),
+    }),
+  );
+  const text = "Please summarize my essay";
+  await box.fill(text);
+  await page.getByRole("button", { name: "Send" }).click();
+  await expect(page.getByText(error)).toBeVisible();
+  await expect(box).toHaveValue(text);
+  // No user bubble: the empty state is still showing. (getByText(text)
+  // would match the textarea, which mirrors its value as text.)
+  await expect(page.getByText("Say something to get started.")).toBeVisible();
+
+  await page.unroute("**/ai/chat/stream");
+  await page.getByRole("button", { name: "Send" }).click();
+  await expect(
+    page.getByText(`Improved: ${text}`, { exact: true }),
+  ).toBeVisible();
+  await expect(box).toHaveValue("");
+});
+
+test("assistant: a mid-stream failure shows the error, box stays empty", async ({
+  page,
+}) => {
+  await signUp(page, `midfail-${digits()}@example.test`);
+  await page.goto("/dashboard/ai-assistant");
+  await page.getByRole("button", { name: "New conversation" }).first().click();
+  const box = page.getByPlaceholder("Ask me anything about your writing…");
+  await page.route("**/ai/chat/stream", (r) =>
+    r.fulfill({
+      status: 200,
+      contentType: "text/event-stream",
+      body: 'data: {"error":"Provider failed"}\n\n',
+    }),
+  );
+  await box.fill("Anything at all");
+  await page.getByRole("button", { name: "Send" }).click();
+  await expect(page.getByText("Provider failed")).toBeVisible();
+  await expect(box).toHaveValue("");
 });
 
 test("extension token: chat and rewrite streams accept it", async ({
