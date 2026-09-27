@@ -1,11 +1,12 @@
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { ConvexError, v } from "convex/values";
 import { internal } from "./_generated/api";
-import type { Doc } from "./_generated/dataModel";
+import type { Doc, Id } from "./_generated/dataModel";
 import {
   internalMutation,
   internalQuery,
   mutation,
+  type QueryCtx,
 } from "./_generated/server";
 import { rateLimiter } from "./rateLimiter";
 
@@ -23,6 +24,20 @@ async function hashToken(token: string): Promise<string> {
   return Array.from(new Uint8Array(digest), (b) =>
     b.toString(16).padStart(2, "0"),
   ).join("");
+}
+
+/** Owner of a live token, or null if unknown/expired. */
+async function tokenOwner(
+  ctx: QueryCtx,
+  token: string,
+  now: number,
+): Promise<Id<"users"> | null> {
+  const tokenHash = await hashToken(token);
+  const row = await ctx.db
+    .query("extensionTokens")
+    .withIndex("by_hash", (q) => q.eq("tokenHash", tokenHash))
+    .unique();
+  return row === null || row.expiresAt < now ? null : row.userId;
 }
 
 export const mintForCurrentUser = mutation({
@@ -57,13 +72,9 @@ export const userForExtensionToken = mutation({
     }),
   ),
   handler: async (ctx, { token }) => {
-    const tokenHash = await hashToken(token);
-    const row = await ctx.db
-      .query("extensionTokens")
-      .withIndex("by_hash", (q) => q.eq("tokenHash", tokenHash))
-      .unique();
-    if (row === null || row.expiresAt < Date.now()) return null;
-    const user = (await ctx.db.get(row.userId)) as Doc<"users"> | null;
+    const userId = await tokenOwner(ctx, token, Date.now());
+    if (userId === null) return null;
+    const user = (await ctx.db.get(userId)) as Doc<"users"> | null;
     if (user === null) return null;
     return {
       _id: user._id,
@@ -119,14 +130,59 @@ export const revokeAllForCurrentUser = mutation({
 export const getUserIdByToken = internalQuery({
   args: { token: v.string(), now: v.number() },
   returns: v.union(v.null(), v.id("users")),
-  handler: async (ctx, { token, now }) => {
-    const tokenHash = await hashToken(token);
-    const row = await ctx.db
-      .query("extensionTokens")
-      .withIndex("by_hash", (q) => q.eq("tokenHash", tokenHash))
-      .unique();
-    if (row === null || row.expiresAt < now) return null;
-    return row.userId;
+  handler: async (ctx, { token, now }) => tokenOwner(ctx, token, now),
+});
+
+/**
+ * The popup's chat: the token owner's most recent conversation (or a
+ * new one when `fresh` or none exists) plus its last 50 turns. Replies
+ * stream through /ai/chat/stream with the same token. Null for a bad
+ * token. A mutation for the server clock, like userForExtensionToken.
+ */
+export const chatConversation = mutation({
+  args: { token: v.string(), fresh: v.optional(v.boolean()) },
+  returns: v.union(
+    v.null(),
+    v.object({
+      conversationId: v.id("conversations"),
+      messages: v.array(
+        v.object({
+          role: v.union(v.literal("user"), v.literal("assistant")),
+          content: v.string(),
+        }),
+      ),
+    }),
+  ),
+  handler: async (ctx, { token, fresh }) => {
+    const userId = await tokenOwner(ctx, token, Date.now());
+    if (userId === null) return null;
+    const latest = fresh
+      ? null
+      : await ctx.db
+          .query("conversations")
+          .withIndex("by_user_and_updated", (q) => q.eq("userId", userId))
+          .order("desc")
+          .first();
+    const conversationId =
+      latest?._id ??
+      (await ctx.db.insert("conversations", {
+        userId,
+        title: "Extension chat",
+        updatedAt: Date.now(),
+      }));
+    const rows = await ctx.db
+      .query("chatMessages")
+      .withIndex("by_conversation", (q) =>
+        q.eq("conversationId", conversationId),
+      )
+      .order("desc")
+      .take(50);
+    return {
+      conversationId,
+      messages: rows
+        .reverse()
+        .map((r) => ({ role: r.role, content: r.content })),
+    };
   },
 });
 

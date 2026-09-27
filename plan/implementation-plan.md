@@ -854,9 +854,10 @@ insertion inline (still routed through the citations page).
 - [x] Tone adjustment — `tone` intent (popup Home tab).
 - [x] Shorten — `shorten` intent.
 - [x] Expand — `expand` intent.
-- [-] AI chat in extension — deferred; the popup Research tab
-      launches the web app's `/dashboard/ai-assistant` in a new
-      tab instead of embedding a chat surface.
+- [x] AI chat in extension — popup Chat tab continues the user's
+      latest AI Assistant conversation (`extension:chatConversation`)
+      and streams replies from `/ai/chat/stream` with the extension
+      token.
 - [x] Research selected text — Research tab's search field
       opens `/dashboard/research?q=<selection>` in a new tab.
 - [-] Inline citation suggestions — deferred to the editor

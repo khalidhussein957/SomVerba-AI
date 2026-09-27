@@ -459,3 +459,94 @@ describe("assistant tools", () => {
     ]);
   });
 });
+
+describe("chat from the extension (/ai/chat/stream with extensionToken)", () => {
+  function chat(body: object) {
+    return {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ userMessage: "Hi there", ...body }),
+    };
+  }
+
+  test("a token streams into its owner's conversation", async () => {
+    vi.stubEnv("OPENROUTER_API_KEY", "test-key");
+    vi.stubGlobal("fetch", vi.fn(async () => sseReply()));
+    const t = setupTest();
+    const alice = await newUser(t, "alice@example.com");
+    const { token } = await alice.as.mutation(api.extension.mintForCurrentUser, {});
+
+    const opened = await t.mutation(api.extension.chatConversation, { token });
+    expect(opened?.messages).toEqual([]);
+    const text = await (
+      await t.fetch(
+        "/ai/chat/stream",
+        chat({ conversationId: opened!.conversationId, extensionToken: token }),
+      )
+    ).text();
+    expect(text).toContain('"done":true');
+
+    // Reopening returns the same conversation with both turns.
+    const again = await t.mutation(api.extension.chatConversation, { token });
+    expect(again?.conversationId).toBe(opened!.conversationId);
+    expect(again?.messages).toEqual([
+      { role: "user", content: "Hi there" },
+      { role: "assistant", content: "Hello world" },
+    ]);
+    const conv = await t.run((ctx) => ctx.db.get(opened!.conversationId));
+    expect(conv?.userId).toBe(alice.id);
+    // `fresh` starts a new, empty conversation.
+    const fresh = await t.mutation(api.extension.chatConversation, { token, fresh: true });
+    expect(fresh?.conversationId).not.toBe(opened!.conversationId);
+    expect(fresh?.messages).toEqual([]);
+  });
+
+  test("another user's conversation is rejected", async () => {
+    vi.stubEnv("OPENROUTER_API_KEY", "test-key");
+    const fetchSpy = vi.fn(async () => sseReply());
+    vi.stubGlobal("fetch", fetchSpy);
+    const t = setupTest();
+    const alice = await newUser(t, "alice@example.com");
+    const bob = await newUser(t, "bob@example.com");
+    const { token } = await alice.as.mutation(api.extension.mintForCurrentUser, {});
+    const bobsConversation = await bob.as.mutation(api.chat.createConversation, {});
+
+    const res = await t.fetch(
+      "/ai/chat/stream",
+      chat({ conversationId: bobsConversation, extensionToken: token }),
+    );
+    expect(res.status).toBe(400);
+    expect(fetchSpy).not.toHaveBeenCalled();
+    const messages = await t.run((ctx) => ctx.db.query("chatMessages").collect());
+    expect(messages).toEqual([]);
+  });
+
+  test("an invalid token is rejected", async () => {
+    const t = setupTest();
+    const alice = await newUser(t, "alice@example.com");
+    const conversationId = await alice.as.mutation(api.chat.createConversation, {});
+
+    expect(await t.mutation(api.extension.chatConversation, { token: "nope" })).toBeNull();
+    const res = await t.fetch("/ai/chat/stream", chat({ conversationId, extensionToken: "nope" }));
+    expect(res.status).toBe(401);
+    // A bad token doesn't fall back to the session user either.
+    const asAlice = await alice.as.fetch(
+      "/ai/chat/stream",
+      chat({ conversationId, extensionToken: "nope" }),
+    );
+    expect(asAlice.status).toBe(401);
+  });
+});
+
+test("the extension floater streams a rewrite with its token", async () => {
+  vi.stubEnv("OPENROUTER_API_KEY", "test-key");
+  vi.stubGlobal("fetch", vi.fn(async () => sseReply()));
+  const t = setupTest();
+  const alice = await newUser(t, "alice@example.com");
+  const { token } = await alice.as.mutation(api.extension.mintForCurrentUser, {});
+
+  const res = await t.fetch("/ai/rewrite/stream", rewrite({ extensionToken: token }));
+  expect(await res.text()).toContain('"chunk":"Hello "');
+  const bad = await t.fetch("/ai/rewrite/stream", rewrite({ extensionToken: "nope" }));
+  expect(bad.status).toBe(401);
+});
