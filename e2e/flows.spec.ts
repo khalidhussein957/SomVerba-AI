@@ -329,6 +329,36 @@ test("cursors: each editor sees the other's caret", async ({ browser }) => {
   await ctxB.close();
 });
 
+test("title: a rename in one tab shows in the other, no auth errors", async ({
+  page,
+  context,
+}) => {
+  const authErrors: string[] = [];
+  context.on("console", (m) => {
+    if (m.type() === "error" && /Not authenticated/.test(m.text()))
+      authErrors.push(m.text());
+  });
+  context.on("weberror", (e) => {
+    if (/Not authenticated/.test(e.error().message)) authErrors.push(e.error().message);
+  });
+  await signUp(page, `titler-${digits()}@example.test`);
+  await newDocument(page, "Title sync draft.");
+  const pageB = await context.newPage();
+  await pageB.goto(page.url());
+  await expect(pageB.locator(".sv-editor-root")).toContainText("Title sync draft.");
+
+  const title = `Renamed ${digits()}`;
+  await page.getByPlaceholder("Untitled").fill(title);
+  await expect(pageB.getByPlaceholder("Untitled")).toHaveValue(title);
+
+  // A fresh load (presence waits for auth) logs no auth errors.
+  await pageB.reload();
+  await expect(pageB.getByPlaceholder("Untitled")).toHaveValue(title);
+  await expect(pageB.locator(".sv-editor-root")).toContainText("Title sync draft.");
+  await pageB.waitForTimeout(2000);
+  expect(authErrors).toEqual([]);
+});
+
 test("google docs: rejects a non-Google link with a clear error", async ({
   page,
 }) => {
