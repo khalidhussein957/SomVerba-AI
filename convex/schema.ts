@@ -237,6 +237,34 @@ export default defineSchema({
     largeCount: v.number(),
   }).index("by_user_and_month", ["userId", "monthYear"]),
 
+  // Prepaid AI credits (see convex/credits.ts). Spent only once the
+  // plan's monthly quota for the action's tier is used up. No expiry.
+  creditBalances: defineTable({
+    userId: v.id("users"),
+    balance: v.number(),
+  }).index("by_user", ["userId"]),
+  creditLedger: defineTable({
+    userId: v.id("users"),
+    delta: v.number(),
+    reason: v.union(
+      v.literal("purchase"),
+      v.literal("spend"),
+      v.literal("refund"),
+    ),
+    // purchase: payment id; spend/refund: the AI requestId.
+    ref: v.optional(v.string()),
+    createdAt: v.number(),
+  })
+    .index("by_user_and_createdAt", ["userId", "createdAt"])
+    .index("by_ref", ["ref"]),
+  // Seeded from SEED_CREDIT_PACKS; admins edit price/active.
+  creditPacks: defineTable({
+    key: v.string(),
+    credits: v.number(),
+    priceCents: v.number(),
+    active: v.boolean(),
+  }).index("by_key", ["key"]),
+
   // Documents live inside a workspace. Ownership + read/write access is
   // resolved through workspaceMembers with roles (viewer / editor /
   // admin). `userId` is retained as the creator for audit + display

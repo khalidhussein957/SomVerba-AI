@@ -1,4 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
+import { createHmac } from "node:crypto";
 import { ConvexHttpClient } from "convex/browser";
 import { api } from "../convex/_generated/api";
 import type { Id } from "../convex/_generated/dataModel";
@@ -694,4 +695,96 @@ test("title: leaving with an unsaved title asks first", async ({ page }) => {
   await page.reload();
   await expect(titleBox).toHaveValue(title);
   expect(seen).toBeNull();
+});
+
+test("credits: a paid pack shows up and pays for actions after the allowance", async ({
+  page,
+  request,
+}) => {
+  await signUp(page, `credits-${digits()}@example.test`);
+  const convex = await convexAs(page);
+  const userId = (await convex.query(api.users.currentUser, {}))!._id;
+
+  await page.goto("/dashboard/subscription");
+  const card = page.locator("div.rounded-2xl", { hasText: "AI credits" }).first();
+  const balance = card.locator("p.text-2xl");
+  await expect(balance).toHaveText(/^0\s*credits$/);
+  await expect(card.getByRole("button", { name: "Buy" })).toHaveCount(3);
+  for (const [n, price] of [["100", "$2.00"], ["500", "$8.00"], ["1,000", "$15.00"]]) {
+    await expect(card.getByText(`${n} credits`, { exact: true })).toBeVisible();
+    await expect(card.getByText(price, { exact: true })).toBeVisible();
+  }
+
+  // A completed checkout, as SNAP would report it (signed with the
+  // SNAP_WEBHOOK_SECRET that setup-backend.mjs sets).
+  const paymentId = `pay_e2e_${digits()}`;
+  const body = JSON.stringify({
+    id: `evt_e2e_${digits()}`,
+    type: "payment.succeeded",
+    livemode: false,
+    data: {
+      object: {
+        id: paymentId,
+        amount: 200,
+        metadata: {
+          kind: "credit_pack",
+          userId,
+          packKey: "credits_100",
+          credits: "100",
+          priceCents: "200",
+        },
+      },
+    },
+  });
+  const deliver = async () => {
+    const t = Math.floor(Date.now() / 1000);
+    const v1 = createHmac("sha256", "whsec_e2e_local").update(`${t}.${body}`).digest("hex");
+    const res = await request.post("http://127.0.0.1:3211/billing/snap/webhook", {
+      data: body,
+      headers: { "Content-Type": "application/json", "X-SNAP-Signature": `t=${t},v1=${v1}` },
+    });
+    expect(res.status()).toBe(200);
+  };
+  await deliver();
+  await page.reload();
+  await expect(balance).toHaveText(/^100\s*credits$/);
+  await expect(card.getByText(/· Bought$/)).toBeVisible();
+  await expect(card.getByText("+100", { exact: true })).toBeVisible();
+
+  // A redelivery doesn't grant it twice.
+  await deliver();
+  await page.reload();
+  await expect(balance).toHaveText(/^100\s*credits$/);
+  await expect(card.getByText(/· Bought$/)).toHaveCount(1);
+
+  // With the free allowance at 0 (global on this backend; restored
+  // below), a rewrite spends one credit.
+  const adminPage = await page.context().browser()!.newPage();
+  await signInOrUp(adminPage, "e2e-admin@example.test");
+  const admin = await convexAs(adminPage);
+  await admin.mutation(api.admin.seedPlans, {});
+  const free = (await admin.query(api.admin.listPlans, {})).find((p) => p.key === "free")!;
+  await admin.mutation(api.admin.updatePlan, {
+    planId: free._id,
+    patch: { monthlyQuotaSmall: 0 },
+  });
+  try {
+    await newDocument(page, "Sleep improve memory in student.");
+    await page.keyboard.press("Control+A");
+    await tool(page, "AI").click();
+    await page.getByRole("button", { name: "Improve", exact: true }).click();
+    await expect(page.getByText(/^Improved:/).first()).toBeVisible();
+    await expect
+      .poll(async () => (await convex.query(api.credits.myBalance, {}))?.balance)
+      .toBe(99);
+  } finally {
+    await admin.mutation(api.admin.updatePlan, {
+      planId: free._id,
+      patch: { monthlyQuotaSmall: free.monthlyQuotaSmall },
+    });
+    await adminPage.close();
+  }
+  await page.goto("/dashboard/subscription");
+  await expect(balance).toHaveText(/^99\s*credits$/);
+  await expect(card.getByText(/· Used$/)).toBeVisible();
 });

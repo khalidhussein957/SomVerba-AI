@@ -9,6 +9,7 @@ import {
 } from "./_generated/server";
 import { AI_FEATURES } from "./ai/intents";
 import { safeProviderForModel } from "./ai/providerStreams";
+import { insertMissingCreditPacks, loadPacks } from "./credits";
 import { insertMissingPlans, planDoc, SEED_PLANS } from "./plans";
 
 /**
@@ -172,6 +173,52 @@ export const updatePlan = mutation({
       dbPatch[key] = value === null ? undefined : value;
     }
     await ctx.db.patch(planId, dbPatch);
+    return null;
+  },
+});
+
+/** Every credit pack, inactive ones included. */
+export const listCreditPacks = query({
+  args: {},
+  returns: v.array(
+    v.object({
+      key: v.string(),
+      credits: v.number(),
+      priceCents: v.number(),
+      active: v.boolean(),
+    }),
+  ),
+  handler: async (ctx) => {
+    await requireAdmin(ctx);
+    return await loadPacks(ctx);
+  },
+});
+
+export const updateCreditPack = mutation({
+  args: {
+    key: v.string(),
+    priceCents: v.optional(v.number()),
+    active: v.optional(v.boolean()),
+  },
+  returns: v.null(),
+  handler: async (ctx, { key, priceCents, active }) => {
+    await requireAdmin(ctx);
+    if (
+      priceCents !== undefined &&
+      !(Number.isInteger(priceCents) && priceCents > 0 && priceCents <= 100_000)
+    ) {
+      throw new ConvexError("Price must be between $0.01 and $1,000.");
+    }
+    await insertMissingCreditPacks(ctx);
+    const row = await ctx.db
+      .query("creditPacks")
+      .withIndex("by_key", (q) => q.eq("key", key))
+      .unique();
+    if (row === null) throw new ConvexError(`No credit pack "${key}"`);
+    const patch: { priceCents?: number; active?: boolean } = {};
+    if (priceCents !== undefined) patch.priceCents = priceCents;
+    if (active !== undefined) patch.active = active;
+    await ctx.db.patch(row._id, patch);
     return null;
   },
 });

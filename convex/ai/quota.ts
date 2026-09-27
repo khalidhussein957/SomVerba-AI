@@ -2,9 +2,10 @@ import { ConvexError, v } from "convex/values";
 import type { Doc } from "../_generated/dataModel";
 import { internalMutation } from "../_generated/server";
 import { loadEffectivePlanKey } from "../billing/resourceQuota";
+import { addCredits, getBalance, hasLedgerEntry } from "../credits";
 import { insertMissingPlans } from "../plans";
 import { rateLimiter } from "../rateLimiter";
-import { intentLiteral } from "./intents";
+import { CREDIT_COST, intentLiteral } from "./intents";
 
 // Names users see in plan-gate errors (features absent here read as
 // "This AI action").
@@ -27,10 +28,13 @@ const FEATURE_LABELS: Record<string, string> = {
  *   - Reject intents the plan doesn't allow
  *   - Route to the plan's per-feature model, else small vs large by length
  *   - Increment the correct monthly usage counter (small vs large)
- *   - Throw when the plan's monthly quota is exhausted
+ *   - Once the tier's monthly quota is used up, spend prepaid credits
+ *     (CREDIT_COST per action); throw only when the balance is short
  */
 
 const FREE_PLAN_KEY = "free";
+
+const paidWithValidator = v.union(v.literal("quota"), v.literal("credits"));
 
 function monthKey(d: Date): string {
   const y = d.getUTCFullYear();
@@ -54,13 +58,18 @@ export const checkAndConsume = internalMutation({
     textLength: v.number(),
     intent: intentLiteral,
     feature: v.string(),
+    /** Ledger ref for a credit spend, so its refund can be matched. */
+    requestId: v.optional(v.string()),
   },
   returns: v.object({
     model: v.string(),
     tier: v.union(v.literal("small"), v.literal("large")),
     planKey: v.string(),
+    paidWith: paidWithValidator,
+    /** Credits deducted; 0 when paid from the monthly quota. */
+    creditCost: v.number(),
   }),
-  handler: async (ctx, { userId, textLength, intent, feature }) => {
+  handler: async (ctx, { userId, textLength, intent, feature, requestId }) => {
     // Burst gate. Cheap sanity check against abuse loops.
     await rateLimiter.limit(ctx, "aiAction", { key: userId, throws: true });
 
@@ -105,11 +114,6 @@ export const checkAndConsume = internalMutation({
     const tier: "small" | "large" =
       textLength <= plan.smallThresholdChars ? "small" : "large";
     const quota = tier === "small" ? plan.monthlyQuotaSmall : plan.monthlyQuotaLarge;
-    if (quota <= 0) {
-      throw new ConvexError(
-        `The ${plan.displayName} plan doesn't include ${tier === "large" ? "premium" : "standard"} AI actions. Upgrade to use this.`,
-      );
-    }
 
     // Monthly usage counter (find-or-create).
     const monthYear = monthKey(new Date());
@@ -121,11 +125,33 @@ export const checkAndConsume = internalMutation({
       .unique();
     const currentCount =
       tier === "small" ? (existing?.smallCount ?? 0) : (existing?.largeCount ?? 0);
+    const model =
+      plan.featureModels?.[feature] ??
+      (tier === "small" ? plan.smallModel : plan.largeModel);
+
+    // Quota used up (or the plan has none for this tier): credits extend
+    // the amount. The intent gate above already ran, so credits never
+    // unlock an action the plan doesn't include.
     if (currentCount >= quota) {
+      const creditCost = CREDIT_COST[tier];
+      if ((await getBalance(ctx, userId)) >= creditCost) {
+        await addCredits(ctx, userId, -creditCost, "spend", requestId);
+        return {
+          model,
+          tier,
+          planKey: plan.key,
+          paidWith: "credits" as const,
+          creditCost,
+        };
+      }
+      const kind = tier === "small" ? "standard" : "premium";
       throw new ConvexError(
-        `Monthly ${tier === "small" ? "standard" : "premium"} quota reached ` +
-          `(${quota} ${tier} actions on ${plan.displayName}). ` +
-          `Resets on the 1st of next month.`,
+        quota <= 0
+          ? `The ${plan.displayName} plan doesn't include ${kind} AI actions. ` +
+              `Upgrade, or buy AI credits (${creditCost} per ${kind} action) on your subscription page.`
+          : `Monthly ${kind} quota reached ` +
+              `(${quota} ${tier} actions on ${plan.displayName}). ` +
+              `Resets on the 1st of next month, or buy AI credits on your subscription page.`,
       );
     }
 
@@ -146,25 +172,40 @@ export const checkAndConsume = internalMutation({
       });
     }
 
-    const model =
-      plan.featureModels?.[feature] ??
-      (tier === "small" ? plan.smallModel : plan.largeModel);
-    return { model, tier, planKey: plan.key };
+    return {
+      model,
+      tier,
+      planKey: plan.key,
+      paidWith: "quota" as const,
+      creditCost: 0,
+    };
   },
 });
 
 /**
  * Roll back a reserved counter when the LLM call fails after the
  * increment (e.g. provider error, timeout). Idempotent-ish: won't decrement
- * below 0.
+ * below 0. A credit-paid run gets its credits back instead, once per
+ * requestId.
  */
 export const refund = internalMutation({
   args: {
     userId: v.id("users"),
     tier: v.union(v.literal("small"), v.literal("large")),
+    paidWith: v.optional(paidWithValidator),
+    creditCost: v.optional(v.number()),
+    requestId: v.optional(v.string()),
   },
   returns: v.null(),
-  handler: async (ctx, { userId, tier }) => {
+  handler: async (ctx, { userId, tier, paidWith, creditCost, requestId }) => {
+    if (paidWith === "credits") {
+      if (!creditCost) return null;
+      if (requestId && (await hasLedgerEntry(ctx, requestId, "refund"))) {
+        return null;
+      }
+      await addCredits(ctx, userId, creditCost, "refund", requestId);
+      return null;
+    }
     const monthYear = monthKey(new Date());
     const row = await ctx.db
       .query("usage")
