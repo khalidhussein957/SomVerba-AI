@@ -10,6 +10,7 @@ import {
   query,
 } from "./_generated/server";
 import { getProvider, requireSiteUrl } from "./billing/provider";
+import { isLiveSubscription } from "./billing/resourceQuota";
 
 /**
  * Public billing surface: checkout, cancel, resume, portal, and the
@@ -187,6 +188,87 @@ export const getPlanForAction = internalQuery({
   },
 });
 
+export const getCheckoutContext = internalQuery({
+  args: { userId: v.id("users") },
+  returns: v.object({
+    email: v.optional(v.string()),
+    name: v.optional(v.string()),
+    snapCustomerId: v.optional(v.string()),
+    hasLiveSubscription: v.boolean(),
+  }),
+  handler: async (ctx, { userId }) => {
+    const user = await ctx.db.get(userId);
+    const sub = await ctx.db
+      .query("userSubscriptions")
+      .withIndex("by_user", (q) => q.eq("userId", userId))
+      .unique();
+    return {
+      email: user?.email,
+      name: user?.name,
+      snapCustomerId: sub?.snapCustomerId,
+      hasLiveSubscription: isLiveSubscription(sub),
+    };
+  },
+});
+
+/**
+ * Stores the SNAP customer id and, once created, the pending
+ * subscription. The row stays unentitled (`incomplete`) until the
+ * webhook sees the first invoice paid.
+ */
+export const recordCheckout = internalMutation({
+  args: {
+    userId: v.id("users"),
+    snapCustomerId: v.string(),
+    pending: v.optional(
+      v.object({
+        snapSubscriptionId: v.string(),
+        planKey: v.string(),
+        interval: intervalUnion,
+        latestInvoiceId: v.string(),
+        latestInvoiceUrl: v.string(),
+      }),
+    ),
+  },
+  returns: v.null(),
+  handler: async (ctx, { userId, snapCustomerId, pending }) => {
+    const existing = await ctx.db
+      .query("userSubscriptions")
+      .withIndex("by_user", (q) => q.eq("userId", userId))
+      .unique();
+    // Re-checked here: a webhook may have activated a sub since
+    // startCheckout's check, and overwriting it would drop paid access.
+    if (pending && isLiveSubscription(existing)) {
+      throw new ConvexError(
+        "You already have a paid subscription. Cancel it before starting a new one.",
+      );
+    }
+    const fields = pending
+      ? {
+          snapCustomerId,
+          ...pending,
+          status: "incomplete" as const,
+          // Leftovers from a previous subscription.
+          currentPeriodEnd: undefined,
+          cancelAtPeriodEnd: undefined,
+          trialEndsAt: undefined,
+          lastEventAt: undefined,
+        }
+      : { snapCustomerId };
+    if (existing === null) {
+      await ctx.db.insert("userSubscriptions", {
+        userId,
+        planKey: "free",
+        since: Date.now(),
+        ...fields,
+      });
+    } else {
+      await ctx.db.patch(existing._id, fields);
+    }
+    return null;
+  },
+});
+
 export const patchCancelIntent = internalMutation({
   args: {
     subscriptionId: v.id("userSubscriptions"),
@@ -243,11 +325,10 @@ export const startCheckout = action({
     successUrl: v.string(),
     cancelUrl: v.string(),
   },
-  returns: v.object({
-    checkoutUrl: v.string(),
-    sessionId: v.string(),
-  }),
-  handler: async (ctx, { planKey, interval, successUrl, cancelUrl }) => {
+  // `checkoutUrl` is the first invoice's SNAP payment page. successUrl /
+  // cancelUrl are unused: SNAP's hosted invoice takes no redirect URLs.
+  returns: v.object({ checkoutUrl: v.string() }),
+  handler: async (ctx, { planKey, interval }) => {
     const userId = await getAuthUserId(ctx);
     if (userId === null) throw new ConvexError("Not authenticated");
     if (planKey === "free") {
@@ -276,21 +357,53 @@ export const startCheckout = action({
         `Plan ${plan.displayName} has no SNAP ${interval}ly price id configured. Paste one from the SNAP dashboard into /admin/subscriptions.`,
       );
     }
-    const session = await getProvider().createSubscriptionCheckout({
-      priceId: snapPriceId,
-      amountCents: priceCents,
-      successUrl: requireSiteUrl(successUrl),
-      cancelUrl: requireSiteUrl(cancelUrl),
-      metadata: {
+    const context = await ctx.runQuery(internal.billing.getCheckoutContext, {
+      userId,
+    });
+    // A second subscription would bill twice; plan changes go through
+    // cancel first.
+    if (context.hasLiveSubscription) {
+      throw new ConvexError(
+        "You already have a paid subscription. Cancel it before starting a new one.",
+      );
+    }
+    const provider = getProvider();
+    let snapCustomerId = context.snapCustomerId;
+    if (snapCustomerId === undefined) {
+      snapCustomerId = (
+        await provider.createCustomer({
+          email: context.email,
+          name: context.name,
+          metadata: { userId },
+          idempotencyKey: `customer:user:${userId}`,
+        })
+      ).id;
+      // Stored right away so a failed subscription call can't orphan it.
+      await ctx.runMutation(internal.billing.recordCheckout, {
         userId,
+        snapCustomerId,
+      });
+    }
+    const created = await provider.createSubscription({
+      customerId: snapCustomerId,
+      priceId: snapPriceId,
+      metadata: { userId, planKey: plan.key, interval },
+      // Business-scoped idempotency: same user + plan + interval + hour
+      // window collapses accidental double-submits into one subscription.
+      idempotencyKey: `subscription:${userId}:${plan.key}:${interval}:${Math.floor(Date.now() / (60 * 60 * 1000))}`,
+    });
+    await ctx.runMutation(internal.billing.recordCheckout, {
+      userId,
+      snapCustomerId,
+      pending: {
+        snapSubscriptionId: created.subscriptionId,
         planKey: plan.key,
         interval,
+        latestInvoiceId: created.invoiceId,
+        latestInvoiceUrl: created.payUrl,
       },
-      // Business-scoped idempotency: same user + plan + interval + hour
-      // window collapses accidental double-submits into one session.
-      idempotencyKey: `checkout:${userId}:${plan.key}:${interval}:${Math.floor(Date.now() / (60 * 60 * 1000))}`,
     });
-    return { checkoutUrl: session.url, sessionId: session.id };
+    return { checkoutUrl: created.payUrl };
   },
 });
 

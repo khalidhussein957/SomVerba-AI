@@ -167,26 +167,24 @@ export const dispatch = internalMutation({
         }
         break;
       case "checkout.session.completed":
+        // Credit packs only (subscriptions start via /v1/subscriptions).
         if (isCreditPack) {
           userId = await grantCreditPack(ctx, {
             paymentId: pickString(object, "transaction_id"),
             metadata,
             amountCents: pickNumber(object, "amount"),
           });
-        } else if (workspaceId) {
-          await handleWorkspaceCheckoutCompleted(
-            ctx,
-            object,
-            workspaceId,
-          );
-        } else {
-          userId = await handleCheckoutCompleted(ctx, object);
         }
         break;
       case "invoice.payment_failed":
-      case "invoice.paid": // some deployments emit this — treat like paid state
+      case "invoice.paid":
         {
-          const invoice = await handleInvoice(ctx, object, args.type);
+          const invoice = await handleInvoice(
+            ctx,
+            object,
+            args.type,
+            eventCreatedAt,
+          );
           userId = invoice?.userId;
           workspaceId = invoice?.workspaceId ?? workspaceId;
         }
@@ -248,12 +246,8 @@ async function handleSubscription(
   const cancelAtPeriodEnd = pickBoolean(object, "cancel_at_period_end");
   const trialEnd = pickNumber(object, "trial_end");
   const latestInvoiceId = pickString(object, "latest_invoice_id");
-  const interval = pickString(object, "interval") as
-    | "month"
-    | "year"
-    | undefined;
-
   const metadata = (object.metadata ?? {}) as Record<string, unknown>;
+  const interval = pickInterval(object, metadata);
   const userIdFromMetadata = pickString(metadata, "userId");
   const planKeyFromMetadata = pickString(metadata, "planKey");
 
@@ -273,9 +267,8 @@ async function handleSubscription(
   if (userId === undefined) return undefined;
 
   // Once we know the user, ALWAYS prefer patching their existing row
-  // (from checkout.session.completed or an earlier webhook) over
-  // inserting. Otherwise we'd leave the caller with two rows the
-  // moment subscription.created lands after checkout.completed.
+  // (from startCheckout or an earlier webhook) over inserting, so the
+  // caller never ends up with two rows.
   const existing =
     bySubscription ??
     (await ctx.db
@@ -284,6 +277,7 @@ async function handleSubscription(
       .unique());
 
   if (isStaleEvent(existing, eventCreatedAt)) return userId;
+  if (isForeignUnpaidEvent(existing, snapSubscriptionId, status)) return userId;
 
   const planKey = paidOnlyIfEntitled(
     status ?? existing?.status,
@@ -358,44 +352,11 @@ async function handleSubscriptionDeleted(
   return existing.userId;
 }
 
-async function handleCheckoutCompleted(
-  ctx: MutationCtx,
-  object: Record<string, unknown>,
-): Promise<Id<"users"> | undefined> {
-  // We treat checkout.session.completed as an informational event —
-  // the subscription lifecycle is authoritative. Still worth recording
-  // the SNAP customer id against the user for future portal sessions.
-  const metadata = (object.metadata ?? {}) as Record<string, unknown>;
-  const userIdFromMetadata = pickString(metadata, "userId");
-  const snapCustomerId = pickString(object, "customer_id");
-  if (!userIdFromMetadata || !snapCustomerId) return undefined;
-  const userId = await resolveWebhookUserId(ctx, {
-    existing: null,
-    userIdFromMetadata,
-    snapCustomerId,
-  });
-  if (userId === undefined) return undefined;
-  const existing = await ctx.db
-    .query("userSubscriptions")
-    .withIndex("by_user", (q) => q.eq("userId", userId))
-    .unique();
-  if (existing === null) {
-    await ctx.db.insert("userSubscriptions", {
-      userId,
-      planKey: "free",
-      since: Date.now(),
-      snapCustomerId,
-    });
-  } else if (existing.snapCustomerId !== snapCustomerId) {
-    await ctx.db.patch(existing._id, { snapCustomerId });
-  }
-  return userId;
-}
-
 async function handleInvoice(
   ctx: MutationCtx,
   object: Record<string, unknown>,
   type: string,
+  eventCreatedAt: number | undefined,
 ): Promise<
   | {
       userId?: Id<"users">;
@@ -409,7 +370,7 @@ async function handleInvoice(
   const snapCustomerId = pickString(object, "customer_id");
   const amount = pickNumber(object, "amount_due") ?? 0;
   const currency = (pickString(object, "currency") ?? "USD").toUpperCase();
-  const hostedUrl = pickString(object, "hosted_url");
+  const hostedUrl = pickString(object, "hosted_invoice_url");
   const paidAt = pickNumber(object, "paid_at");
   const dueAt = pickNumber(object, "due_at");
   const rawStatus = pickString(object, "status") ?? "open";
@@ -417,6 +378,10 @@ async function handleInvoice(
     type === "invoice.payment_failed"
       ? "payment_failed"
       : (rawStatus as Doc<"invoices">["status"]);
+
+  if (type === "invoice.paid" && snapSubscriptionId) {
+    await activateOnPaidInvoice(ctx, snapSubscriptionId, eventCreatedAt);
+  }
 
   // Attribution rules (Phase 9.2 review fixes #3/#4):
   //   - Require `snap_subscription_id` for confident routing —
@@ -505,6 +470,57 @@ async function handleInvoice(
   return { userId, workspaceId };
 }
 
+/**
+ * Paying a checkout's first invoice activates the `incomplete`
+ * subscription; its planKey / seatCount were written at checkout.
+ * (A recovered `past_due` one reactivates via subscription.updated,
+ * which carries the plan in metadata.)
+ */
+async function activateOnPaidInvoice(
+  ctx: MutationCtx,
+  snapSubscriptionId: string,
+  eventCreatedAt: number | undefined,
+): Promise<void> {
+  const row =
+    (await ctx.db
+      .query("workspaceSubscriptions")
+      .withIndex("by_snap_subscription", (q) =>
+        q.eq("snapSubscriptionId", snapSubscriptionId),
+      )
+      .unique()) ??
+    (await ctx.db
+      .query("userSubscriptions")
+      .withIndex("by_snap_subscription", (q) =>
+        q.eq("snapSubscriptionId", snapSubscriptionId),
+      )
+      .unique());
+  if (row === null) return;
+  if (row.status !== "incomplete") return;
+  await ctx.db.patch(row._id, {
+    status: "active",
+    lastEventAt: newerOf(row.lastEventAt, eventCreatedAt),
+  });
+}
+
+/**
+ * The row is bound to a different SNAP subscription (e.g. an abandoned
+ * earlier checkout expiring after a new one started). Only an
+ * entitling status may take the row over.
+ */
+function isForeignUnpaidEvent(
+  existing: { snapSubscriptionId?: string } | null,
+  snapSubscriptionId: string | undefined,
+  status: string | undefined,
+): boolean {
+  return (
+    existing?.snapSubscriptionId !== undefined &&
+    snapSubscriptionId !== undefined &&
+    existing.snapSubscriptionId !== snapSubscriptionId &&
+    status !== "active" &&
+    status !== "trialing"
+  );
+}
+
 // ─── Helpers ───────────────────────────────────────────────────────
 
 /**
@@ -534,12 +550,21 @@ function newerOf(
   return Math.max(a, b);
 }
 
-/** Only a paid-up (active / trialing) subscription keeps a paid planKey. */
+/**
+ * Only a paid-up (active / trialing) subscription keeps a paid planKey.
+ * `incomplete` (checkout awaiting its first invoice) keeps it too, so
+ * `invoice.paid` knows what to activate; `effectivePlanKey` still
+ * treats it as free until then.
+ */
 function paidOnlyIfEntitled(
   status: Doc<"userSubscriptions">["status"],
   planKey: string,
 ): string {
-  return status === "active" || status === "trialing" ? planKey : "free";
+  return status === "active" ||
+    status === "trialing" ||
+    status === "incomplete"
+    ? planKey
+    : "free";
 }
 
 function pickString(
@@ -548,6 +573,14 @@ function pickString(
 ): string | undefined {
   const v = obj[key];
   return typeof v === "string" && v.length > 0 ? v : undefined;
+}
+/** SNAP subscriptions carry no interval; checkout puts it in metadata. */
+function pickInterval(
+  object: Record<string, unknown>,
+  metadata: Record<string, unknown>,
+): "month" | "year" | undefined {
+  const v = pickString(object, "interval") ?? pickString(metadata, "interval");
+  return v === "month" || v === "year" ? v : undefined;
 }
 function pickNumber(
   obj: Record<string, unknown>,
@@ -670,12 +703,8 @@ async function handleWorkspaceSubscription(
   const cancelAtPeriodEnd = pickBoolean(object, "cancel_at_period_end");
   const trialEnd = pickNumber(object, "trial_end");
   const latestInvoiceId = pickString(object, "latest_invoice_id");
-  const interval = pickString(object, "interval") as
-    | "month"
-    | "year"
-    | undefined;
-
   const metadata = (object.metadata ?? {}) as Record<string, unknown>;
+  const interval = pickInterval(object, metadata);
   const planKeyFromMetadata = pickString(metadata, "planKey");
   const seatsMetadataStr = pickString(metadata, "seats");
   const seatsFromMetadata = seatsMetadataStr
@@ -700,6 +729,7 @@ async function handleWorkspaceSubscription(
       : null;
   const existing = byWorkspace ?? bySubscription;
   if (isStaleEvent(existing, eventCreatedAt)) return;
+  if (isForeignUnpaidEvent(existing, snapSubscriptionId, status)) return;
 
   const resolvedPlanKey = paidOnlyIfEntitled(
     status ?? existing?.status,
@@ -708,11 +738,18 @@ async function handleWorkspaceSubscription(
       existing?.planKey ??
       "free",
   );
-  // Seat count precedence: explicit metadata → existing row →
-  // plan.includedSeats → 1. Prevents a webhook missing `seats`
-  // metadata from silently downgrading a 20-seat sub to 1.
+  // Seat count precedence: the row already bound to this subscription
+  // (set at checkout, changed by `updateSeats`) → checkout metadata →
+  // existing row → plan.includedSeats → 1. Metadata keeps the checkout
+  // value forever, so it must not undo a later seat change.
   let seatCount: number;
-  if (Number.isFinite(seatsFromMetadata) && seatsFromMetadata > 0) {
+  if (
+    existing !== null &&
+    existing.snapSubscriptionId === snapSubscriptionId &&
+    existing.seatCount > 0
+  ) {
+    seatCount = existing.seatCount;
+  } else if (Number.isFinite(seatsFromMetadata) && seatsFromMetadata > 0) {
     seatCount = Math.floor(seatsFromMetadata);
   } else if (existing?.seatCount && existing.seatCount > 0) {
     seatCount = existing.seatCount;
@@ -800,32 +837,6 @@ async function handleWorkspaceSubscriptionDeleted(
     trialEndsAt: undefined,
     lastEventAt: newerOf(existing.lastEventAt, eventCreatedAt),
   });
-}
-
-async function handleWorkspaceCheckoutCompleted(
-  ctx: MutationCtx,
-  object: Record<string, unknown>,
-  workspaceId: Id<"workspaces">,
-): Promise<void> {
-  const workspace = await ctx.db.get(workspaceId);
-  if (workspace === null) return;
-  const snapCustomerId = pickString(object, "customer_id");
-  if (!snapCustomerId) return;
-  const existing = await ctx.db
-    .query("workspaceSubscriptions")
-    .withIndex("by_workspace", (q) => q.eq("workspaceId", workspaceId))
-    .unique();
-  if (existing === null) {
-    await ctx.db.insert("workspaceSubscriptions", {
-      workspaceId,
-      planKey: "free",
-      since: Date.now(),
-      seatCount: 1,
-      snapCustomerId,
-    });
-  } else if (existing.snapCustomerId !== snapCustomerId) {
-    await ctx.db.patch(existing._id, { snapCustomerId });
-  }
 }
 
 // ─── Query for admin / tests ───────────────────────────────────────

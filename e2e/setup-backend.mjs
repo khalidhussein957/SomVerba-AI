@@ -31,7 +31,11 @@ const env = {
   // The research flow signs up as this admin to put itself on a paid
   // plan through the normal admin API.
   ADMIN_EMAILS: "e2e-admin@example.test",
-  // The credits flow signs fake SNAP webhooks with this (flows.spec.ts).
+  // The subscription flow's stub SNAP API (started inside the test)
+  // and the secret the subscription and credits flows sign webhooks
+  // with. Test values only.
+  SNAP_API_BASE_URL: "http://127.0.0.1:4455",
+  SNAP_SECRET_KEY: "sk_test_e2e",
   SNAP_WEBHOOK_SECRET: "whsec_e2e_local",
 };
 // The CLI via node, not npx: no shell, so values with spaces (the PEM)

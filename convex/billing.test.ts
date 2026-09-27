@@ -10,6 +10,7 @@ import {
   verifyWebhookSignature,
 } from "./billing/providers/snap";
 import { getProvider } from "./billing/provider";
+import { loadEffectivePlanKey } from "./billing/resourceQuota";
 import schema from "./schema";
 import { api, internal } from "./_generated/api";
 
@@ -170,6 +171,45 @@ describe("SNAP provider request shapes", () => {
     });
     return calls;
   }
+  /** Routes "METHOD /path" to a response; an array answers successive calls. */
+  function stubSnapRoutes(routes: Record<string, unknown>) {
+    process.env.SNAP_API_BASE_URL = "https://snap.test/";
+    process.env.SNAP_SECRET_KEY = "sk_test_shape";
+    process.env.SITE_URL = "https://app.example.test";
+    const calls: Call[] = [];
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      const method = String(init.method);
+      calls.push({
+        method,
+        url,
+        headers: init.headers as Record<string, string>,
+        body: init.body === undefined ? undefined : JSON.parse(String(init.body)),
+      });
+      const key = `${method} ${new URL(url).pathname}`;
+      const route = routes[key];
+      if (route === undefined) return new Response("{}", { status: 404 });
+      const body = Array.isArray(route) ? route.shift() : route;
+      return new Response(JSON.stringify(body), { status: 200 });
+    });
+    return calls;
+  }
+  async function seedProPlan(t: ReturnType<typeof setupTest>) {
+    await t.run(async (ctx) =>
+      ctx.db.insert("plans", {
+        key: "pro",
+        displayName: "Pro",
+        monthlyQuotaSmall: 500,
+        monthlyQuotaLarge: 200,
+        maxInputChars: 4000,
+        smallThresholdChars: 500,
+        smallModel: "s",
+        largeModel: "l",
+        allowedIntents: ["improve"],
+        priceMonthlyCents: 1200,
+        snapPriceIdMonthly: "price_m",
+      }),
+    );
+  }
   function expectAuthed(call: Call) {
     expect(call.headers.Authorization).toBe("Bearer sk_test_shape");
     expect(call.headers["Content-Type"]).toBe("application/json");
@@ -197,51 +237,110 @@ describe("SNAP provider request shapes", () => {
     delete process.env.SITE_URL;
   });
 
-  test("billing.startCheckout posts the subscription checkout body", async () => {
-    const calls = stubSnap({ id: "cs_1", url: "https://pay.snap.test/cs_1", expires_at: 0 });
+  test("billing.startCheckout creates customer once, subscription, sends draft invoice", async () => {
+    const calls = stubSnapRoutes({
+      "POST /v1/customers": { id: "cus_1" },
+      "POST /v1/subscriptions": { id: "sub_1", status: "incomplete", latest_invoice_id: "in_1" },
+      // Draft until sent: the first GET has no link, the one after send does.
+      "GET /v1/invoices/in_1": [
+        { id: "in_1", status: "draft", hosted_invoice_url: null },
+        { id: "in_1", status: "open", hosted_invoice_url: "https://pay.snap.test/in_1" },
+        { id: "in_1", status: "open", hosted_invoice_url: "https://pay.snap.test/in_1" },
+      ],
+      "POST /v1/invoices/in_1/send": { id: "in_1", status: "open" },
+    });
     const t = setupTest();
     const userId = await seedUser(t);
-    await t.run(async (ctx) =>
-      ctx.db.insert("plans", {
-        key: "pro",
-        displayName: "Pro",
-        monthlyQuotaSmall: 500,
-        monthlyQuotaLarge: 200,
-        maxInputChars: 4000,
-        smallThresholdChars: 500,
-        smallModel: "s",
-        largeModel: "l",
-        allowedIntents: ["improve"],
-        priceMonthlyCents: 1200,
-        snapPriceIdMonthly: "price_m",
-      }),
+    await seedProPlan(t);
+    const as = t.withIdentity({ subject: userId, issuer: "test" });
+    const args = {
+      planKey: "pro",
+      interval: "month" as const,
+      successUrl: "/ok",
+      cancelUrl: "https://app.example.test/no",
+    };
+    const res = await as.action(api.billing.startCheckout, args);
+    expect(res).toEqual({ checkoutUrl: "https://pay.snap.test/in_1" });
+    expect(calls.map((c) => `${c.method} ${c.url.replace("https://snap.test", "")}`)).toEqual([
+      "POST /v1/customers",
+      "POST /v1/subscriptions",
+      "GET /v1/invoices/in_1",
+      "POST /v1/invoices/in_1/send",
+      "GET /v1/invoices/in_1",
+    ]);
+    const [customer, subscription] = calls;
+    expectAuthed(customer);
+    expect(customer.headers["Idempotency-Key"]).toBe(`customer:user:${userId}`);
+    expect(customer.body).toEqual({
+      email: "shape@example.test",
+      currency: "USD",
+      metadata: { userId },
+    });
+    expectAuthed(subscription);
+    expect(subscription.headers["Idempotency-Key"]).toMatch(
+      new RegExp(`^subscription:${userId}:pro:month:\\d+$`),
     );
-    const res = await t
-      .withIdentity({ subject: userId, issuer: "test" })
-      .action(api.billing.startCheckout, {
+    expect(subscription.body).toEqual({
+      customer_id: "cus_1",
+      price_id: "price_m",
+      currency: "USD",
+      metadata: { userId, planKey: "pro", interval: "month" },
+    });
+
+    // Pending, not entitled: plan stays free until the webhook.
+    const row = await t.run(async (ctx) =>
+      ctx.db
+        .query("userSubscriptions")
+        .withIndex("by_user", (q) => q.eq("userId", userId))
+        .unique(),
+    );
+    expect(row).toMatchObject({
+      snapCustomerId: "cus_1",
+      snapSubscriptionId: "sub_1",
+      status: "incomplete",
+      latestInvoiceUrl: "https://pay.snap.test/in_1",
+    });
+    expect(await t.run(async (ctx) => loadEffectivePlanKey(ctx, userId))).toBe("free");
+
+    // Second checkout reuses the stored customer id.
+    calls.length = 0;
+    await as.action(api.billing.startCheckout, args);
+    expect(calls.some((c) => c.url.endsWith("/v1/customers"))).toBe(false);
+    expect(calls[0].body).toMatchObject({ customer_id: "cus_1" });
+  });
+
+  test("startCheckout refuses while a paid subscription is live", async () => {
+    const calls = stubSnapRoutes({});
+    const t = setupTest();
+    const userId = await seedUser(t, { snapSubscriptionId: "sub_live", snapCustomerId: "cus_l" });
+    await seedProPlan(t);
+    await expect(
+      t.withIdentity({ subject: userId, issuer: "test" }).action(api.billing.startCheckout, {
         planKey: "pro",
         interval: "month",
         successUrl: "/ok",
-        cancelUrl: "https://app.example.test/no",
-      });
-    expect(res).toEqual({ checkoutUrl: "https://pay.snap.test/cs_1", sessionId: "cs_1" });
-    expect(calls).toHaveLength(1);
-    const [call] = calls;
-    expect(call.method).toBe("POST");
-    expect(call.url).toBe("https://snap.test/v1/checkout/sessions");
-    expectAuthed(call);
-    expect(call.headers["Idempotency-Key"]).toMatch(
-      new RegExp(`^checkout:${userId}:pro:month:\\d+$`),
-    );
-    expect(call.body).toEqual({
-      mode: "subscription",
-      price_id: "price_m",
-      quantity: 1,
-      amount: 1200,
-      successUrl: "https://app.example.test/ok",
-      cancelUrl: "https://app.example.test/no",
-      metadata: { userId, planKey: "pro", interval: "month" },
-    });
+        cancelUrl: "/no",
+      }),
+    ).rejects.toThrow(/already have a paid subscription/);
+    expect(calls).toHaveLength(0);
+  });
+
+  test("recordCheckout won't overwrite a sub activated mid-checkout", async () => {
+    const t = setupTest();
+    const userId = await seedUser(t, { snapSubscriptionId: "sub_live", snapCustomerId: "cus_l" });
+    await expect(
+      t.mutation(internal.billing.recordCheckout, {
+        userId,
+        snapCustomerId: "cus_l",
+        pending: {
+          snapSubscriptionId: "sub_new",
+          planKey: "pro",
+          interval: "month",
+          latestInvoiceId: "in_1",
+          latestInvoiceUrl: "https://pay",
+        },
+      }),
+    ).rejects.toThrow(/already have a paid subscription/);
   });
 
   test("billing.cancel posts at_period_end true, then false for immediate", async () => {
@@ -310,7 +409,8 @@ describe("SNAP provider request shapes", () => {
     expectAuthed(calls[0]);
     expect(calls[0].headers["Idempotency-Key"]).toBe("otc:1");
     expect(calls[0].body).toEqual({
-      amount: 2500,
+      amount: 2500,
+      currency: "USD",
       successUrl: "https://app.example.test/ok",
       cancelUrl: "https://app.example.test/no",
       metadata: { kind: "credits" },
@@ -522,7 +622,9 @@ describe("SNAP webhook dispatch", () => {
         )?.planKey,
       );
     await send("evt_i1", 1, "incomplete");
-    expect(await planKey()).toBe("free");
+    // Kept as the plan being bought, but not entitled yet.
+    expect(await planKey()).toBe("pro");
+    expect(await t.run(async (ctx) => loadEffectivePlanKey(ctx, alice))).toBe("free");
     await send("evt_i2", 2, "active");
     expect(await planKey()).toBe("pro");
     await send("evt_i3", 3, "past_due");
@@ -601,7 +703,7 @@ describe("SNAP webhook dispatch", () => {
           amount_due: 1200,
           currency: "usd",
           status: "paid",
-          hosted_url: "https://snap.example/hosted",
+          hosted_invoice_url: "https://snap.example/hosted",
           paid_at: Date.now(),
         },
       },
@@ -622,6 +724,97 @@ describe("SNAP webhook dispatch", () => {
     expect(invoices[0].amountCents).toBe(1200);
     expect(invoices[0].currency).toBe("USD");
     expect(invoices[0].status).toBe("paid");
+    expect(invoices[0].hostedUrl).toBe("https://snap.example/hosted");
+  });
+
+  async function seedPending(t: ReturnType<typeof setupTest>) {
+    return await t.run(async (ctx) => {
+      const userId = await ctx.db.insert("users", { email: "pending@example.com" });
+      await ctx.db.insert("userSubscriptions", {
+        userId,
+        planKey: "pro",
+        interval: "month",
+        since: Date.now(),
+        snapCustomerId: "cus_p",
+        snapSubscriptionId: "sub_p",
+        status: "incomplete",
+      });
+      return userId;
+    });
+  }
+  async function send(
+    t: ReturnType<typeof setupTest>,
+    id: string,
+    type: string,
+    object: Record<string, unknown>,
+  ) {
+    await t.mutation(internal.billing.webhook.dispatch, {
+      snapEventId: id,
+      type,
+      livemode: false,
+      payload: JSON.stringify({ id, type, created_at: Date.now(), data: { object } }),
+    });
+  }
+
+  test("invoice.paid for the pending subscription activates the plan", async () => {
+    const t = setupTest();
+    const userId = await seedPending(t);
+    expect(await t.run(async (ctx) => loadEffectivePlanKey(ctx, userId))).toBe("free");
+    await send(t, "evt_act_1", "invoice.paid", {
+      id: "in_p",
+      subscription_id: "sub_p",
+      customer_id: "cus_p",
+      amount_due: 1200,
+      status: "paid",
+      hosted_invoice_url: "https://pay.snap.test/in_p",
+    });
+    expect(await t.run(async (ctx) => loadEffectivePlanKey(ctx, userId))).toBe("pro");
+  });
+
+  test("subscription.updated → active activates with SNAP's documented fields", async () => {
+    const t = setupTest();
+    const userId = await seedPending(t);
+    await send(t, "evt_act_2", "subscription.updated", {
+      id: "sub_p",
+      customer_id: "cus_p",
+      price_id: "price_m",
+      status: "active",
+      current_period_end: 1_900_000_000_000,
+      cancel_at_period_end: false,
+      latest_invoice_id: "in_p",
+      metadata: { userId, planKey: "pro", interval: "year" },
+    });
+    const row = await t.run(async (ctx) =>
+      ctx.db
+        .query("userSubscriptions")
+        .withIndex("by_user", (q) => q.eq("userId", userId))
+        .unique(),
+    );
+    expect(row).toMatchObject({
+      planKey: "pro",
+      status: "active",
+      interval: "year",
+      currentPeriodEnd: 1_900_000_000_000,
+    });
+    expect(await t.run(async (ctx) => loadEffectivePlanKey(ctx, userId))).toBe("pro");
+  });
+
+  test("an abandoned earlier checkout expiring doesn't clobber the pending one", async () => {
+    const t = setupTest();
+    const userId = await seedPending(t);
+    await send(t, "evt_old_1", "subscription.updated", {
+      id: "sub_old",
+      customer_id: "cus_p",
+      status: "incomplete_expired",
+      metadata: { userId, planKey: "pro", interval: "month" },
+    });
+    const row = await t.run(async (ctx) =>
+      ctx.db
+        .query("userSubscriptions")
+        .withIndex("by_user", (q) => q.eq("userId", userId))
+        .unique(),
+    );
+    expect(row).toMatchObject({ snapSubscriptionId: "sub_p", status: "incomplete" });
   });
 });
 
@@ -1157,7 +1350,7 @@ describe("webhook resolves user via SNAP customer id fallback", () => {
       ctx.db.insert("users", { email: "alice-cf@example.com" }),
     );
     // Seed a userSubscriptions row with a customer id but no subscription id
-    // (mimics the checkout.session.completed path landing before subscription.created).
+    // (mimics startCheckout storing the customer before subscription.created).
     await t.run(async (ctx) =>
       ctx.db.insert("userSubscriptions", {
         userId: alice,

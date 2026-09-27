@@ -100,6 +100,10 @@ export default defineSchema({
     includedSeats: v.optional(v.number()),
     perSeatMonthlyCents: v.optional(v.number()),
     perSeatYearlyCents: v.optional(v.number()),
+    // SNAP per-seat prices, billed as a subscription item for seats
+    // beyond `includedSeats`.
+    snapSeatPriceIdMonthly: v.optional(v.string()),
+    snapSeatPriceIdYearly: v.optional(v.string()),
     isTeamPlan: v.optional(v.boolean()),
   }).index("by_key", ["key"]),
 
@@ -157,6 +161,8 @@ export default defineSchema({
     seatCount: v.number(),
     snapCustomerId: v.optional(v.string()),
     snapSubscriptionId: v.optional(v.string()),
+    // SNAP subscription item carrying the extra (per-seat) seats.
+    snapSeatItemId: v.optional(v.string()),
     status: v.optional(
       v.union(
         v.literal("incomplete"),
