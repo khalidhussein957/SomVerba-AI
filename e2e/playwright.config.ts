@@ -11,6 +11,9 @@ import { defineConfig } from "@playwright/test";
  *     NEXT_PUBLIC_CONVEX_SITE_URL=http://127.0.0.1:3211
  *
  * Then: npx playwright test -c e2e
+ *
+ * CI (.github/workflows/ci.yml, job `e2e`) runs these same steps on
+ * every PR and push to dev, against a throwaway local backend.
  */
 export default defineConfig({
   testDir: ".",

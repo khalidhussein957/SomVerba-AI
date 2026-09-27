@@ -45,3 +45,4 @@ next-env.d.ts
 # Playwright end-to-end output
 /test-results/
 /playwright-report/
+e2e/test-results/
