@@ -1,6 +1,7 @@
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { ConvexError, v } from "convex/values";
-import type { Id } from "./_generated/dataModel";
+import { paginationOptsValidator, paginationResultValidator } from "convex/server";
+import type { Doc, Id } from "./_generated/dataModel";
 import { internal } from "./_generated/api";
 import {
   internalMutation,
@@ -48,6 +49,23 @@ const sourceShape = v.object({
   ),
   fileId: v.optional(v.id("files")),
   updatedAt: v.number(),
+});
+
+const toSource = (r: Doc<"researchSources">) => ({
+  _id: r._id,
+  _creationTime: r._creationTime,
+  workspaceId: r.workspaceId,
+  documentId: r.documentId,
+  title: r.title,
+  url: r.url,
+  content: r.content,
+  authors: r.authors,
+  year: r.year,
+  doi: r.doi,
+  journal: r.journal,
+  origin: r.origin,
+  fileId: r.fileId,
+  updatedAt: r.updatedAt,
 });
 
 const EVIDENCE_DELETE_BATCH = 500;
@@ -102,22 +120,28 @@ export const listForWorkspace = query({
       .query("researchSources")
       .withIndex("by_workspace", (q) => q.eq("workspaceId", workspaceId))
       .take(200);
-    return rows.map((r) => ({
-      _id: r._id,
-      _creationTime: r._creationTime,
-      workspaceId: r.workspaceId,
-      documentId: r.documentId,
-      title: r.title,
-      url: r.url,
-      content: r.content,
-      authors: r.authors,
-      year: r.year,
-      doi: r.doi,
-      journal: r.journal,
-      origin: r.origin,
-      fileId: r.fileId,
-      updatedAt: r.updatedAt,
-    }));
+    return rows.map(toSource);
+  },
+});
+
+/**
+ * The research page's "Saved sources" list: newest first, a page at a
+ * time, so nothing past `listForWorkspace`'s 200-row cap goes missing.
+ */
+export const listPageForWorkspace = query({
+  args: {
+    workspaceId: v.id("workspaces"),
+    paginationOpts: paginationOptsValidator,
+  },
+  returns: paginationResultValidator(sourceShape),
+  handler: async (ctx, { workspaceId, paginationOpts }) => {
+    await requireWorkspaceRole(ctx, workspaceId, "viewer");
+    const result = await ctx.db
+      .query("researchSources")
+      .withIndex("by_workspace", (q) => q.eq("workspaceId", workspaceId))
+      .order("desc")
+      .paginate(paginationOpts);
+    return { ...result, page: result.page.map(toSource) };
   },
 });
 
@@ -139,22 +163,7 @@ export const listForDocument = query({
       .query("researchSources")
       .withIndex("by_document", (q) => q.eq("documentId", documentId))
       .take(100);
-    return rows.map((r) => ({
-      _id: r._id,
-      _creationTime: r._creationTime,
-      workspaceId: r.workspaceId,
-      documentId: r.documentId,
-      title: r.title,
-      url: r.url,
-      content: r.content,
-      authors: r.authors,
-      year: r.year,
-      doi: r.doi,
-      journal: r.journal,
-      origin: r.origin,
-      fileId: r.fileId,
-      updatedAt: r.updatedAt,
-    }));
+    return rows.map(toSource);
   },
 });
 

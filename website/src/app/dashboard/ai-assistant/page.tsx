@@ -2,7 +2,7 @@
 
 import { api } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
-import { useMutation, useQuery } from "convex/react";
+import { useMutation, usePaginatedQuery } from "convex/react";
 import {
   Bot,
   Loader2,
@@ -24,7 +24,12 @@ import { cn, errorMessage } from "@/lib/utils";
  * empty rows on cancel.
  */
 export default function AiAssistantPage() {
-  const conversations = useQuery(api.chat.listConversations);
+  const {
+    results,
+    status: listStatus,
+    loadMore,
+  } = usePaginatedQuery(api.chat.listConversations, {}, { initialNumItems: 30 });
+  const conversations = listStatus === "LoadingFirstPage" ? undefined : results;
   const create = useMutation(api.chat.createConversation);
   const del = useMutation(api.chat.deleteConversation);
   const streamingChat = useStreamingChat();
@@ -118,6 +123,18 @@ export default function AiAssistantPage() {
                 </div>
               </li>
             ))}
+            {(listStatus === "CanLoadMore" || listStatus === "LoadingMore") && (
+              <li className="p-2 text-center">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => loadMore(30)}
+                  disabled={listStatus === "LoadingMore"}
+                >
+                  Load more
+                </Button>
+              </li>
+            )}
           </ul>
         </aside>
 
@@ -193,16 +210,25 @@ function ChatPane({
   streamingPartial: string | null;
   activity: string;
 }) {
-  const messages = useQuery(api.chat.listMessages, { conversationId });
+  // Newest first from the server; reversed so the thread reads top-down.
+  const { results, status, loadMore } = usePaginatedQuery(
+    api.chat.listMessages,
+    { conversationId },
+    { initialNumItems: 50 },
+  );
+  const messages =
+    status === "LoadingFirstPage" ? undefined : results.toReversed();
+  const newestId = results[0]?._id;
   const [draft, setDraft] = useState("");
   const scrollRef = useRef<HTMLDivElement>(null);
 
+  // Follow new turns, but not when older ones are loaded above.
   useEffect(() => {
     scrollRef.current?.scrollTo({
       top: scrollRef.current.scrollHeight,
       behavior: "smooth",
     });
-  }, [messages]);
+  }, [newestId]);
 
   const submit = async () => {
     const trimmed = draft.trim();
@@ -224,6 +250,18 @@ function ChatPane({
           </div>
         ) : (
           <ul className="grid gap-4">
+            {(status === "CanLoadMore" || status === "LoadingMore") && (
+              <li className="text-center">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => loadMore(50)}
+                  disabled={status === "LoadingMore"}
+                >
+                  Load earlier messages
+                </Button>
+              </li>
+            )}
             {messages.map((m) => (
               <li key={m._id} className="flex gap-3">
                 <div

@@ -1,7 +1,12 @@
 "use client";
 
 import { api } from "@convex/_generated/api";
-import { useAction, useMutation, useQuery } from "convex/react";
+import {
+  useAction,
+  useMutation,
+  usePaginatedQuery,
+  useQuery,
+} from "convex/react";
 import { FileText, Link2, Loader2, Plus, Search, Upload } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -26,7 +31,6 @@ function dateGroup(ts: number): string {
 
 export default function DocumentsPage() {
   const router = useRouter();
-  const documents = useQuery(api.documents.list);
   const createDoc = useMutation(api.documents.create);
   const updateContent = useMutation(api.documents.updateContent);
   const generateImportUploadUrl = useMutation(
@@ -35,6 +39,21 @@ export default function DocumentsPage() {
   const importDocx = useAction(api.importDocx.run);
   const importGoogleDoc = useAction(api.importDocx.fromGoogleDocs);
   const activeWorkspaceId = useUIStore((s) => s.activeWorkspaceId);
+  // Only query a workspace we're a member of: the persisted id can be
+  // stale (removed, or another account on this browser) or still null.
+  const workspaces = useQuery(api.workspaces.listMine);
+  const workspace =
+    workspaces?.find((w) => w._id === activeWorkspaceId) ??
+    workspaces?.find((w) => w.personal) ??
+    workspaces?.[0];
+  // The workspace's documents, a page at a time. Search filters the
+  // pages loaded so far.
+  const { results, status, loadMore } = usePaginatedQuery(
+    api.documents.listForWorkspace,
+    workspace ? { workspaceId: workspace._id } : "skip",
+    { initialNumItems: 40 },
+  );
+  const documents = status === "LoadingFirstPage" ? undefined : results;
   const [busy, setBusy] = useState<"create" | "upload" | "gdocs" | null>(null);
   const [query, setQuery] = useState("");
   const [gdocsUrl, setGdocsUrl] = useState<string | null>(null);
@@ -42,7 +61,7 @@ export default function DocumentsPage() {
 
   const newDoc = (title?: string) =>
     createDoc({
-      ...(activeWorkspaceId && { workspaceId: activeWorkspaceId }),
+      ...(workspace && { workspaceId: workspace._id }),
       ...(title && { title }),
     });
 
@@ -89,7 +108,7 @@ export default function DocumentsPage() {
   const shown = (documents ?? []).filter((d) =>
     (d.title || "Untitled").toLowerCase().includes(q),
   );
-  // documents.list is newest first, so groups come out in order.
+  // Pages arrive newest edit first, so groups come out in order.
   const groups = Map.groupBy(shown, (d) => dateGroup(d.updatedAt));
 
   return (
@@ -100,7 +119,7 @@ export default function DocumentsPage() {
             Documents
           </p>
           <h1 className="mt-3 text-3xl font-semibold tracking-tight sm:text-4xl">
-            All your drafts
+            {workspace?.name ?? "Your drafts"}
           </h1>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -240,6 +259,21 @@ export default function DocumentsPage() {
           </ul>
         </section>
       ))}
+
+      {(status === "CanLoadMore" || status === "LoadingMore") && (
+        <div className="flex justify-center">
+          <Button
+            variant="outline"
+            onClick={() => loadMore(40)}
+            disabled={status === "LoadingMore"}
+          >
+            {status === "LoadingMore" && (
+              <Loader2 className="size-4 animate-spin" />
+            )}
+            Load more
+          </Button>
+        </div>
+      )}
     </div>
   );
 }

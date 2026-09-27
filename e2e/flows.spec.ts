@@ -329,6 +329,60 @@ test("cursors: each editor sees the other's caret", async ({ browser }) => {
   await ctxB.close();
 });
 
+test("documents: the page lists the workspace's documents", async ({ page }) => {
+  await signUp(page, `lister-${digits()}@example.test`);
+  const titles = [1, 2, 3].map((i) => `Paged doc ${i} ${digits()}`);
+  for (const title of titles) {
+    await newDocument(page, "Body.");
+    await page.getByPlaceholder("Untitled").fill(title);
+    await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+  }
+  const workspaces = await (await convexAs(page)).query(api.workspaces.listMine, {});
+  await page.goto("/dashboard/documents");
+  await expect(
+    page.getByRole("heading", { level: 1, name: workspaces[0].name }),
+  ).toBeVisible();
+  for (const title of titles) {
+    await expect(page.getByRole("link", { name: title })).toBeVisible();
+  }
+  await expect(page.getByRole("button", { name: "Load more" })).toHaveCount(0);
+});
+
+test("documents: past 40, Load more brings in the rest", async ({
+  page,
+  browser,
+}) => {
+  await signUp(page, `bulk-${digits()}@example.test`);
+  const convex = await convexAs(page);
+  const me = await convex.query(api.users.currentUser, {});
+  // The free plan caps documents at 5: the admin lifts it.
+  const adminCtx = await browser.newContext();
+  const adminPage = await adminCtx.newPage();
+  await signInOrUp(adminPage, "e2e-admin@example.test");
+  await (await convexAs(adminPage)).mutation(api.admin.setUserPlan, {
+    userId: me!._id,
+    planKey: "academic",
+  });
+  await adminCtx.close();
+
+  const [workspace] = await convex.query(api.workspaces.listMine, {});
+  for (let i = 1; i <= 43; i++) {
+    await convex.mutation(api.documents.create, {
+      workspaceId: workspace._id,
+      title: `Bulk ${String(i).padStart(2, "0")}`,
+    });
+  }
+  await page.goto("/dashboard/documents");
+  const cards = page.getByRole("link", { name: /^Bulk \d\d/ });
+  await expect(cards).toHaveCount(40);
+  // Newest first: the three oldest are on the next page.
+  await expect(page.getByRole("link", { name: /^Bulk 01/ })).toHaveCount(0);
+  await page.getByRole("button", { name: "Load more" }).click();
+  await expect(cards).toHaveCount(43);
+  await expect(page.getByRole("link", { name: /^Bulk 01/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Load more" })).toHaveCount(0);
+});
+
 test("organization: admin sees and revokes a pending invite", async ({ page }) => {
   await signUp(page, `orgadmin-${digits()}@example.test`);
   await page.goto("/dashboard/organization");
@@ -385,8 +439,12 @@ test("extension token: chat and rewrite streams accept it", async ({
   });
   expect(chat.status()).toBe(200);
   expect(await chat.text()).toContain("Improved: Hello there");
-  const messages = await convex.query(api.chat.listMessages, { conversationId });
-  expect(messages.map((m) => m.role)).toEqual(["user", "assistant"]);
+  // Paginated, newest first.
+  const { page: messages } = await convex.query(api.chat.listMessages, {
+    conversationId,
+    paginationOpts: { numItems: 10, cursor: null },
+  });
+  expect(messages.map((m) => m.role)).toEqual(["assistant", "user"]);
 
   const rewrite = await request.post(`${site}/ai/rewrite/stream`, {
     data: { text: "Sleep help memory.", intent: "improve", extensionToken: token },
