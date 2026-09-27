@@ -10,13 +10,7 @@ import {
   type QueryCtx,
   type MutationCtx,
 } from "./_generated/server";
-import {
-  cancelSubscription,
-  createCheckoutSession,
-  createPortalSession,
-  requireSiteUrl,
-  resumeSubscription,
-} from "./billing/snap";
+import { getProvider, requireSiteUrl } from "./billing/provider";
 import { effectivePlanKey } from "./billing/resourceQuota";
 import { requireWorkspaceRole } from "./workspaces";
 
@@ -420,7 +414,7 @@ export const startCheckout = action({
     // ponytail: one SNAP price × seats. Assumes the price id is a
     // per-seat price; plans with a flat base + extra-seat surcharge need
     // a second (per-seat) SNAP price id to bill exactly `total`.
-    const session = await createCheckoutSession({
+    const session = await getProvider().createSubscriptionCheckout({
       priceId: snapPriceId,
       quantity: seats,
       amountCents: total,
@@ -456,7 +450,7 @@ export const cancel = action({
       throw new ConvexError("No paid subscription to cancel");
     }
     // Fresh idempotency key per request (see billing.ts cancel).
-    await cancelSubscription(sub.snapSubscriptionId, {
+    await getProvider().cancelSubscription(sub.snapSubscriptionId, {
       atPeriodEnd: !immediate,
     });
     await ctx.runMutation(internal.workspaceBilling.patchCancelIntent, {
@@ -481,7 +475,7 @@ export const resume = action({
     if (sub === null || !sub.snapSubscriptionId) {
       throw new ConvexError("No subscription to resume");
     }
-    await resumeSubscription(sub.snapSubscriptionId);
+    await getProvider().resumeSubscription(sub.snapSubscriptionId);
     await ctx.runMutation(internal.workspaceBilling.patchCancelIntent, {
       subscriptionId: sub._id,
       cancelAtPeriodEnd: false,
@@ -509,7 +503,7 @@ export const openPortal = action({
         "Complete a checkout first to enable the customer portal.",
       );
     }
-    const session = await createPortalSession({
+    const session = await getProvider().createPortalSession({
       customerId: sub.snapCustomerId,
       returnUrl: requireSiteUrl(returnUrl),
       expiresInSeconds: 60 * 60,

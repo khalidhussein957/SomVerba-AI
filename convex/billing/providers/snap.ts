@@ -1,8 +1,12 @@
-import { ConvexError } from "convex/values";
+import {
+  type PaymentProvider,
+  type WebhookEvent,
+  WebhookError,
+} from "../provider";
 /**
- * SNAP payments API client. Default-runtime module — uses global
- * `fetch` and Web Crypto (`crypto.subtle`) so it slots into both
- * mutations and httpActions without needing "use node".
+ * SNAP implementation of `PaymentProvider`. Default-runtime module —
+ * uses global `fetch` and Web Crypto (`crypto.subtle`) so it slots into
+ * both mutations and httpActions without needing "use node".
  *
  * Every mutating call sends an `Idempotency-Key` header derived from
  * a stable, business-scoped string so accidental double-clicks and
@@ -12,71 +16,13 @@ import { ConvexError } from "convex/values";
  *   SNAP_API_BASE_URL      e.g. https://api.snap.example.com  (no trailing /)
  *   SNAP_SECRET_KEY        sk_test_... / sk_live_...
  *   SNAP_WEBHOOK_SECRET    whsec_...
- *   SITE_URL               public app origin; redirect URLs must match it
  *
  * Missing env vars throw when a function that needs them is called
  * so mutations that don't touch billing still work in dev without
  * SNAP configured.
  */
 
-export type SnapCheckoutSession = {
-  id: string;
-  url: string;
-  expires_at: number;
-  object: "checkout.session";
-};
-
-export type SnapSubscriptionStatus =
-  | "incomplete"
-  | "incomplete_expired"
-  | "trialing"
-  | "active"
-  | "past_due"
-  | "canceled";
-
-export type SnapSubscription = {
-  id: string;
-  object: "subscription";
-  customer_id: string;
-  price_id: string;
-  status: SnapSubscriptionStatus;
-  current_period_end?: number;
-  cancel_at_period_end?: boolean;
-  trial_end?: number;
-  latest_invoice_id?: string;
-  interval?: "month" | "year";
-  metadata?: Record<string, string>;
-};
-
-export type SnapInvoice = {
-  id: string;
-  object: "invoice";
-  amount_due: number;
-  amount_paid: number;
-  currency: string;
-  status: "draft" | "open" | "paid" | "void" | "payment_failed";
-  hosted_url?: string;
-  paid_at?: number;
-  due_at?: number;
-  subscription_id?: string;
-  customer_id?: string;
-};
-
-export type SnapPortalSession = {
-  id: string;
-  url: string;
-  expires_at: number;
-  object: "portal.session";
-};
-
-export type SnapEventEnvelope<T = unknown> = {
-  id: string;
-  type: string;
-  created_at: number;
-  livemode: boolean;
-  data: { object: T };
-  request_id?: string;
-};
+type SnapCheckoutSession = { id: string; url: string; expires_at: number };
 
 function requireEnv(name: string): string {
   const value = process.env[name];
@@ -141,117 +87,139 @@ async function snapFetch<T>(
   return JSON.parse(text) as T;
 }
 
-// ─── Redirect URLs ─────────────────────────────────────────────────
+// ─── Provider implementation ───────────────────────────────────────
 
-/**
- * Client-supplied success/cancel/return URLs must stay on our own site
- * (SITE_URL) so checkout / portal can't be used as an open redirect.
- * Accepts absolute URLs or site-relative paths; returns the absolute URL.
- */
-export function requireSiteUrl(url: string): string {
-  const site = new URL(requireEnv("SITE_URL"));
-  let parsed: URL;
-  try {
-    parsed = new URL(url, site);
-  } catch {
-    throw new ConvexError("Invalid redirect URL");
-  }
-  if (parsed.origin !== site.origin) {
-    throw new ConvexError("Redirect URL must point at this site");
-  }
-  return parsed.toString();
-}
+export const snap: PaymentProvider = {
+  // FIXME(billing): SNAP's checkout-sessions docs define only
+  // amount/successUrl/cancelUrl/allowedProviders/ttlSeconds/customer/
+  // metadata — no mode/price_id/quantity — i.e. one-time payments. The
+  // documented subscription flow is POST /v1/subscriptions {customer_id,
+  // price_id} + paying the first invoice's hosted_invoice_url, which
+  // needs a SNAP customer id we don't have before first payment.
+  // Payload kept as-is pending that decision.
+  async createSubscriptionCheckout(args) {
+    const session = await snapFetch<SnapCheckoutSession>(
+      "/v1/checkout/sessions",
+      {
+        method: "POST",
+        idempotencyKey: args.idempotencyKey,
+        body: {
+          mode: "subscription",
+          price_id: args.priceId,
+          quantity: args.quantity ?? 1,
+          amount: args.amountCents,
+          successUrl: args.successUrl,
+          cancelUrl: args.cancelUrl,
+          metadata: args.metadata,
+        },
+      },
+    );
+    return { id: session.id, url: session.url };
+  },
 
-// ─── Checkout sessions ─────────────────────────────────────────────
+  async createOneTimeCheckout(args) {
+    const session = await snapFetch<SnapCheckoutSession>(
+      "/v1/checkout/sessions",
+      {
+        method: "POST",
+        idempotencyKey: args.idempotencyKey,
+        body: {
+          amount: args.amountCents,
+          successUrl: args.successUrl,
+          cancelUrl: args.cancelUrl,
+          metadata: args.metadata,
+        },
+      },
+    );
+    return { id: session.id, url: session.url };
+  },
 
-/**
- * Recurring-subscription checkout: SNAP creates the subscription on
- * `priceId` × `quantity` once the customer pays. `amountCents` is sent
- * alongside as the expected total (display / sanity check).
- */
-export async function createCheckoutSession(args: {
-  priceId: string;
-  quantity?: number;
-  amountCents: number;
-  successUrl: string;
-  cancelUrl: string;
-  customerEmail?: string;
-  metadata?: Record<string, string>;
-  idempotencyKey?: string;
-}): Promise<SnapCheckoutSession> {
-  return await snapFetch<SnapCheckoutSession>("/v1/checkout/sessions", {
-    method: "POST",
-    idempotencyKey: args.idempotencyKey,
-    body: {
-      mode: "subscription",
-      price_id: args.priceId,
-      quantity: args.quantity ?? 1,
-      amount: args.amountCents,
-      successUrl: args.successUrl,
-      cancelUrl: args.cancelUrl,
-      customer: args.customerEmail ? { email: args.customerEmail } : undefined,
-      metadata: args.metadata,
-    },
-  });
-}
-
-// ─── Subscriptions ─────────────────────────────────────────────────
-
-export async function cancelSubscription(
-  id: string,
-  args: { atPeriodEnd: boolean; idempotencyKey?: string },
-): Promise<SnapSubscription> {
-  return await snapFetch<SnapSubscription>(
-    `/v1/subscriptions/${encodeURIComponent(id)}/cancel`,
-    {
+  async cancelSubscription(id, { atPeriodEnd }) {
+    // No fixed idempotency key: a stable one would make SNAP replay the
+    // first cancel after a cancel → resume → cancel sequence.
+    await snapFetch(`/v1/subscriptions/${encodeURIComponent(id)}/cancel`, {
       method: "POST",
-      idempotencyKey: args.idempotencyKey,
-      body: { at_period_end: args.atPeriodEnd },
-    },
-  );
-}
+      body: { at_period_end: atPeriodEnd },
+    });
+  },
 
-export async function resumeSubscription(
-  id: string,
-  args: { idempotencyKey?: string } = {},
-): Promise<SnapSubscription> {
-  return await snapFetch<SnapSubscription>(
-    `/v1/subscriptions/${encodeURIComponent(id)}/resume`,
-    {
+  async resumeSubscription(id) {
+    await snapFetch(`/v1/subscriptions/${encodeURIComponent(id)}/resume`, {
       method: "POST",
-      idempotencyKey: args.idempotencyKey,
       body: {},
-    },
-  );
-}
+    });
+  },
 
-// ─── Portal sessions ───────────────────────────────────────────────
+  async createPortalSession(args) {
+    const session = await snapFetch<{ url: string }>("/v1/portal_sessions", {
+      method: "POST",
+      body: {
+        customer_id: args.customerId,
+        return_url: args.returnUrl,
+        expires_in: args.expiresInSeconds,
+      },
+    });
+    return { url: session.url };
+  },
 
-export async function createPortalSession(args: {
-  customerId: string;
-  returnUrl: string;
-  expiresInSeconds?: number;
-  idempotencyKey?: string;
-}): Promise<SnapPortalSession> {
-  return await snapFetch<SnapPortalSession>("/v1/portal_sessions", {
-    method: "POST",
-    idempotencyKey: args.idempotencyKey,
-    body: {
-      customer_id: args.customerId,
-      return_url: args.returnUrl,
-      expires_in: args.expiresInSeconds,
-    },
-  });
-}
+  async verifyWebhook(rawBody, headers) {
+    const signature = headers.get("x-snap-signature");
+    if (signature === null) throw new WebhookError(400, "Missing signature");
+    const secret = process.env.SNAP_WEBHOOK_SECRET;
+    if (secret === undefined || secret.length === 0) {
+      console.error("SNAP_WEBHOOK_SECRET not set");
+      throw new WebhookError(500, "Server misconfigured");
+    }
+    const ok = await verifyWebhookSignature({
+      rawBody,
+      signatureHeader: signature,
+      secret,
+    });
+    if (!ok) throw new WebhookError(400, "Bad signature");
+    let event: { id?: unknown; type?: unknown; livemode?: unknown };
+    try {
+      event = JSON.parse(rawBody) as typeof event;
+    } catch {
+      throw new WebhookError(400, "Bad JSON");
+    }
+    if (
+      typeof event.id !== "string" ||
+      !event.id ||
+      typeof event.type !== "string" ||
+      !event.type
+    ) {
+      throw new WebhookError(400, "Missing id/type");
+    }
+    const normalized: WebhookEvent = {
+      id: event.id,
+      type: event.type,
+      livemode: event.livemode === true,
+    };
+    return normalized;
+  },
 
-// ─── Invoices ──────────────────────────────────────────────────────
-
-export async function getInvoice(id: string): Promise<SnapInvoice> {
-  return await snapFetch<SnapInvoice>(
-    `/v1/invoices/${encodeURIComponent(id)}`,
-    { method: "GET" },
-  );
-}
+  async refund({ paymentId, amountCents, reason, idempotencyKey }) {
+    // SNAP requires an amount; default to the payment's refundable balance.
+    let amount = amountCents;
+    if (amount === undefined) {
+      const payment = await snapFetch<{
+        amount: number;
+        refunded_amount?: number;
+      }>(`/v1/payments/${encodeURIComponent(paymentId)}`, { method: "GET" });
+      amount = payment.amount - (payment.refunded_amount ?? 0);
+    }
+    if (amount <= 0) throw new Error(`Nothing to refund on ${paymentId}`);
+    const refund = await snapFetch<{ id: string; status: string }>(
+      "/v1/refunds",
+      {
+        method: "POST",
+        idempotencyKey,
+        body: { transactionId: paymentId, amount, reason },
+      },
+    );
+    return { id: refund.id, status: refund.status };
+  },
+};
 
 // ─── Webhook signature verification ────────────────────────────────
 
