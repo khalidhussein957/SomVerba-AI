@@ -1,6 +1,6 @@
 /// <reference types="vite/client" />
 import { convexTest } from "convex-test";
-import { describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import prosemirrorSync from "@convex-dev/prosemirror-sync/test";
 import rateLimiterSchema from "../node_modules/@convex-dev/rate-limiter/src/component/schema";
 import { api, internal } from "./_generated/api";
@@ -589,3 +589,168 @@ describe("workspaceBilling — startCheckout math + validation", () => {
   });
 });
 
+describe("workspaceBilling — SNAP subscription flow", () => {
+  type Call = { method: string; path: string; key?: string; body: unknown };
+  function stubSnap(routes: Record<string, unknown>) {
+    process.env.SNAP_API_BASE_URL = "https://snap.test";
+    process.env.SNAP_SECRET_KEY = "sk_test_ws";
+    const calls: Call[] = [];
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      const method = String(init.method);
+      const path = new URL(url).pathname;
+      calls.push({
+        method,
+        path,
+        key: (init.headers as Record<string, string>)["Idempotency-Key"],
+        body: init.body === undefined ? undefined : JSON.parse(String(init.body)),
+      });
+      const body = routes[`${method} ${path}`];
+      return new Response(JSON.stringify(body ?? {}), {
+        status: body === undefined ? 404 : 200,
+      });
+    });
+    return calls;
+  }
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    delete process.env.SNAP_API_BASE_URL;
+    delete process.env.SNAP_SECRET_KEY;
+  });
+  async function seedTeamPlan(t: ReturnType<typeof setupTest>) {
+    await t.run(async (ctx) =>
+      ctx.db.insert("plans", {
+        key: "team",
+        displayName: "Team",
+        monthlyQuotaSmall: 1000,
+        monthlyQuotaLarge: 100,
+        maxInputChars: 100_000,
+        smallThresholdChars: 4000,
+        smallModel: "gemini-2.5-flash",
+        largeModel: "gemini-2.5-pro",
+        allowedIntents: [],
+        isTeamPlan: true,
+        priceMonthlyCents: 4900,
+        includedSeats: 5,
+        perSeatMonthlyCents: 800,
+        snapPriceIdMonthly: "price_team_m",
+        snapSeatPriceIdMonthly: "price_seat_m",
+      }),
+    );
+  }
+  const wsSub = (t: ReturnType<typeof setupTest>, wsId: Id<"workspaces">) =>
+    t.run(async (ctx) =>
+      ctx.db
+        .query("workspaceSubscriptions")
+        .withIndex("by_workspace", (q) => q.eq("workspaceId", wsId))
+        .unique(),
+    );
+
+  test("checkout adds the extra seats as an item; seats unlock only on invoice.paid", async () => {
+    const calls = stubSnap({
+      "POST /v1/customers": { id: "cus_ws" },
+      "POST /v1/subscriptions": { id: "sub_ws", status: "incomplete", latest_invoice_id: "in_ws" },
+      "POST /v1/subscriptions/sub_ws/items": { id: "si_1" },
+      "GET /v1/invoices/in_ws": { id: "in_ws", hosted_invoice_url: "https://pay.snap.test/in_ws" },
+    });
+    const t = setupTest();
+    const { wsId, asOwner } = await makeWorkspace(t, "flow-ws@example.com");
+    await seedTeamPlan(t);
+    const res = await asOwner.action(api.workspaceBilling.startCheckout, {
+      workspaceId: wsId,
+      planKey: "team",
+      interval: "month",
+      seats: 12,
+      successUrl: "/ok",
+      cancelUrl: "/no",
+    });
+    expect(res).toEqual({ checkoutUrl: "https://pay.snap.test/in_ws" });
+    expect(calls.map((c) => `${c.method} ${c.path}`)).toEqual([
+      "POST /v1/customers",
+      "POST /v1/subscriptions",
+      "POST /v1/subscriptions/sub_ws/items",
+      "GET /v1/invoices/in_ws",
+    ]);
+    expect(calls[0].body).toEqual({
+      email: "flow-ws@example.com",
+      name: "Team",
+      metadata: { workspaceId: wsId },
+    });
+    expect(calls[0].key).toBe(`customer:workspace:${wsId}`);
+    expect(calls[1].body).toEqual({
+      customer_id: "cus_ws",
+      price_id: "price_team_m",
+      metadata: { workspaceId: wsId, planKey: "team", interval: "month", seats: "12" },
+    });
+    // 12 seats − 5 included = 7 per-seat units.
+    expect(calls[2].body).toEqual({ price_id: "price_seat_m", quantity: 7 });
+
+    expect(await wsSub(t, wsId)).toMatchObject({
+      snapCustomerId: "cus_ws",
+      snapSubscriptionId: "sub_ws",
+      snapSeatItemId: "si_1",
+      status: "incomplete",
+      seatCount: 12,
+    });
+    const before = await asOwner.query(api.workspaceBilling.forWorkspace, { workspaceId: wsId });
+    expect(before.planKey).toBe("free");
+    expect(before.seatLimit).toBe(5);
+
+    await t.mutation(internal.billing.webhook.dispatch, {
+      snapEventId: "evt_ws_paid",
+      type: "invoice.paid",
+      livemode: false,
+      payload: JSON.stringify({
+        id: "evt_ws_paid",
+        type: "invoice.paid",
+        created_at: Date.now(),
+        data: { object: { id: "in_ws", subscription_id: "sub_ws", amount_due: 10500, status: "paid" } },
+      }),
+    });
+    const after = await asOwner.query(api.workspaceBilling.forWorkspace, { workspaceId: wsId });
+    expect(after.planKey).toBe("team");
+    expect(after.seatLimit).toBe(12);
+  });
+
+  test("updateSeats sets the item quantity and a later webhook keeps it", async () => {
+    const calls = stubSnap({ "POST /v1/subscriptions/sub_up/items/si_up": { id: "si_up" } });
+    const t = setupTest();
+    const { wsId, asOwner } = await makeWorkspace(t, "seats-up@example.com");
+    await seedTeamPlan(t);
+    await t.run(async (ctx) =>
+      ctx.db.insert("workspaceSubscriptions", {
+        workspaceId: wsId,
+        planKey: "team",
+        since: Date.now(),
+        seatCount: 12,
+        interval: "month",
+        snapSubscriptionId: "sub_up",
+        snapSeatItemId: "si_up",
+        status: "active",
+      }),
+    );
+    await asOwner.action(api.workspaceBilling.updateSeats, { workspaceId: wsId, seats: 20 });
+    expect(calls).toHaveLength(1);
+    expect(calls[0].body).toEqual({ quantity: 15 });
+    expect((await wsSub(t, wsId))?.seatCount).toBe(20);
+
+    // The checkout metadata still says 12 — it must not undo the change.
+    await t.mutation(internal.billing.webhook.dispatch, {
+      snapEventId: "evt_up",
+      type: "subscription.updated",
+      livemode: false,
+      payload: JSON.stringify({
+        id: "evt_up",
+        type: "subscription.updated",
+        created_at: Date.now(),
+        data: {
+          object: {
+            id: "sub_up",
+            status: "active",
+            metadata: { workspaceId: wsId, planKey: "team", interval: "month", seats: "12" },
+          },
+        },
+      }),
+    });
+    expect((await wsSub(t, wsId))?.seatCount).toBe(20);
+  });
+});

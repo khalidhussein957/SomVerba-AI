@@ -42,6 +42,18 @@ export function effectivePlanKey(
   return FREE_PLAN_KEY;
 }
 
+/** A paid subscription the provider is (or will keep) billing. */
+export function isLiveSubscription(
+  sub: Pick<Doc<"userSubscriptions">, "status" | "snapSubscriptionId"> | null,
+): boolean {
+  return (
+    sub?.snapSubscriptionId !== undefined &&
+    (sub.status === "active" ||
+      sub.status === "trialing" ||
+      sub.status === "past_due")
+  );
+}
+
 export async function loadEffectivePlanKey(
   ctx: QueryCtx | MutationCtx,
   userId: Id<"users">,

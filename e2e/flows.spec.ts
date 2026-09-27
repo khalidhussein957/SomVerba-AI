@@ -695,3 +695,119 @@ test("title: leaving with an unsaved title asks first", async ({ page }) => {
   await expect(titleBox).toHaveValue(title);
   expect(seen).toBeNull();
 });
+
+test("subscription: paid invoice webhook activates the plan", async ({
+  page,
+  browser,
+}) => {
+  // A stub SNAP API (SNAP_API_BASE_URL on the test backend, see
+  // setup-backend.mjs) hands startCheckout a customer, a subscription
+  // and a draft invoice that gets a pay link once sent.
+  const { createServer } = await import("node:http");
+  const { createHmac } = await import("node:crypto");
+  const run = digits();
+  const subId = `sub_e2e_${run}`;
+  const invoiceId = `in_e2e_${run}`;
+  const payUrl = `http://127.0.0.1:4455/pay/${invoiceId}`;
+  let sent = false;
+  const stub = createServer((req, res) => {
+    const json = (body: unknown) => {
+      res.setHeader("Content-Type", "application/json");
+      res.end(JSON.stringify(body));
+    };
+    const url = req.url ?? "";
+    if (url.startsWith("/pay/")) {
+      res.setHeader("Content-Type", "text/html");
+      return res.end("<h1>Stub SNAP invoice</h1>");
+    }
+    if (req.method === "POST" && url === "/v1/customers") {
+      return json({ id: `cus_e2e_${run}` });
+    }
+    if (req.method === "POST" && url === "/v1/subscriptions") {
+      return json({ id: subId, latest_invoice_id: invoiceId });
+    }
+    if (req.method === "POST" && url === `/v1/invoices/${invoiceId}/send`) {
+      sent = true;
+      return json({ id: invoiceId });
+    }
+    if (req.method === "GET" && url === `/v1/invoices/${invoiceId}`) {
+      return json({ id: invoiceId, hosted_invoice_url: sent ? payUrl : null });
+    }
+    res.statusCode = 404;
+    json({ error: { message: `stub: no route ${req.method} ${url}` } });
+  });
+  await new Promise<void>((r) => stub.listen(4455, "127.0.0.1", r));
+  try {
+    // The admin gives Pro a SNAP monthly price id.
+    const adminPage = await browser.newPage();
+    await signInOrUp(adminPage, "e2e-admin@example.test");
+    const admin = await convexAs(adminPage);
+    await admin.mutation(api.admin.seedPlans, {});
+    const pro = (await admin.query(api.admin.listPlans, {})).find(
+      (p) => p.key === "pro",
+    )!;
+    await admin.mutation(api.admin.updatePlan, {
+      planId: pro._id,
+      patch: { snapPriceIdMonthly: "price_e2e_pro_month" },
+    });
+    await adminPage.close();
+
+    await signUp(page, `subscriber-${run}@example.test`);
+    await page.goto("/dashboard/subscription");
+    await page
+      .locator("div.rounded-2xl")
+      .filter({ has: page.getByText("pro", { exact: true }) })
+      .getByRole("button", { name: "Upgrade" })
+      .click();
+    await page.waitForURL(payUrl);
+
+    // Unpaid: pending, still free, with the pay link.
+    await page.goto("/dashboard/subscription");
+    await expect(page.getByText("Status: incomplete")).toBeVisible();
+    await expect(
+      page.getByRole("link", { name: "Pay first invoice" }),
+    ).toHaveAttribute("href", payUrl);
+    const convex = await convexAs(page);
+    const effectivePlan = async () =>
+      (await convex.query(api.users.myUsage, { now: Date.now() }))?.planKey;
+    expect(await effectivePlan()).toBe("free");
+
+    const t = Math.floor(Date.now() / 1000);
+    const body = JSON.stringify({
+      id: `evt_e2e_${run}`,
+      type: "invoice.paid",
+      created_at: t,
+      data: {
+        object: {
+          id: invoiceId,
+          subscription_id: subId,
+          customer_id: `cus_e2e_${run}`,
+          amount_due: 1200,
+          currency: "usd",
+          status: "paid",
+          paid_at: t,
+        },
+      },
+    });
+    const v1 = createHmac("sha256", "whsec_e2e_local")
+      .update(`${t}.${body}`)
+      .digest("hex");
+    const res = await fetch("http://127.0.0.1:3211/billing/snap/webhook", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-SNAP-Signature": `t=${t},v1=${v1}`,
+      },
+      body,
+    });
+    expect(res.status).toBe(200);
+
+    await expect(page.getByText("Status: incomplete")).toBeHidden();
+    await expect(page.getByRole("link", { name: "Pay first invoice" })).toBeHidden();
+    await expect(page.getByText(/^Pro/).first()).toBeVisible();
+    await expect(page.getByRole("button", { name: "Current plan" })).toBeVisible();
+    expect(await effectivePlan()).toBe("pro");
+  } finally {
+    stub.close();
+  }
+});

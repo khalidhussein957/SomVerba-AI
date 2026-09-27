@@ -3,6 +3,20 @@ import {
   type WebhookEvent,
   WebhookError,
 } from "../provider";
+
+// SNAP flow: checkout sessions are one-time payments only (no `mode`),
+// so a subscription is bought like this:
+//   1. POST /v1/customers once per user / workspace; we store the id and
+//      reuse it (SNAP has no customer lookup).
+//   2. POST /v1/subscriptions {customer_id, price_id, metadata}. It stays
+//      `incomplete` until its first invoice is paid (expires after 24h).
+//   3. Workspaces with extra seats: POST /v1/subscriptions/:id/items
+//      {price_id, quantity}.
+//   4. GET /v1/invoices/:latest_invoice_id. A draft has no
+//      hosted_invoice_url until POST /v1/invoices/:id/send.
+//   5. Redirect the payer to hosted_invoice_url. Access is granted only
+//      by the webhook (invoice.paid / subscription.updated → active).
+
 /**
  * SNAP implementation of `PaymentProvider`. Default-runtime module —
  * uses global `fetch` and Web Crypto (`crypto.subtle`) so it slots into
@@ -87,34 +101,125 @@ async function snapFetch<T>(
   return JSON.parse(text) as T;
 }
 
+// ─── Unverified SNAP calls ─────────────────────────────────────────
+
+// SNAP: unverified — confirm in sandbox (body shape and `{id}` response).
+async function createSnapCustomer(
+  body: { email?: string; name?: string; metadata: Record<string, string> },
+  idempotencyKey: string,
+): Promise<{ id: string }> {
+  return await snapFetch<{ id: string }>("/v1/customers", {
+    method: "POST",
+    idempotencyKey,
+    body,
+  });
+}
+
+// SNAP: unverified — confirm in sandbox (`{price_id, quantity}` → `{id}`).
+async function addSubscriptionItem(
+  subscriptionId: string,
+  item: { priceId: string; quantity: number },
+  idempotencyKey: string,
+): Promise<{ id: string }> {
+  return await snapFetch<{ id: string }>(
+    `/v1/subscriptions/${encodeURIComponent(subscriptionId)}/items`,
+    {
+      method: "POST",
+      idempotencyKey,
+      body: { price_id: item.priceId, quantity: item.quantity },
+    },
+  );
+}
+
+// SNAP: unverified — confirm in sandbox (endpoint/method for changing an
+// item's quantity, and whether quantity 0 is accepted).
+async function updateSubscriptionItemQuantity(
+  subscriptionId: string,
+  itemId: string,
+  quantity: number,
+): Promise<void> {
+  // Random idempotency key: this sets an absolute quantity, and a fixed
+  // key would replay an old value after 5 → 6 → 5.
+  await snapFetch(
+    `/v1/subscriptions/${encodeURIComponent(subscriptionId)}/items/${encodeURIComponent(itemId)}`,
+    { method: "POST", body: { quantity } },
+  );
+}
+
 // ─── Provider implementation ───────────────────────────────────────
 
+type SnapInvoice = { id: string; hosted_invoice_url?: string | null };
+
 export const snap: PaymentProvider = {
-  // FIXME(billing): SNAP's checkout-sessions docs define only
-  // amount/successUrl/cancelUrl/allowedProviders/ttlSeconds/customer/
-  // metadata — no mode/price_id/quantity — i.e. one-time payments. The
-  // documented subscription flow is POST /v1/subscriptions {customer_id,
-  // price_id} + paying the first invoice's hosted_invoice_url, which
-  // needs a SNAP customer id we don't have before first payment.
-  // Payload kept as-is pending that decision.
-  async createSubscriptionCheckout(args) {
-    const session = await snapFetch<SnapCheckoutSession>(
-      "/v1/checkout/sessions",
-      {
-        method: "POST",
-        idempotencyKey: args.idempotencyKey,
-        body: {
-          mode: "subscription",
-          price_id: args.priceId,
-          quantity: args.quantity ?? 1,
-          amount: args.amountCents,
-          successUrl: args.successUrl,
-          cancelUrl: args.cancelUrl,
-          metadata: args.metadata,
-        },
+  async createCustomer({ idempotencyKey, ...body }) {
+    const customer = await createSnapCustomer(body, idempotencyKey);
+    return { id: customer.id };
+  },
+
+  async createSubscription(args) {
+    const sub = await snapFetch<{
+      id: string;
+      latest_invoice_id?: string | null;
+    }>("/v1/subscriptions", {
+      method: "POST",
+      idempotencyKey: args.idempotencyKey,
+      body: {
+        customer_id: args.customerId,
+        price_id: args.priceId,
+        metadata: args.metadata,
       },
+    });
+    // Added before the invoice is sent so the first invoice includes it.
+    const seatItemId = args.seatItem
+      ? (
+          await addSubscriptionItem(
+            sub.id,
+            args.seatItem,
+            `${args.idempotencyKey}:seats`,
+          )
+        ).id
+      : undefined;
+    if (!sub.latest_invoice_id) {
+      throw new Error(`SNAP subscription ${sub.id} has no invoice`);
+    }
+    const invoicePath = `/v1/invoices/${encodeURIComponent(sub.latest_invoice_id)}`;
+    let invoice = await snapFetch<SnapInvoice>(invoicePath, { method: "GET" });
+    if (!invoice.hosted_invoice_url) {
+      // Draft invoices have no pay link until sent. Send is idempotent.
+      await snapFetch(`${invoicePath}/send`, {
+        method: "POST",
+        idempotencyKey: `send:${sub.latest_invoice_id}`,
+        body: {},
+      });
+      invoice = await snapFetch<SnapInvoice>(invoicePath, { method: "GET" });
+    }
+    if (!invoice.hosted_invoice_url) {
+      throw new Error(
+        `SNAP invoice ${sub.latest_invoice_id} has no hosted_invoice_url`,
+      );
+    }
+    return {
+      subscriptionId: sub.id,
+      invoiceId: sub.latest_invoice_id,
+      payUrl: invoice.hosted_invoice_url,
+      seatItemId,
+    };
+  },
+
+  async setSeatQuantity(subscriptionId, { itemId, priceId, quantity }) {
+    if (itemId !== undefined) {
+      await updateSubscriptionItemQuantity(subscriptionId, itemId, quantity);
+      return { itemId };
+    }
+    if (priceId === undefined) {
+      throw new Error("setSeatQuantity needs an itemId or a priceId");
+    }
+    const item = await addSubscriptionItem(
+      subscriptionId,
+      { priceId, quantity },
+      `seat-item:${subscriptionId}`,
     );
-    return { id: session.id, url: session.url };
+    return { itemId: item.id };
   },
 
   async createOneTimeCheckout(args) {

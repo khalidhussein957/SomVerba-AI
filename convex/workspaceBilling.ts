@@ -11,7 +11,10 @@ import {
   type MutationCtx,
 } from "./_generated/server";
 import { getProvider, requireSiteUrl } from "./billing/provider";
-import { effectivePlanKey } from "./billing/resourceQuota";
+import {
+  effectivePlanKey,
+  isLiveSubscription,
+} from "./billing/resourceQuota";
 import { requireWorkspaceRole } from "./workspaces";
 
 /**
@@ -217,8 +220,12 @@ export const getSubForAction = internalQuery({
       _id: v.id("workspaceSubscriptions"),
       snapSubscriptionId: v.optional(v.string()),
       snapCustomerId: v.optional(v.string()),
+      snapSeatItemId: v.optional(v.string()),
       planKey: v.string(),
       seatCount: v.number(),
+      status: v.optional(statusUnion),
+      interval: v.optional(intervalUnion),
+      seatsInUse: v.number(),
     }),
   ),
   handler: async (ctx, { workspaceId }) => {
@@ -228,9 +235,119 @@ export const getSubForAction = internalQuery({
       _id: sub._id,
       snapSubscriptionId: sub.snapSubscriptionId,
       snapCustomerId: sub.snapCustomerId,
+      snapSeatItemId: sub.snapSeatItemId,
       planKey: sub.planKey,
       seatCount: sub.seatCount,
+      status: sub.status,
+      interval: sub.interval,
+      seatsInUse: await countWorkspaceMembers(ctx, workspaceId),
     };
+  },
+});
+
+/** Admin check + what checkout needs, in one read. */
+export const getCheckoutContext = internalQuery({
+  args: { workspaceId: v.id("workspaces") },
+  returns: v.object({
+    workspaceName: v.string(),
+    email: v.optional(v.string()),
+    snapCustomerId: v.optional(v.string()),
+    hasLiveSubscription: v.boolean(),
+  }),
+  handler: async (ctx, { workspaceId }) => {
+    const { userId } = await requireWorkspaceRole(ctx, workspaceId, "admin");
+    const workspace = await ctx.db.get(workspaceId);
+    if (workspace === null) throw new ConvexError("Workspace not found");
+    const user = await ctx.db.get(userId);
+    const sub = await getWorkspaceSubscription(ctx, workspaceId);
+    return {
+      workspaceName: workspace.name,
+      email: user?.email,
+      snapCustomerId: sub?.snapCustomerId,
+      hasLiveSubscription: isLiveSubscription(sub),
+    };
+  },
+});
+
+/**
+ * Stores the SNAP customer id and, once created, the pending
+ * subscription. `planKey` / `seatCount` describe what is being bought;
+ * `effectivePlanKey` / `computeSeatLimit` ignore them until the webhook
+ * marks the subscription active.
+ */
+export const recordCheckout = internalMutation({
+  args: {
+    workspaceId: v.id("workspaces"),
+    snapCustomerId: v.string(),
+    pending: v.optional(
+      v.object({
+        snapSubscriptionId: v.string(),
+        snapSeatItemId: v.optional(v.string()),
+        planKey: v.string(),
+        seatCount: v.number(),
+        interval: intervalUnion,
+        latestInvoiceId: v.string(),
+        latestInvoiceUrl: v.string(),
+      }),
+    ),
+  },
+  returns: v.null(),
+  handler: async (ctx, { workspaceId, snapCustomerId, pending }) => {
+    const existing = await getWorkspaceSubscription(ctx, workspaceId);
+    if (pending === undefined) {
+      if (existing === null) {
+        await ctx.db.insert("workspaceSubscriptions", {
+          workspaceId,
+          planKey: "free",
+          since: Date.now(),
+          seatCount: FREE_WORKSPACE_SEATS,
+          snapCustomerId,
+        });
+      } else {
+        await ctx.db.patch(existing._id, { snapCustomerId });
+      }
+      return null;
+    }
+    // Re-checked here: a webhook may have activated a sub since
+    // startCheckout's check, and overwriting it would drop paid access.
+    if (isLiveSubscription(existing)) {
+      throw new ConvexError(
+        "This workspace already has a paid subscription. Cancel it before starting a new one.",
+      );
+    }
+    const fields = {
+      snapCustomerId,
+      ...pending,
+      status: "incomplete" as const,
+      // Leftovers from a previous subscription.
+      currentPeriodEnd: undefined,
+      cancelAtPeriodEnd: undefined,
+      trialEndsAt: undefined,
+      lastEventAt: undefined,
+    };
+    if (existing === null) {
+      await ctx.db.insert("workspaceSubscriptions", {
+        workspaceId,
+        since: Date.now(),
+        ...fields,
+      });
+    } else {
+      await ctx.db.patch(existing._id, fields);
+    }
+    return null;
+  },
+});
+
+export const patchSeats = internalMutation({
+  args: {
+    subscriptionId: v.id("workspaceSubscriptions"),
+    seatCount: v.number(),
+    snapSeatItemId: v.optional(v.string()),
+  },
+  returns: v.null(),
+  handler: async (ctx, { subscriptionId, seatCount, snapSeatItemId }) => {
+    await ctx.db.patch(subscriptionId, { seatCount, snapSeatItemId });
+    return null;
   },
 });
 
@@ -248,6 +365,8 @@ export const getPlanForAction = internalQuery({
       includedSeats: v.optional(v.number()),
       perSeatMonthlyCents: v.optional(v.number()),
       perSeatYearlyCents: v.optional(v.number()),
+      snapSeatPriceIdMonthly: v.optional(v.string()),
+      snapSeatPriceIdYearly: v.optional(v.string()),
       isTeamPlan: v.optional(v.boolean()),
     }),
   ),
@@ -267,6 +386,8 @@ export const getPlanForAction = internalQuery({
       includedSeats: plan.includedSeats,
       perSeatMonthlyCents: plan.perSeatMonthlyCents,
       perSeatYearlyCents: plan.perSeatYearlyCents,
+      snapSeatPriceIdMonthly: plan.snapSeatPriceIdMonthly,
+      snapSeatPriceIdYearly: plan.snapSeatPriceIdYearly,
       isTeamPlan: plan.isTeamPlan,
     };
   },
@@ -340,20 +461,15 @@ export const startCheckout = action({
     successUrl: v.string(),
     cancelUrl: v.string(),
   },
-  returns: v.object({
-    checkoutUrl: v.string(),
-    sessionId: v.string(),
-  }),
-  handler: async (
-    ctx,
-    { workspaceId, planKey, interval, seats, successUrl, cancelUrl },
-  ) => {
-    // assertAdmin is an internalQuery — actions can run queries
-    // directly (cheaper than a full mutation transaction just to
-    // check auth). Review fix #32.
-    await ctx.runQuery(internal.workspaceBilling.assertAdmin, {
-      workspaceId,
-    });
+  // `checkoutUrl` is the first invoice's SNAP payment page; successUrl /
+  // cancelUrl are unused (SNAP's hosted invoice takes no redirect URLs).
+  returns: v.object({ checkoutUrl: v.string() }),
+  handler: async (ctx, { workspaceId, planKey, interval, seats }) => {
+    // Admin check (throws) + customer / live-subscription state.
+    const context = await ctx.runQuery(
+      internal.workspaceBilling.getCheckoutContext,
+      { workspaceId },
+    );
     if (planKey === "free") {
       throw new ConvexError("Free plan does not require checkout");
     }
@@ -411,24 +527,133 @@ export const startCheckout = action({
         `Plan ${plan.displayName} has no ${interval}ly price configured for ${seats} seat${seats === 1 ? "" : "s"}.`,
       );
     }
-    // ponytail: one SNAP price × seats. Assumes the price id is a
-    // per-seat price; plans with a flat base + extra-seat surcharge need
-    // a second (per-seat) SNAP price id to bill exactly `total`.
-    const session = await getProvider().createSubscriptionCheckout({
+    // SNAP bills the base price as the subscription and extra seats as
+    // a per-seat subscription item, mirroring `total` above.
+    const seatPriceId =
+      interval === "month"
+        ? plan.snapSeatPriceIdMonthly
+        : plan.snapSeatPriceIdYearly;
+    if (extraSeats > 0 && !seatPriceId) {
+      throw new ConvexError(
+        `Plan ${plan.displayName} has no SNAP ${interval}ly per-seat price id configured.`,
+      );
+    }
+    if (context.hasLiveSubscription) {
+      throw new ConvexError(
+        "This workspace already has a paid subscription. Cancel it before starting a new one.",
+      );
+    }
+    const provider = getProvider();
+    let snapCustomerId = context.snapCustomerId;
+    if (snapCustomerId === undefined) {
+      snapCustomerId = (
+        await provider.createCustomer({
+          email: context.email,
+          name: context.workspaceName,
+          metadata: { workspaceId },
+          idempotencyKey: `customer:workspace:${workspaceId}`,
+        })
+      ).id;
+      // Stored right away so a failed subscription call can't orphan it.
+      await ctx.runMutation(internal.workspaceBilling.recordCheckout, {
+        workspaceId,
+        snapCustomerId,
+      });
+    }
+    const created = await provider.createSubscription({
+      customerId: snapCustomerId,
       priceId: snapPriceId,
-      quantity: seats,
-      amountCents: total,
-      successUrl: requireSiteUrl(successUrl),
-      cancelUrl: requireSiteUrl(cancelUrl),
       metadata: {
         workspaceId,
         planKey: plan.key,
         interval,
         seats: String(seats),
       },
-      idempotencyKey: `wsCheckout:${workspaceId}:${plan.key}:${interval}:${seats}:${Math.floor(Date.now() / (60 * 60 * 1000))}`,
+      seatItem:
+        extraSeats > 0 && seatPriceId
+          ? { priceId: seatPriceId, quantity: extraSeats }
+          : undefined,
+      idempotencyKey: `wsSubscription:${workspaceId}:${plan.key}:${interval}:${seats}:${Math.floor(Date.now() / (60 * 60 * 1000))}`,
     });
-    return { checkoutUrl: session.url, sessionId: session.id };
+    await ctx.runMutation(internal.workspaceBilling.recordCheckout, {
+      workspaceId,
+      snapCustomerId,
+      pending: {
+        snapSubscriptionId: created.subscriptionId,
+        snapSeatItemId: created.seatItemId,
+        planKey: plan.key,
+        seatCount: seats,
+        interval,
+        latestInvoiceId: created.invoiceId,
+        latestInvoiceUrl: created.payUrl,
+      },
+    });
+    return { checkoutUrl: created.payUrl };
+  },
+});
+
+/**
+ * Changes the seat count of an active subscription: sets the SNAP seat
+ * item to the seats beyond the plan's included ones (adding the item
+ * the first time), then raises/lowers the local cap.
+ */
+export const updateSeats = action({
+  args: { workspaceId: v.id("workspaces"), seats: v.number() },
+  returns: v.null(),
+  handler: async (ctx, { workspaceId, seats }) => {
+    await ctx.runQuery(internal.workspaceBilling.assertAdmin, {
+      workspaceId,
+    });
+    if (!Number.isInteger(seats) || seats < 1 || seats > 500) {
+      throw new ConvexError("Seat count must be a whole number between 1 and 500");
+    }
+    const sub = await ctx.runQuery(
+      internal.workspaceBilling.getSubForAction,
+      { workspaceId },
+    );
+    if (
+      sub === null ||
+      !sub.snapSubscriptionId ||
+      (sub.status !== "active" && sub.status !== "trialing")
+    ) {
+      throw new ConvexError("No active paid subscription to change");
+    }
+    if (seats < sub.seatsInUse) {
+      throw new ConvexError(
+        `The workspace has ${sub.seatsInUse} members — remove some before dropping to ${seats} seats.`,
+      );
+    }
+    const plan = await ctx.runQuery(
+      internal.workspaceBilling.getPlanForAction,
+      { planKey: sub.planKey },
+    );
+    if (plan === null) throw new ConvexError(`Unknown plan: ${sub.planKey}`);
+    const extraSeats = Math.max(0, seats - (plan.includedSeats ?? 0));
+    let snapSeatItemId = sub.snapSeatItemId;
+    if (extraSeats > 0 || snapSeatItemId !== undefined) {
+      const seatPriceId =
+        sub.interval === "year"
+          ? plan.snapSeatPriceIdYearly
+          : plan.snapSeatPriceIdMonthly;
+      if (snapSeatItemId === undefined && !seatPriceId) {
+        throw new ConvexError(
+          `Plan ${plan.displayName} has no SNAP per-seat price id configured.`,
+        );
+      }
+      snapSeatItemId = (
+        await getProvider().setSeatQuantity(sub.snapSubscriptionId, {
+          itemId: snapSeatItemId,
+          priceId: seatPriceId,
+          quantity: extraSeats,
+        })
+      ).itemId;
+    }
+    await ctx.runMutation(internal.workspaceBilling.patchSeats, {
+      subscriptionId: sub._id,
+      seatCount: seats,
+      snapSeatItemId,
+    });
+    return null;
   },
 });
 
@@ -569,7 +794,13 @@ export function computeSeatLimit(
   sub: Doc<"workspaceSubscriptions"> | null,
 ): number {
   if (sub === null) return plan?.includedSeats ?? FREE_WORKSPACE_SEATS;
-  if (sub.status === "canceled" || effectivePlanKey(sub) !== sub.planKey)
+  // Any SNAP status other than active/trialing (canceled, unpaid
+  // checkout, expired checkout) keeps the plan's included seats.
+  const unpaid =
+    sub.status !== undefined &&
+    sub.status !== "active" &&
+    sub.status !== "trialing";
+  if (unpaid || effectivePlanKey(sub) !== sub.planKey)
     return plan?.includedSeats ?? FREE_WORKSPACE_SEATS;
   if (sub.seatCount > 0) return sub.seatCount;
   return plan?.includedSeats ?? FREE_WORKSPACE_SEATS;

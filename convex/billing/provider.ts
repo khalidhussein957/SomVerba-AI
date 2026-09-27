@@ -34,16 +34,37 @@ export class WebhookError extends Error {
 }
 
 export interface PaymentProvider {
-  /** Recurring checkout for `priceId` × `quantity`. */
-  createSubscriptionCheckout(args: {
-    priceId: string;
-    quantity?: number;
-    amountCents: number;
-    successUrl: string;
-    cancelUrl: string;
+  /** Creates a billing customer. There is no lookup: the caller stores
+   *  the id and reuses it for every later subscription. */
+  createCustomer(args: {
+    email?: string;
+    name?: string;
     metadata: Record<string, string>;
-    idempotencyKey?: string;
-  }): Promise<CheckoutSession>;
+    idempotencyKey: string;
+  }): Promise<{ id: string }>;
+  /**
+   * Creates an unpaid subscription (plus an optional per-seat item) and
+   * returns its first invoice's payment page. Access is granted only by
+   * the webhook once that invoice is paid — never by the redirect.
+   */
+  createSubscription(args: {
+    customerId: string;
+    priceId: string;
+    metadata: Record<string, string>;
+    idempotencyKey: string;
+    seatItem?: { priceId: string; quantity: number };
+  }): Promise<{
+    subscriptionId: string;
+    invoiceId: string;
+    payUrl: string;
+    seatItemId?: string;
+  }>;
+  /** Sets the seat item's quantity; adds the item (needs `priceId`)
+   *  when `itemId` is absent. Returns the item id. */
+  setSeatQuantity(
+    subscriptionId: string,
+    args: { itemId?: string; priceId?: string; quantity: number },
+  ): Promise<{ itemId: string }>;
   /** One-time payment of `amountCents` (USD). Webhook is authoritative. */
   createOneTimeCheckout(args: {
     amountCents: number;
