@@ -166,3 +166,54 @@ describe("per-feature models", () => {
     ).rejects.toThrow(/Unknown model "gemni-2.5-flash"/);
   });
 });
+
+describe("admin.syncPlanIntents", () => {
+  test("resets stale intent lists to code, leaves quotas and prices alone", async () => {
+    const t = setupTest();
+    const boss = await t.run(async (ctx) =>
+      ctx.db.insert("users", { email: "boss@example.com" }),
+    );
+    const asBoss = t.withIdentity({ subject: boss, issuer: "test" });
+    await asBoss.mutation(api.admin.seedPlans, {});
+    const pro = await t.run(async (ctx) =>
+      ctx.db
+        .query("plans")
+        .withIndex("by_key", (q) => q.eq("key", "pro"))
+        .unique(),
+    );
+    const codeIntents = [...pro!.allowedIntents];
+    await t.run(async (ctx) =>
+      ctx.db.patch(pro!._id, {
+        allowedIntents: ["fix", "legacy-intent"],
+        monthlyQuotaSmall: 7,
+        priceMonthlyCents: 123,
+      }),
+    );
+
+    const changes = await asBoss.mutation(api.admin.syncPlanIntents, {});
+    const proChange = changes.find((c) => c.key === "pro")!;
+    expect(proChange.removed).toEqual(["legacy-intent"]);
+    expect(proChange.added).toEqual(codeIntents.filter((i) => i !== "fix"));
+    expect(changes.find((c) => c.key === "free")).toEqual({
+      key: "free",
+      added: [],
+      removed: [],
+    });
+
+    const after = await t.run(async (ctx) => ctx.db.get(pro!._id));
+    expect(after!.allowedIntents).toEqual(codeIntents);
+    expect(after!.monthlyQuotaSmall).toBe(7);
+    expect(after!.priceMonthlyCents).toBe(123);
+  });
+
+  test("rejects non-admin", async () => {
+    const t = setupTest();
+    const userId = await t.run(async (ctx) =>
+      ctx.db.insert("users", { email: "random4@example.com" }),
+    );
+    const asUser = t.withIdentity({ subject: userId, issuer: "test" });
+    await expect(
+      asUser.mutation(api.admin.syncPlanIntents, {}),
+    ).rejects.toThrow(/Not authorized/);
+  });
+});

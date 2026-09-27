@@ -19,6 +19,36 @@ export default function AdminSubscriptionsPage() {
   const revenue = useQuery(api.admin.revenueSummary);
   const events = useQuery(api.admin.recentBillingEvents);
   const seed = useMutation(api.admin.seedPlans);
+  const sync = useMutation(api.admin.syncPlanIntents);
+
+  const syncIntents = async () => {
+    if (
+      !window.confirm(
+        "Reset every plan's allowed actions to the defaults in code? Quotas, prices and models are kept; unsaved edits on changed plans are discarded.",
+      )
+    )
+      return;
+    try {
+      const changes = (await sync({})).filter(
+        (c) => c.added.length || c.removed.length,
+      );
+      toast.success(
+        changes.length === 0
+          ? "All plans already match the code."
+          : changes
+              .map(
+                (c) =>
+                  `${c.key}: ${[
+                    ...c.added.map((i) => `+${i}`),
+                    ...c.removed.map((i) => `-${i}`),
+                  ].join(" ")}`,
+              )
+              .join("; "),
+      );
+    } catch (err) {
+      toast.error(errorMessage(err, "Sync failed."));
+    }
+  };
 
   return (
     <div className="space-y-8">
@@ -62,12 +92,19 @@ export default function AdminSubscriptionsPage() {
 
       {events && events.length > 0 && <EventsTable rows={events} />}
 
-      <div>
-        <h2 className="text-xl font-semibold tracking-tight">Plan configuration</h2>
-        <p className="mt-1 text-sm text-muted-foreground">
-          Quotas, models, pricing, and SNAP price bindings. Changes take effect
-          on the next request.
-        </p>
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h2 className="text-xl font-semibold tracking-tight">Plan configuration</h2>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Quotas, models, pricing, and SNAP price bindings. Changes take effect
+            on the next request.
+          </p>
+        </div>
+        {plans && plans.length > 0 && (
+          <Button variant="outline" size="sm" onClick={syncIntents}>
+            Sync actions from code
+          </Button>
+        )}
       </div>
 
       {plans === undefined && (
@@ -95,7 +132,14 @@ export default function AdminSubscriptionsPage() {
         </div>
       )}
 
-      {plans?.map((plan) => <PlanRow key={plan._id} plan={plan} />)}
+      {/* Keyed on intents too: PlanRow copies props into local state, so a
+          sync would otherwise leave stale chips that a later Save reverts. */}
+      {plans?.map((plan) => (
+        <PlanRow
+          key={`${plan._id}:${plan.allowedIntents.join(",")}`}
+          plan={plan}
+        />
+      ))}
     </div>
   );
 }

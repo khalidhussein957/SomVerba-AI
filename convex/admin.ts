@@ -9,7 +9,7 @@ import {
 } from "./_generated/server";
 import { AI_FEATURES } from "./ai/intents";
 import { safeProviderForModel } from "./ai/providerStreams";
-import { insertMissingPlans, planDoc } from "./plans";
+import { insertMissingPlans, planDoc, SEED_PLANS } from "./plans";
 
 /**
  * Admin surface for plans, subscriptions, and per-user usage.
@@ -80,6 +80,43 @@ export const seedPlans = mutation({
   handler: async (ctx) => {
     await requireAdmin(ctx);
     return { inserted: await insertMissingPlans(ctx) };
+  },
+});
+
+/**
+ * "Sync actions from code": inserts missing plans, then resets each
+ * existing plan's `allowedIntents` to the list in `SEED_PLANS`. Only the
+ * intent list follows code; quotas, prices, models, featureModels and
+ * display names are tuned by admins in the UI and are left alone.
+ */
+export const syncPlanIntents = mutation({
+  args: {},
+  returns: v.array(
+    v.object({
+      key: v.string(),
+      added: v.array(v.string()),
+      removed: v.array(v.string()),
+    }),
+  ),
+  handler: async (ctx) => {
+    await requireAdmin(ctx);
+    await insertMissingPlans(ctx);
+    const changes = [];
+    for (const plan of SEED_PLANS) {
+      const row = await ctx.db
+        .query("plans")
+        .withIndex("by_key", (q) => q.eq("key", plan.key))
+        .unique();
+      if (row === null) continue;
+      const code: string[] = [...plan.allowedIntents];
+      const added = code.filter((i) => !row.allowedIntents.includes(i));
+      const removed = row.allowedIntents.filter((i) => !code.includes(i));
+      if (added.length || removed.length) {
+        await ctx.db.patch(row._id, { allowedIntents: code });
+      }
+      changes.push({ key: plan.key, added, removed });
+    }
+    return changes;
   },
 });
 
