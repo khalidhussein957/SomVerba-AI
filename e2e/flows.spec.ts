@@ -618,3 +618,80 @@ test("google docs: rejects a non-Google link with a clear error", async ({
   await expect(page.getByText("No documents yet")).toBeVisible();
   await expect(page.getByRole("button", { name: "Import", exact: true })).toBeEnabled();
 });
+
+test("admin: sync actions from code", async ({ page }) => {
+  await signInOrUp(page, "e2e-admin@example.test");
+  const convex = await convexAs(page);
+  await convex.mutation(api.admin.seedPlans, {});
+  const proPlan = () =>
+    convex
+      .query(api.admin.listPlans, {})
+      .then((plans) => plans.find((p) => p.key === "pro")!);
+  const pro = await proPlan();
+  await convex.mutation(api.admin.updatePlan, {
+    planId: pro._id,
+    patch: { allowedIntents: pro.allowedIntents.filter((i) => i !== "chat") },
+  });
+
+  await page.goto("/admin/subscriptions");
+  page.once("dialog", (d) => d.accept());
+  await page.getByRole("button", { name: "Sync actions from code" }).click();
+  await expect(page.getByText(/pro: \+chat/)).toBeVisible();
+  expect((await proPlan()).allowedIntents).toContain("chat");
+});
+
+test("citations: Suggest says when nothing matches", async ({ page }) => {
+  await signUp(page, `nomatch-${digits()}@example.test`);
+  await newDocument(page, "Regular sleep improves memory consolidation in students.");
+  const convex = await convexAs(page);
+  const documentId = page.url().split("/").pop() as Id<"documents">;
+  const doc = await convex.query(api.documents.get, { id: documentId });
+  await convex.mutation(api.researchSources.saveSearchResult, {
+    workspaceId: doc!.workspaceId!,
+    title: "Ocean acidification of coral reefs",
+    authors: ["Jane Reef"],
+    year: 2018,
+    content: "Lower pH weakens coral skeletons across tropical oceans.",
+    origin: "manual",
+  });
+
+  await tool(page, "References").click();
+  await expect(page.getByText(/^APA — 1$/)).toBeVisible();
+  await page.getByRole("button", { name: "Suggest", exact: true }).click();
+  await expect(
+    page.getByText("No matching sources. Save more sources in Research, then try again."),
+  ).toBeVisible();
+});
+
+test("title: leaving with an unsaved title asks first", async ({ page }) => {
+  await signUp(page, `leaver-${digits()}@example.test`);
+  await newDocument(page, "Leave guard draft.");
+  const titleBox = page.getByPlaceholder("Untitled");
+  let seen: string | null = null;
+  page.on("dialog", (d) => {
+    seen = d.type();
+    void d.accept();
+  });
+
+  // Typed and reloaded at once: the save is still pending, so it asks.
+  await titleBox.click();
+  await page.keyboard.type(`Pending ${digits()}`);
+  await page.reload();
+  expect(seen).toBe("beforeunload");
+
+  // Typed, then given time to save: leaves without asking.
+  seen = null;
+  await titleBox.click();
+  await page.keyboard.press("ControlOrMeta+a");
+  const title = `Saved ${digits()}`;
+  await page.keyboard.type(title);
+  const convex = await convexAs(page);
+  const documentId = page.url().split("/").pop() as Id<"documents">;
+  await expect
+    .poll(async () => (await convex.query(api.documents.get, { id: documentId }))?.title)
+    .toBe(title);
+  await page.waitForTimeout(1500);
+  await page.reload();
+  await expect(titleBox).toHaveValue(title);
+  expect(seen).toBeNull();
+});

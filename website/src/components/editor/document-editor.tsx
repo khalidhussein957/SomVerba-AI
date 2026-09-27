@@ -629,22 +629,30 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
     return () => clearTimeout(t);
   }, [currentMentionIds, docId, notifyMentions]);
 
+  // Saves still on the wire; a reload/close would kill them, so the
+  // beforeunload handler below warns while this is non-zero.
+  const savesInFlight = useRef(0);
   const persist = useCallback(
     async (patch: { title?: string; contentJson?: string }) => {
       const backoffMs = [500, 1000, 2000];
       let lastError: unknown = null;
-      for (let attempt = 0; attempt < 3; attempt++) {
-        try {
-          setSaveStatus(attempt === 0 ? "saving" : "retrying");
-          await updateContent({ id: docId, ...patch });
-          setSaveStatus("saved");
-          return;
-        } catch (err) {
-          lastError = err;
-          if (attempt < 2) {
-            await new Promise((r) => setTimeout(r, backoffMs[attempt]));
+      savesInFlight.current++;
+      try {
+        for (let attempt = 0; attempt < 3; attempt++) {
+          try {
+            setSaveStatus(attempt === 0 ? "saving" : "retrying");
+            await updateContent({ id: docId, ...patch });
+            setSaveStatus("saved");
+            return;
+          } catch (err) {
+            lastError = err;
+            if (attempt < 2) {
+              await new Promise((r) => setTimeout(r, backoffMs[attempt]));
+            }
           }
         }
+      } finally {
+        savesInFlight.current--;
       }
       setSaveStatus("error");
       toast.error(
@@ -669,16 +677,27 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
 
   // Never drop a pending autosave: flush on unmount, on doc switch
   // (cleanup runs before the debouncers pick up the new docId's
-  // `persist`), and when the tab is being hidden/closed.
+  // `persist`), and when the tab is being hidden/closed. A reload/close
+  // can kill the mutation mid-flight, so while a title save is pending
+  // or in flight, beforeunload also asks "Leave site?" (like
+  // prosemirror-sync's warnOnUnsyncedClose does for content).
   useEffect(() => {
     const flush = () => {
       debouncedSaveTitle.flush();
     };
+    const guard = (e: BeforeUnloadEvent) => {
+      const unsaved = debouncedSaveTitle.pending() || savesInFlight.current > 0;
+      flush();
+      if (unsaved) {
+        e.preventDefault();
+        e.returnValue = ""; // older Chrome/Edge (<119) ignore preventDefault
+      }
+    };
     window.addEventListener("pagehide", flush);
-    window.addEventListener("beforeunload", flush);
+    window.addEventListener("beforeunload", guard);
     return () => {
       window.removeEventListener("pagehide", flush);
-      window.removeEventListener("beforeunload", flush);
+      window.removeEventListener("beforeunload", guard);
       flush();
     };
   }, [docId, debouncedSaveTitle]);

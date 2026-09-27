@@ -1309,7 +1309,8 @@ function ReferencesTab({
             <p className="text-xs text-muted-foreground">Finding sources…</p>
           ) : suggestions.length === 0 ? (
             <p className="text-xs italic text-muted-foreground">
-              None of your sources match this sentence.
+              No matching sources. Save more sources in Research, then try
+              again.
             </p>
           ) : (
             <ul className="grid gap-1">
