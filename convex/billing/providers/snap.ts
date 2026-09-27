@@ -8,10 +8,10 @@ import {
 // so a subscription is bought like this:
 //   1. POST /v1/customers once per user / workspace; we store the id and
 //      reuse it (SNAP has no customer lookup).
-//   2. POST /v1/subscriptions {customer_id, price_id, metadata}. It stays
+//   2. POST /v1/subscriptions {customerId, priceId, metadata}. It stays
 //      `incomplete` until its first invoice is paid (expires after 24h).
 //   3. Workspaces with extra seats: POST /v1/subscriptions/:id/items
-//      {price_id, quantity}.
+//      {priceId, quantity}.
 //   4. GET /v1/invoices/:latest_invoice_id. A draft has no
 //      hosted_invoice_url until POST /v1/invoices/:id/send.
 //   5. Redirect the payer to hosted_invoice_url. Access is granted only
@@ -119,7 +119,7 @@ async function createSnapCustomer(
   });
 }
 
-// SNAP: unverified — confirm in sandbox (`{price_id, quantity}` → `{id}`).
+// SNAP: unverified — confirm in sandbox (`{priceId, quantity}` → `{id}`).
 async function addSubscriptionItem(
   subscriptionId: string,
   item: { priceId: string; quantity: number },
@@ -130,7 +130,7 @@ async function addSubscriptionItem(
     {
       method: "POST",
       idempotencyKey,
-      body: { price_id: item.priceId, quantity: item.quantity },
+      body: { priceId: item.priceId, quantity: item.quantity },
     },
   );
 }
@@ -168,8 +168,8 @@ export const snap: PaymentProvider = {
       method: "POST",
       idempotencyKey: args.idempotencyKey,
       body: {
-        customer_id: args.customerId,
-        price_id: args.priceId,
+        customerId: args.customerId,
+        priceId: args.priceId,
         currency: CURRENCY,
         metadata: args.metadata,
       },
