@@ -7,20 +7,18 @@ import {
   internalQuery,
   type MutationCtx,
 } from "../_generated/server";
-import { verifyWebhookSignature } from "./snap";
+import { getProvider, type WebhookEvent, WebhookError } from "./provider";
 
 /**
- * SNAP webhook receiver. Verifies the `X-SNAP-Signature` HMAC, checks
- * `event.id` for idempotency, then dispatches to the right internal
- * mutation for the event type.
+ * Payment webhook receiver. The provider authenticates the request
+ * (SNAP: `X-SNAP-Signature` HMAC), then `dispatch` checks `event.id`
+ * for idempotency and routes on the event type.
  *
  * Returns 200 for any event we successfully persist — even ones we
  * don't recognise — so SNAP doesn't retry forever. Signature failure
  * returns 400. Retryable server errors return 500 so SNAP retries per
  * its exponential-backoff schedule.
  */
-
-const SIGNATURE_HEADER = "x-snap-signature";
 
 type EventEnvelope = {
   id: string;
@@ -35,31 +33,15 @@ export const receive = httpAction(async (ctx, request) => {
   if (request.method !== "POST") {
     return new Response("Method not allowed", { status: 405 });
   }
-  const signature = request.headers.get(SIGNATURE_HEADER);
-  if (signature === null) {
-    return new Response("Missing signature", { status: 400 });
-  }
-  const secret = process.env.SNAP_WEBHOOK_SECRET;
-  if (secret === undefined || secret.length === 0) {
-    console.error("SNAP_WEBHOOK_SECRET not set");
-    return new Response("Server misconfigured", { status: 500 });
-  }
   const rawBody = await request.text();
-  const ok = await verifyWebhookSignature({
-    rawBody,
-    signatureHeader: signature,
-    secret,
-  });
-  if (!ok) return new Response("Bad signature", { status: 400 });
-
-  let event: EventEnvelope;
+  let event: WebhookEvent;
   try {
-    event = JSON.parse(rawBody) as EventEnvelope;
-  } catch {
-    return new Response("Bad JSON", { status: 400 });
-  }
-  if (!event.id || !event.type) {
-    return new Response("Missing id/type", { status: 400 });
+    event = await getProvider().verifyWebhook(rawBody, request.headers);
+  } catch (err) {
+    if (err instanceof WebhookError) {
+      return new Response(err.message, { status: err.status });
+    }
+    throw err;
   }
 
   // Idempotency + audit are handled inside the internal mutation so
@@ -67,7 +49,7 @@ export const receive = httpAction(async (ctx, request) => {
   const args = {
     snapEventId: event.id,
     type: event.type,
-    livemode: event.livemode ?? false,
+    livemode: event.livemode,
     payload: rawBody,
   };
   try {

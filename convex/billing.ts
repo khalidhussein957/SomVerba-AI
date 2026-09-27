@@ -9,13 +9,7 @@ import {
   mutation,
   query,
 } from "./_generated/server";
-import {
-  cancelSubscription,
-  createCheckoutSession,
-  createPortalSession,
-  requireSiteUrl,
-  resumeSubscription,
-} from "./billing/snap";
+import { getProvider, requireSiteUrl } from "./billing/provider";
 
 /**
  * Public billing surface: checkout, cancel, resume, portal, and the
@@ -282,7 +276,7 @@ export const startCheckout = action({
         `Plan ${plan.displayName} has no SNAP ${interval}ly price id configured. Paste one from the SNAP dashboard into /admin/subscriptions.`,
       );
     }
-    const session = await createCheckoutSession({
+    const session = await getProvider().createSubscriptionCheckout({
       priceId: snapPriceId,
       amountCents: priceCents,
       successUrl: requireSiteUrl(successUrl),
@@ -317,10 +311,9 @@ export const cancel = action({
     if (sub === null || !sub.snapSubscriptionId) {
       throw new ConvexError("No paid subscription to cancel");
     }
-    // No fixed idempotency key: a stable one would make SNAP replay the
-    // first cancel after a cancel → resume → cancel sequence. snapFetch
-    // generates a fresh key per request.
-    await cancelSubscription(sub.snapSubscriptionId, {
+    // No fixed idempotency key: a stable one would make the provider
+    // replay the first cancel after a cancel → resume → cancel sequence.
+    await getProvider().cancelSubscription(sub.snapSubscriptionId, {
       atPeriodEnd: !immediate,
     });
     // Optimistic patch — the webhook will also fire.
@@ -344,7 +337,7 @@ export const resume = action({
     if (sub === null || !sub.snapSubscriptionId) {
       throw new ConvexError("No subscription to resume");
     }
-    await resumeSubscription(sub.snapSubscriptionId);
+    await getProvider().resumeSubscription(sub.snapSubscriptionId);
     await ctx.runMutation(internal.billing.patchCancelIntent, {
       subscriptionId: sub._id,
       cancelAtPeriodEnd: false,
@@ -365,7 +358,7 @@ export const openPortal = action({
     if (sub === null || !sub.snapCustomerId) {
       throw new ConvexError("Complete a checkout first to enable the customer portal");
     }
-    const session = await createPortalSession({
+    const session = await getProvider().createPortalSession({
       customerId: sub.snapCustomerId,
       returnUrl: requireSiteUrl(returnUrl),
       expiresInSeconds: 60 * 60, // 1h
