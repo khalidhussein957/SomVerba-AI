@@ -101,6 +101,10 @@ async function snapFetch<T>(
   return JSON.parse(text) as T;
 }
 
+// SNAP V1 is USD-only and rejects creates without `currency: "USD"`
+// ("`currency` must be \"USD\" in V1"), even where its docs omit it.
+const CURRENCY = "USD";
+
 // ─── Unverified SNAP calls ─────────────────────────────────────────
 
 // SNAP: unverified — confirm in sandbox (body shape and `{id}` response).
@@ -111,7 +115,7 @@ async function createSnapCustomer(
   return await snapFetch<{ id: string }>("/v1/customers", {
     method: "POST",
     idempotencyKey,
-    body,
+    body: { ...body, currency: CURRENCY },
   });
 }
 
@@ -166,6 +170,7 @@ export const snap: PaymentProvider = {
       body: {
         customer_id: args.customerId,
         price_id: args.priceId,
+        currency: CURRENCY,
         metadata: args.metadata,
       },
     });
@@ -230,6 +235,7 @@ export const snap: PaymentProvider = {
         idempotencyKey: args.idempotencyKey,
         body: {
           amount: args.amountCents,
+          currency: CURRENCY,
           successUrl: args.successUrl,
           cancelUrl: args.cancelUrl,
           metadata: args.metadata,
@@ -319,7 +325,7 @@ export const snap: PaymentProvider = {
       {
         method: "POST",
         idempotencyKey,
-        body: { transactionId: paymentId, amount, reason },
+        body: { transactionId: paymentId, amount, currency: CURRENCY, reason },
       },
     );
     return { id: refund.id, status: refund.status };

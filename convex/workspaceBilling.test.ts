@@ -671,7 +671,8 @@ describe("workspaceBilling — SNAP subscription flow", () => {
       "GET /v1/invoices/in_ws",
     ]);
     expect(calls[0].body).toEqual({
-      email: "flow-ws@example.com",
+      email: "flow-ws@example.com",
+      currency: "USD",
       name: "Team",
       metadata: { workspaceId: wsId },
     });
@@ -679,6 +680,7 @@ describe("workspaceBilling — SNAP subscription flow", () => {
     expect(calls[1].body).toEqual({
       customer_id: "cus_ws",
       price_id: "price_team_m",
+      currency: "USD",
       metadata: { workspaceId: wsId, planKey: "team", interval: "month", seats: "12" },
     });
     // 12 seats − 5 included = 7 per-seat units.

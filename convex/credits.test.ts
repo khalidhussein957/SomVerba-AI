@@ -217,7 +217,8 @@ describe("buyPack", () => {
       new RegExp(`^credits:${userId}:credits_100:200:\\d+$`),
     );
     expect(calls[0].body).toEqual({
-      amount: 200,
+      amount: 200,
+      currency: "USD",
       successUrl: "https://app.example.test/dashboard/subscription?credits=1",
       cancelUrl: "https://app.example.test/dashboard/subscription?cancelled=1",
       metadata: {

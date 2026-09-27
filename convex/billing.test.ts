@@ -272,7 +272,8 @@ describe("SNAP provider request shapes", () => {
     expectAuthed(customer);
     expect(customer.headers["Idempotency-Key"]).toBe(`customer:user:${userId}`);
     expect(customer.body).toEqual({
-      email: "shape@example.test",
+      email: "shape@example.test",
+      currency: "USD",
       metadata: { userId },
     });
     expectAuthed(subscription);
@@ -282,6 +283,7 @@ describe("SNAP provider request shapes", () => {
     expect(subscription.body).toEqual({
       customer_id: "cus_1",
       price_id: "price_m",
+      currency: "USD",
       metadata: { userId, planKey: "pro", interval: "month" },
     });
 
@@ -407,7 +409,8 @@ describe("SNAP provider request shapes", () => {
     expectAuthed(calls[0]);
     expect(calls[0].headers["Idempotency-Key"]).toBe("otc:1");
     expect(calls[0].body).toEqual({
-      amount: 2500,
+      amount: 2500,
+      currency: "USD",
       successUrl: "https://app.example.test/ok",
       cancelUrl: "https://app.example.test/no",
       metadata: { kind: "credits" },
