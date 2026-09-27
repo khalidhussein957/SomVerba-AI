@@ -1,13 +1,15 @@
 /// <reference types="vite/client" />
 import { convexTest } from "convex-test";
-import { describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import prosemirrorSync from "@convex-dev/prosemirror-sync/test";
 import rateLimiterSchema from "../node_modules/@convex-dev/rate-limiter/src/component/schema";
 import {
   parseSignatureHeader,
   signPayloadForTest,
+  snap,
   verifyWebhookSignature,
-} from "./billing/snap";
+} from "./billing/providers/snap";
+import { getProvider } from "./billing/provider";
 import schema from "./schema";
 import { api, internal } from "./_generated/api";
 
@@ -106,6 +108,213 @@ describe("SNAP webhook signature verification", () => {
         toleranceSeconds: 300,
       }),
     ).toBe(false);
+  });
+});
+
+// ─── Provider interface ───────────────────────────────────────────
+
+describe("payment provider", () => {
+  test("getProvider() is SNAP and the webhook route verifies through it", async () => {
+    expect(getProvider()).toBe(snap);
+    process.env.SNAP_WEBHOOK_SECRET = "whsec_route_test";
+    const t = setupTest();
+    const rawBody = JSON.stringify({
+      id: "evt_route_1",
+      type: "webhook.test",
+      livemode: false,
+      data: { object: {} },
+    });
+    const signature = await signPayloadForTest({
+      rawBody,
+      secret: "whsec_route_test",
+      timestamp: Math.floor(Date.now() / 1000),
+    });
+    const bad = await t.fetch("/billing/snap/webhook", {
+      method: "POST",
+      headers: { "X-SNAP-Signature": signature.replace(/v1=\w+/, `v1=${"0".repeat(64)}`) },
+      body: rawBody,
+    });
+    expect(bad.status).toBe(400);
+    const ok = await t.fetch("/billing/snap/webhook", {
+      method: "POST",
+      headers: { "X-SNAP-Signature": signature },
+      body: rawBody,
+    });
+    expect(ok.status).toBe(200);
+    expect(
+      await t.query(internal.billing.webhook.getEventByExternalId, {
+        snapEventId: "evt_route_1",
+      }),
+    ).not.toBeNull();
+    delete process.env.SNAP_WEBHOOK_SECRET;
+  });
+});
+
+// ─── SNAP request shapes (same wire format as the pre-interface client) ─
+
+describe("SNAP provider request shapes", () => {
+  type Call = { method: string; url: string; headers: Record<string, string>; body: unknown };
+  function stubSnap(response: Record<string, unknown>) {
+    process.env.SNAP_API_BASE_URL = "https://snap.test/";
+    process.env.SNAP_SECRET_KEY = "sk_test_shape";
+    process.env.SITE_URL = "https://app.example.test";
+    const calls: Call[] = [];
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      calls.push({
+        method: String(init.method),
+        url,
+        headers: init.headers as Record<string, string>,
+        body: init.body === undefined ? undefined : JSON.parse(String(init.body)),
+      });
+      return new Response(JSON.stringify(response), { status: 200 });
+    });
+    return calls;
+  }
+  function expectAuthed(call: Call) {
+    expect(call.headers.Authorization).toBe("Bearer sk_test_shape");
+    expect(call.headers["Content-Type"]).toBe("application/json");
+    expect(call.headers["Idempotency-Key"]).toBeTruthy();
+  }
+  async function seedUser(t: ReturnType<typeof setupTest>, sub?: Record<string, string>) {
+    return await t.run(async (ctx) => {
+      const userId = await ctx.db.insert("users", { email: "shape@example.test" });
+      if (sub) {
+        await ctx.db.insert("userSubscriptions", {
+          userId,
+          planKey: "pro",
+          since: Date.now(),
+          status: "active",
+          ...sub,
+        });
+      }
+      return userId;
+    });
+  }
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    delete process.env.SNAP_API_BASE_URL;
+    delete process.env.SNAP_SECRET_KEY;
+    delete process.env.SITE_URL;
+  });
+
+  test("billing.startCheckout posts the subscription checkout body", async () => {
+    const calls = stubSnap({ id: "cs_1", url: "https://pay.snap.test/cs_1", expires_at: 0 });
+    const t = setupTest();
+    const userId = await seedUser(t);
+    await t.run(async (ctx) =>
+      ctx.db.insert("plans", {
+        key: "pro",
+        displayName: "Pro",
+        monthlyQuotaSmall: 500,
+        monthlyQuotaLarge: 200,
+        maxInputChars: 4000,
+        smallThresholdChars: 500,
+        smallModel: "s",
+        largeModel: "l",
+        allowedIntents: ["improve"],
+        priceMonthlyCents: 1200,
+        snapPriceIdMonthly: "price_m",
+      }),
+    );
+    const res = await t
+      .withIdentity({ subject: userId, issuer: "test" })
+      .action(api.billing.startCheckout, {
+        planKey: "pro",
+        interval: "month",
+        successUrl: "/ok",
+        cancelUrl: "https://app.example.test/no",
+      });
+    expect(res).toEqual({ checkoutUrl: "https://pay.snap.test/cs_1", sessionId: "cs_1" });
+    expect(calls).toHaveLength(1);
+    const [call] = calls;
+    expect(call.method).toBe("POST");
+    expect(call.url).toBe("https://snap.test/v1/checkout/sessions");
+    expectAuthed(call);
+    expect(call.headers["Idempotency-Key"]).toMatch(
+      new RegExp(`^checkout:${userId}:pro:month:\\d+$`),
+    );
+    expect(call.body).toEqual({
+      mode: "subscription",
+      price_id: "price_m",
+      quantity: 1,
+      amount: 1200,
+      successUrl: "https://app.example.test/ok",
+      cancelUrl: "https://app.example.test/no",
+      metadata: { userId, planKey: "pro", interval: "month" },
+    });
+  });
+
+  test("billing.cancel posts at_period_end true, then false for immediate", async () => {
+    const calls = stubSnap({ id: "sub_x", object: "subscription" });
+    const t = setupTest();
+    const userId = await seedUser(t, { snapSubscriptionId: "sub/x 1" });
+    const as = t.withIdentity({ subject: userId, issuer: "test" });
+    await as.action(api.billing.cancel, {});
+    await as.action(api.billing.cancel, { immediate: true });
+    expect(calls).toHaveLength(2);
+    for (const call of calls) {
+      expect(call.method).toBe("POST");
+      expect(call.url).toBe("https://snap.test/v1/subscriptions/sub%2Fx%201/cancel");
+      expectAuthed(call);
+    }
+    expect(calls[0].body).toEqual({ at_period_end: true });
+    expect(calls[1].body).toEqual({ at_period_end: false });
+    // Fresh key per request (a fixed one would replay the first cancel).
+    expect(calls[0].headers["Idempotency-Key"]).not.toBe(calls[1].headers["Idempotency-Key"]);
+  });
+
+  test("billing.resume posts an empty body", async () => {
+    const calls = stubSnap({ id: "sub_r", object: "subscription" });
+    const t = setupTest();
+    const userId = await seedUser(t, { snapSubscriptionId: "sub_r" });
+    await t.withIdentity({ subject: userId, issuer: "test" }).action(api.billing.resume, {});
+    expect(calls).toHaveLength(1);
+    expect(calls[0].method).toBe("POST");
+    expect(calls[0].url).toBe("https://snap.test/v1/subscriptions/sub_r/resume");
+    expectAuthed(calls[0]);
+    expect(calls[0].body).toEqual({});
+  });
+
+  test("billing.openPortal posts customer_id / return_url / expires_in", async () => {
+    const calls = stubSnap({ id: "ps_1", url: "https://portal.snap.test/ps_1", expires_at: 0 });
+    const t = setupTest();
+    const userId = await seedUser(t, { snapCustomerId: "cus_1" });
+    const res = await t
+      .withIdentity({ subject: userId, issuer: "test" })
+      .action(api.billing.openPortal, { returnUrl: "/dashboard/subscription" });
+    expect(res).toEqual({ portalUrl: "https://portal.snap.test/ps_1" });
+    expect(calls).toHaveLength(1);
+    expect(calls[0].method).toBe("POST");
+    expect(calls[0].url).toBe("https://snap.test/v1/portal_sessions");
+    expectAuthed(calls[0]);
+    expect(calls[0].body).toEqual({
+      customer_id: "cus_1",
+      return_url: "https://app.example.test/dashboard/subscription",
+      expires_in: 3600,
+    });
+  });
+
+  test("createOneTimeCheckout posts {amount, successUrl, cancelUrl, metadata}", async () => {
+    const calls = stubSnap({ id: "cs_2", url: "https://pay.snap.test/cs_2", expires_at: 0 });
+    const res = await snap.createOneTimeCheckout({
+      amountCents: 2500,
+      successUrl: "https://app.example.test/ok",
+      cancelUrl: "https://app.example.test/no",
+      metadata: { kind: "credits" },
+      idempotencyKey: "otc:1",
+    });
+    expect(res).toEqual({ id: "cs_2", url: "https://pay.snap.test/cs_2" });
+    expect(calls).toHaveLength(1);
+    expect(calls[0].method).toBe("POST");
+    expect(calls[0].url).toBe("https://snap.test/v1/checkout/sessions");
+    expectAuthed(calls[0]);
+    expect(calls[0].headers["Idempotency-Key"]).toBe("otc:1");
+    expect(calls[0].body).toEqual({
+      amount: 2500,
+      successUrl: "https://app.example.test/ok",
+      cancelUrl: "https://app.example.test/no",
+      metadata: { kind: "credits" },
+    });
   });
 });
 

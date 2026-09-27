@@ -53,6 +53,11 @@ export const intentLiteral = v.union(
 
 export type Intent = Infer<typeof intentLiteral>;
 
+/** Prepaid credits per AI action by tier (see convex/credits.ts).
+ *  Premium ≈ 3× standard, matching the plans' small/large quota ratio.
+ *  Lives here so the website can import it. */
+export const CREDIT_COST = { small: 1, large: 3 } as const;
+
 /** Every AI feature, as logged in aiRequests.feature and keyed in a
  *  plan's `featureModels`. Rewrite intents are features themselves. */
 export const AI_FEATURES = [

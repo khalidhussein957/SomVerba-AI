@@ -1,4 +1,5 @@
 import { getAuthUserId } from "@convex-dev/auth/server";
+import type { FunctionReturnType } from "convex/server";
 import { ConvexError } from "convex/values";
 import { internal } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
@@ -138,13 +139,15 @@ export async function startAiRun(
     }
   }
 
-  let gate: { model: string; tier: "small" | "large"; planKey: string };
+  const requestId = crypto.randomUUID();
+  let gate: FunctionReturnType<typeof internal.ai.quota.checkAndConsume>;
   try {
     gate = await ctx.runMutation(internal.ai.quota.checkAndConsume, {
       userId: req.userId,
       textLength: req.textLength,
       intent: req.intent,
       feature: req.feature,
+      requestId,
     });
   } catch (err) {
     throw new AiRunError(429, quotaMessage(err));
@@ -152,7 +155,7 @@ export async function startAiRun(
 
   const start = Date.now();
   const base = {
-    requestId: crypto.randomUUID(),
+    requestId,
     userId: req.userId,
     workspaceId: req.workspaceId,
     documentId: req.documentId,
@@ -206,6 +209,9 @@ export async function startAiRun(
       await ctx.runMutation(internal.ai.quota.refund, {
         userId: req.userId,
         tier: gate.tier,
+        paidWith: gate.paidWith,
+        creditCost: gate.creditCost,
+        requestId,
       }).catch(() => {});
       const attempts = (err as { attempts?: FallbackAttempt[] }).attempts;
       if (attempts?.length) {

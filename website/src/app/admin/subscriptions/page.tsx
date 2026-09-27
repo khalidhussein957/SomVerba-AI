@@ -2,7 +2,11 @@
 
 import { api } from "@convex/_generated/api";
 import type { Doc } from "@convex/_generated/dataModel";
-import { AI_FEATURES, REWRITE_INTENTS } from "@convex/ai/intents";
+import {
+  AI_FEATURES,
+  CREDIT_COST,
+  REWRITE_INTENTS,
+} from "@convex/ai/intents";
 import { useMutation, useQuery } from "convex/react";
 import { Check, Loader2 } from "lucide-react";
 import { useMemo, useState } from "react";
@@ -140,6 +144,75 @@ export default function AdminSubscriptionsPage() {
           plan={plan}
         />
       ))}
+
+      <CreditPacksSection />
+    </div>
+  );
+}
+
+function CreditPacksSection() {
+  const packs = useQuery(api.admin.listCreditPacks);
+  return (
+    <div className="space-y-3">
+      <div>
+        <h2 className="text-xl font-semibold tracking-tight">Credit packs</h2>
+        <p className="mt-1 text-sm text-muted-foreground">
+          Prepaid AI credits any user can buy. Used after the plan&apos;s
+          monthly allowance runs out: {CREDIT_COST.small} per standard
+          action, {CREDIT_COST.large} per premium.
+        </p>
+      </div>
+      {packs?.map((p) => (
+        <CreditPackRow key={`${p.key}:${p.priceCents}:${p.active}`} pack={p} />
+      ))}
+    </div>
+  );
+}
+
+function CreditPackRow({
+  pack,
+}: {
+  pack: { key: string; credits: number; priceCents: number; active: boolean };
+}) {
+  const update = useMutation(api.admin.updateCreditPack);
+  const [price, setPrice] = useState((pack.priceCents / 100).toFixed(2));
+  const [active, setActive] = useState(pack.active);
+  const [saving, setSaving] = useState(false);
+  const save = async () => {
+    setSaving(true);
+    try {
+      await update({
+        key: pack.key,
+        priceCents: Math.round(Number(price) * 100),
+        active,
+      });
+      toast.success(`Saved ${pack.credits} credits pack.`);
+    } catch (err) {
+      toast.error(errorMessage(err, "Save failed."));
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <div className="flex flex-wrap items-end gap-4 rounded-2xl border border-border bg-card p-4">
+      <p className="w-32 font-semibold">
+        {pack.credits.toLocaleString()} credits
+      </p>
+      <div className="w-32">
+        <PlanField label="Price (USD)" value={price} onChange={setPrice} />
+      </div>
+      <label className="flex items-center gap-2 pb-2 text-sm">
+        <input
+          type="checkbox"
+          checked={active}
+          onChange={(e) => setActive(e.target.checked)}
+        />
+        Active
+      </label>
+      <Button size="sm" onClick={save} disabled={saving}>
+        {saving && <Loader2 className="size-4 animate-spin" />}
+        Save
+      </Button>
     </div>
   );
 }
