@@ -27,7 +27,9 @@ export type ChatStreamStatus =
       outputTokens: number;
       latencyMs: number;
     }
-  | { kind: "error"; message: string };
+  // `sent`: the server accepted the request (and saved the user turn)
+  // before failing mid-stream, so resending would duplicate it.
+  | { kind: "error"; message: string; sent?: boolean };
 
 export function useStreamingChat() {
   const token = useAuthToken();
@@ -45,15 +47,19 @@ export function useStreamingChat() {
     async (args: {
       conversationId: Id<"conversations">;
       userMessage: string;
-    }) => {
+    }): Promise<ChatStreamStatus> => {
+      // Resolve to the final status too: callers awaiting `run` would
+      // otherwise read a stale `status` from their render closure.
+      const end = (s: ChatStreamStatus) => {
+        setStatus(s);
+        return s;
+      };
       if (!token) {
-        setStatus({ kind: "error", message: "Not signed in." });
-        return;
+        return end({ kind: "error", message: "Not signed in." });
       }
       const siteOrigin = convexSiteUrl();
       if (!siteOrigin) {
-        setStatus({ kind: "error", message: "Convex URL not configured." });
-        return;
+        return end({ kind: "error", message: "Convex URL not configured." });
       }
 
       abortRef.current?.abort();
@@ -76,27 +82,24 @@ export function useStreamingChat() {
         });
       } catch (err) {
         if ((err as { name?: string })?.name === "AbortError") {
-          setStatus({ kind: "idle" });
-          return;
+          return end({ kind: "idle" });
         }
-        setStatus({
+        return end({
           kind: "error",
           message: errorMessage(err, "Network error"),
         });
-        return;
       }
 
       if (!response.ok || !response.body) {
         try {
           const j = (await response.json()) as { error?: string };
-          setStatus({
+          return end({
             kind: "error",
             message: j.error ?? `HTTP ${response.status}`,
           });
         } catch {
-          setStatus({ kind: "error", message: `HTTP ${response.status}` });
+          return end({ kind: "error", message: `HTTP ${response.status}` });
         }
-        return;
       }
 
       let accumulated = "";
@@ -129,19 +132,22 @@ export function useStreamingChat() {
         });
       } catch (err) {
         if ((err as { name?: string })?.name === "AbortError") {
-          setStatus({ kind: "idle" });
-          return;
+          return end({ kind: "idle" });
         }
-        setStatus({
+        return end({
           kind: "error",
           message: errorMessage(err, "Stream error"),
+          sent: true,
         });
-        return;
       }
 
-      if (errored) setStatus({ kind: "error", message: errored });
-      else if (final) setStatus({ kind: "done", ...final });
-      else setStatus({ kind: "error", message: "Stream ended unexpectedly" });
+      if (errored) return end({ kind: "error", message: errored, sent: true });
+      if (final) return end({ kind: "done", ...final });
+      return end({
+        kind: "error",
+        message: "Stream ended unexpectedly",
+        sent: true,
+      });
     },
     [token],
   );
