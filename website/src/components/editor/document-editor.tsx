@@ -1547,6 +1547,26 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
       from === to ? editor.getText() : editor.state.doc.textBetween(from, to, " ");
     return text.slice(0, maxInputChars);
   };
+  // What "Suggest" cites: the selection, else the sentence the cursor
+  // is in (or has just finished); `end` is its doc position.
+  // ponytail: splits on .!? so "et al." / "3.5" cut a sentence short;
+  // worst case a shorter query and an early citation spot.
+  const citeSpan = () => {
+    if (!editor) return null;
+    const { from, to, $from } = editor.state.selection;
+    const { doc } = editor.state;
+    if (from !== to) return { text: doc.textBetween(from, to, " "), end: to };
+    const start = $from.start();
+    // One char per position ("￼" for inline atoms) so offsets map to the doc.
+    const text = doc.textBetween(start, $from.end(), " ", "￼");
+    let at = 0;
+    for (const s of text.match(/[^.!?]*(?:[.!?]+\s*|$)/g) ?? []) {
+      at += s.length;
+      if (at >= $from.parentOffset) return { text: s, end: start + at };
+    }
+    return { text, end: start + text.length };
+  };
+  const citeText = () => (citeSpan()?.text ?? "").slice(0, 2000);
   const onRemoveClaim = async (claimId: Id<"claims">) => {
     editor?.chain().unsetClaim(claimId).run();
     await removeClaim({ claimId }).catch(() => {});
@@ -1792,9 +1812,24 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
               onRemoveClaim={onRemoveClaim}
               workspaceId={doc?.workspaceId ?? null}
               citationStyle={citationStyle}
-              onInsertCitation={(inText) => {
-                editor?.chain().focus().insertContent(inText).run();
+              onInsertCitation={(inText, forSentence) => {
+                if (!editor) return;
+                // After the selection (or the cited sentence), never over
+                // it, and inside its closing .!? — "memory (Walker, 2020)."
+                const { from, to } = editor.state.selection;
+                const span = from !== to || forSentence ? citeSpan() : null;
+                const at = span
+                  ? span.end - (span.text.match(/[.!?]*\s*$/)?.[0].length ?? 0)
+                  : to;
+                const prev = editor.state.doc.textBetween(Math.max(0, at - 1), at);
+                editor
+                  .chain()
+                  .focus()
+                  .setTextSelection(at)
+                  .insertContent(/\S/.test(prev) ? ` ${inText}` : inText)
+                  .run();
               }}
+              citeText={citeText}
             />
           </div>
         )}

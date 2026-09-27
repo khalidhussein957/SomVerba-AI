@@ -358,3 +358,74 @@ describe("citations.renderAll + renderForDocument", () => {
     expect(res.missing).toHaveLength(0);
   });
 });
+
+describe("citations.suggest", () => {
+  test("ranks own workspace sources by shared words; never another user's", async () => {
+    const t = setupTest();
+    const { alice, documentId } = await t.run(async (ctx) => {
+      const mk = async (email: string) => {
+        const userId = await ctx.db.insert("users", { email });
+        const workspaceId = await ctx.db.insert("workspaces", {
+          name: email,
+          ownerUserId: userId,
+          personal: true,
+        });
+        await ctx.db.insert("workspaceMembers", { workspaceId, userId, role: "admin" });
+        return { userId, workspaceId };
+      };
+      const a = await mk("alice-suggest@example.com");
+      const b = await mk("bob-suggest@example.com");
+      const src = (w: typeof a, title: string, content: string, author: string) =>
+        ctx.db.insert("researchSources", {
+          workspaceId: w.workspaceId,
+          userId: w.userId,
+          title,
+          content,
+          authors: [author],
+          year: 2020,
+          updatedAt: 0,
+        });
+      await src(a, "Sleep and memory consolidation", "Sleep deprivation impairs memory.", "Ann Walker");
+      await src(a, "Caffeine and alertness", "Caffeine improves alertness in memory tasks.", "Bea Cole");
+      await src(a, "Urban gardening", "Community gardens in cities.", "Cy Dunn");
+      // Bob's source matches the sentence best but must never leak.
+      await src(b, "Sleep deprivation memory", "Sleep memory deprivation harms.", "Bob Private");
+      const documentId = await ctx.db.insert("documents", {
+        userId: a.userId,
+        workspaceId: a.workspaceId,
+        title: "Essay",
+        contentJson: "{}",
+        updatedAt: 0,
+      });
+      return { alice: a.userId, documentId };
+    });
+    const asAlice = t.withIdentity({ subject: alice, issuer: "test" });
+    const res = await asAlice.query(api.citations.suggest, {
+      documentId,
+      text: "Sleep deprivation clearly harms memory.",
+      style: "apa",
+    });
+    // Cole shares only "memory": one word isn't enough to suggest it.
+    expect(res.map((r) => r.inText)).toEqual(["(Walker, 2020)"]);
+    expect(res[0].snippet.toLowerCase()).toContain("sleep");
+
+    // Stopword-only text suggests nothing.
+    expect(
+      await asAlice.query(api.citations.suggest, {
+        documentId,
+        text: "This is that with them.",
+        style: "apa",
+      }),
+    ).toEqual([]);
+
+    // Someone outside the document's workspace is rejected.
+    const eve = await t.run((ctx) => ctx.db.insert("users", { email: "eve-suggest@example.com" }));
+    await expect(
+      t.withIdentity({ subject: eve, issuer: "test" }).query(api.citations.suggest, {
+        documentId,
+        text: "Sleep deprivation memory",
+        style: "apa",
+      }),
+    ).rejects.toThrow();
+  });
+});

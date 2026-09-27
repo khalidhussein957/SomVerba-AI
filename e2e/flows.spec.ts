@@ -329,6 +329,52 @@ test("cursors: each editor sees the other's caret", async ({ browser }) => {
   await ctxB.close();
 });
 
+test("citations: Suggest offers a matching saved source and cites it", async ({
+  page,
+}) => {
+  await signUp(page, `citer-${digits()}@example.test`);
+  const sentence = "Regular sleep improves memory consolidation in students.";
+  const editor = await newDocument(page, sentence);
+
+  const convex = await convexAs(page);
+  const documentId = page.url().split("/").pop() as Id<"documents">;
+  const doc = await convex.query(api.documents.get, { id: documentId });
+  const seed = (title: string, authors: string[], year: number, content: string) =>
+    convex.mutation(api.researchSources.saveSearchResult, {
+      workspaceId: doc!.workspaceId!,
+      title,
+      authors,
+      year,
+      content,
+      origin: "manual",
+    });
+  await seed(
+    "Sleep and memory consolidation",
+    ["Matthew Walker"],
+    2020,
+    "Students who slept regularly consolidated more memory overnight.",
+  );
+  await seed(
+    "Ocean acidification of coral reefs",
+    ["Jane Reef"],
+    2018,
+    "Lower pH weakens coral skeletons across tropical oceans.",
+  );
+
+  // The cursor is still at the end of the sentence.
+  await tool(page, "References").click();
+  await expect(page.getByText(/^APA — 2$/)).toBeVisible();
+  await page.getByRole("button", { name: "Suggest", exact: true }).click();
+  const suggestion = page.getByRole("button", { name: /^Cite / });
+  await expect(suggestion).toHaveCount(1);
+  await expect(suggestion).toContainText("Cite (Walker, 2020)");
+
+  await suggestion.click();
+  await expect(editor).toContainText(
+    "Regular sleep improves memory consolidation in students (Walker, 2020).",
+  );
+});
+
 test("documents: the page lists the workspace's documents", async ({ page }) => {
   await signUp(page, `lister-${digits()}@example.test`);
   const titles = [1, 2, 3].map((i) => `Paged doc ${i} ${digits()}`);
