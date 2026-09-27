@@ -7,6 +7,7 @@ import {
   internalQuery,
   type MutationCtx,
 } from "../_generated/server";
+import { grantCreditPack } from "../credits";
 import { getProvider, type WebhookEvent, WebhookError } from "./provider";
 
 /**
@@ -120,7 +121,22 @@ export const dispatch = internalMutation({
     // throwing an "Invalid ID" from `.get()` and turning the
     // webhook into a 500-retry loop.
     workspaceId = await maybeExtractWorkspaceId(ctx, object);
+    const metadata = (object.metadata ?? {}) as Record<string, unknown>;
+    const isCreditPack = metadata.kind === "credit_pack";
     switch (args.type) {
+      // Credit packs (credits.buyPack). The payment should carry the
+      // session's metadata; checkout.session.completed (which names the
+      // payment in `transaction_id`) is handled too in case it doesn't.
+      // The ledger is keyed by payment id, so the pack is granted once.
+      case "payment.succeeded":
+        if (isCreditPack) {
+          userId = await grantCreditPack(ctx, {
+            paymentId: pickString(object, "id"),
+            metadata,
+            amountCents: pickNumber(object, "amount"),
+          });
+        }
+        break;
       case "subscription.created":
       case "subscription.updated":
       case "subscription.trial_will_end":
@@ -148,6 +164,16 @@ export const dispatch = internalMutation({
             object,
             eventCreatedAt,
           );
+        }
+        break;
+      case "checkout.session.completed":
+        // Credit packs only (subscriptions start via /v1/subscriptions).
+        if (isCreditPack) {
+          userId = await grantCreditPack(ctx, {
+            paymentId: pickString(object, "transaction_id"),
+            metadata,
+            amountCents: pickNumber(object, "amount"),
+          });
         }
         break;
       case "invoice.payment_failed":

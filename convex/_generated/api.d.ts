@@ -49,6 +49,7 @@ import type * as citations from "../citations.js";
 import type * as claims from "../claims.js";
 import type * as collab from "../collab.js";
 import type * as comments from "../comments.js";
+import type * as credits from "../credits.js";
 import type * as crons from "../crons.js";
 import type * as documents from "../documents.js";
 import type * as editorImages from "../editorImages.js";
@@ -128,6 +129,7 @@ declare const fullApi: ApiFromModules<{
   claims: typeof claims;
   collab: typeof collab;
   comments: typeof comments;
+  credits: typeof credits;
   crons: typeof crons;
   documents: typeof documents;
   editorImages: typeof editorImages;

@@ -32,7 +32,8 @@ const env = {
   // plan through the normal admin API.
   ADMIN_EMAILS: "e2e-admin@example.test",
   // The subscription flow's stub SNAP API (started inside the test)
-  // and the secret it signs webhooks with. Test values only.
+  // and the secret the subscription and credits flows sign webhooks
+  // with. Test values only.
   SNAP_API_BASE_URL: "http://127.0.0.1:4455",
   SNAP_SECRET_KEY: "sk_test_e2e",
   SNAP_WEBHOOK_SECRET: "whsec_e2e_local",

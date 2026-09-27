@@ -1,0 +1,282 @@
+/// <reference types="vite/client" />
+import { convexTest } from "convex-test";
+import { afterEach, describe, expect, test, vi } from "vitest";
+import prosemirrorSync from "@convex-dev/prosemirror-sync/test";
+import rateLimiterSchema from "../node_modules/@convex-dev/rate-limiter/src/component/schema";
+import { api, internal } from "./_generated/api";
+import type { Id } from "./_generated/dataModel";
+import schema from "./schema";
+
+const appModules = import.meta.glob("./**/*.ts");
+const rateLimiterModules = import.meta.glob(
+  "../node_modules/@convex-dev/rate-limiter/src/component/**/*.ts",
+);
+
+function setupTest() {
+  const t = convexTest(schema, appModules);
+  t.registerComponent("rateLimiter", rateLimiterSchema, rateLimiterModules);
+  prosemirrorSync.register(t);
+  return t;
+}
+
+type T = ReturnType<typeof setupTest>;
+
+/** A user on a free plan with 1 standard action/month, no premium. */
+async function seed(t: T, credits = 0) {
+  return await t.run(async (ctx) => {
+    await ctx.db.insert("plans", {
+      key: "free",
+      displayName: "Free",
+      monthlyQuotaSmall: 1,
+      monthlyQuotaLarge: 0,
+      maxInputChars: 1000,
+      smallThresholdChars: 500,
+      smallModel: "small-model",
+      largeModel: "large-model",
+      allowedIntents: ["fix"],
+    });
+    const userId = await ctx.db.insert("users", { email: "c@example.test" });
+    if (credits > 0) {
+      await ctx.db.insert("creditBalances", { userId, balance: credits });
+    }
+    return userId;
+  });
+}
+
+const balance = (t: T, userId: Id<"users">) =>
+  t.run(
+    async (ctx) =>
+      (
+        await ctx.db
+          .query("creditBalances")
+          .withIndex("by_user", (q) => q.eq("userId", userId))
+          .unique()
+      )?.balance ?? 0,
+  );
+
+const gate = (
+  t: T,
+  userId: Id<"users">,
+  opts: { textLength?: number; intent?: "fix" | "rewrite"; requestId?: string } = {},
+) =>
+  t.mutation(internal.ai.quota.checkAndConsume, {
+    userId,
+    textLength: opts.textLength ?? 10,
+    intent: opts.intent ?? "fix",
+    feature: opts.intent ?? "fix",
+    requestId: opts.requestId,
+  });
+
+describe("spending credits", () => {
+  test("falls back to credits once the monthly quota is used up", async () => {
+    const t = setupTest();
+    const userId = await seed(t);
+    expect(await gate(t, userId)).toMatchObject({ paidWith: "quota", creditCost: 0 });
+    await expect(gate(t, userId)).rejects.toThrow(/buy AI credits/);
+
+    await t.run((ctx) => ctx.db.insert("creditBalances", { userId, balance: 5 }));
+    expect(await gate(t, userId, { requestId: "r1" })).toMatchObject({
+      paidWith: "credits",
+      creditCost: 1,
+      model: "small-model",
+    });
+    expect(await balance(t, userId)).toBe(4);
+    const ledger = await t.run((ctx) => ctx.db.query("creditLedger").collect());
+    expect(ledger).toMatchObject([{ delta: -1, reason: "spend", ref: "r1" }]);
+  });
+
+  test("an intent outside the plan stays locked even with credits", async () => {
+    const t = setupTest();
+    const userId = await seed(t, 100);
+    await expect(gate(t, userId, { intent: "rewrite" })).rejects.toThrow(
+      /isn't on your Free plan/,
+    );
+    expect(await balance(t, userId)).toBe(100);
+  });
+
+  test("a premium action costs 3 credits", async () => {
+    const t = setupTest();
+    const userId = await seed(t, 10);
+    expect(await gate(t, userId, { textLength: 600 })).toMatchObject({
+      tier: "large",
+      paidWith: "credits",
+      creditCost: 3,
+    });
+    expect(await balance(t, userId)).toBe(7);
+  });
+
+  test("refund returns credits, once per request, and leaves the quota alone", async () => {
+    const t = setupTest();
+    const userId = await seed(t, 10);
+    await gate(t, userId, { textLength: 600, requestId: "r2" });
+    const args = {
+      userId,
+      tier: "large" as const,
+      paidWith: "credits" as const,
+      creditCost: 3,
+      requestId: "r2",
+    };
+    await t.mutation(internal.ai.quota.refund, args);
+    await t.mutation(internal.ai.quota.refund, args);
+    expect(await balance(t, userId)).toBe(10);
+    const usage = await t.run((ctx) => ctx.db.query("usage").collect());
+    expect(usage).toEqual([]);
+  });
+});
+
+describe("credit pack webhook", () => {
+  const send = (t: T, id: string, type: string, object: Record<string, unknown>) =>
+    t.mutation(internal.billing.webhook.dispatch, {
+      snapEventId: id,
+      type,
+      livemode: false,
+      payload: JSON.stringify({ id, type, created_at: Date.now(), data: { object } }),
+    });
+  const meta = (userId: string, packKey = "credits_500", credits = "500") => ({
+    kind: "credit_pack",
+    userId,
+    packKey,
+    credits,
+  });
+
+  test("grants a pack once per payment", async () => {
+    const t = setupTest();
+    const userId = await seed(t);
+    const payment = { id: "pay_1", amount: 800, status: "succeeded", metadata: meta(userId) };
+    await send(t, "evt_1", "payment.succeeded", payment);
+    await send(t, "evt_1", "payment.succeeded", payment); // redelivery
+    await send(t, "evt_2", "payment.succeeded", payment); // new event, same payment
+    await send(t, "evt_3", "checkout.session.completed", {
+      id: "cs_1",
+      amount: 800,
+      status: "completed",
+      transaction_id: "pay_1",
+      metadata: meta(userId),
+    });
+    expect(await balance(t, userId)).toBe(500);
+    const ledger = await t.run((ctx) => ctx.db.query("creditLedger").collect());
+    expect(ledger).toMatchObject([{ delta: 500, reason: "purchase", ref: "pay_1" }]);
+  });
+
+  test("ignores unknown packs, mismatched credits and unknown users", async () => {
+    const t = setupTest();
+    const userId = await seed(t);
+    const pay = (id: string, metadata: Record<string, string>) =>
+      send(t, `evt_${id}`, "payment.succeeded", { id, amount: 800, metadata });
+    await pay("pay_a", meta(userId, "credits_9999", "9999"));
+    await pay("pay_b", meta(userId, "credits_500", "5000"));
+    await pay("pay_c", meta("not-a-user"));
+    expect(await balance(t, userId)).toBe(0);
+  });
+
+  test("underpayment is refused; the checkout-time price counts", async () => {
+    const t = setupTest();
+    const userId = await seed(t);
+    const pay = (id: string, amount: number, priceCents?: string) =>
+      send(t, `evt_${id}`, "payment.succeeded", {
+        id,
+        amount,
+        metadata: { ...meta(userId), ...(priceCents ? { priceCents } : {}) },
+      });
+    await pay("pay_low", 799); // pack price 800
+    await pay("pay_low_meta", 600, "700");
+    expect(await balance(t, userId)).toBe(0);
+    await pay("pay_ok", 700, "700"); // price edited to 800 after checkout
+    expect(await balance(t, userId)).toBe(500);
+  });
+});
+
+describe("buyPack", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  });
+
+  test("starts a one-time checkout for the pack", async () => {
+    vi.stubEnv("SNAP_API_BASE_URL", "https://snap.test/");
+    vi.stubEnv("SNAP_SECRET_KEY", "sk_test_credits");
+    vi.stubEnv("SITE_URL", "https://app.example.test");
+    const calls: { url: string; headers: Record<string, string>; body: unknown }[] = [];
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      calls.push({
+        url,
+        headers: init.headers as Record<string, string>,
+        body: JSON.parse(String(init.body)),
+      });
+      return new Response(JSON.stringify({ id: "cs_9", url: "https://pay.snap.test/cs_9" }));
+    });
+    const t = setupTest();
+    const userId = await seed(t);
+    const res = await t
+      .withIdentity({ subject: userId, issuer: "test" })
+      .action(api.credits.buyPack, { packKey: "credits_100" });
+    expect(res).toEqual({ checkoutUrl: "https://pay.snap.test/cs_9" });
+    expect(calls).toHaveLength(1);
+    expect(calls[0].url).toBe("https://snap.test/v1/checkout/sessions");
+    expect(calls[0].headers["Idempotency-Key"]).toMatch(
+      new RegExp(`^credits:${userId}:credits_100:200:\\d+$`),
+    );
+    expect(calls[0].body).toEqual({
+      amount: 200,
+      successUrl: "https://app.example.test/dashboard/subscription?credits=1",
+      cancelUrl: "https://app.example.test/dashboard/subscription?cancelled=1",
+      metadata: {
+        kind: "credit_pack",
+        userId,
+        packKey: "credits_100",
+        credits: "100",
+        priceCents: "200",
+      },
+    });
+  });
+
+  test("refuses an inactive pack", async () => {
+    const t = setupTest();
+    const userId = await seed(t);
+    await t.run((ctx) =>
+      ctx.db.insert("creditPacks", {
+        key: "credits_100",
+        credits: 100,
+        priceCents: 200,
+        active: false,
+      }),
+    );
+    await expect(
+      t
+        .withIdentity({ subject: userId, issuer: "test" })
+        .action(api.credits.buyPack, { packKey: "credits_100" }),
+    ).rejects.toThrow(/isn't available/);
+  });
+});
+
+describe("admin.updateCreditPack", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  test("admins edit price/active; others can't", async () => {
+    vi.stubEnv("ADMIN_EMAILS", "boss@example.test");
+    const t = setupTest();
+    const [boss, rando] = await t.run(async (ctx) => [
+      await ctx.db.insert("users", { email: "boss@example.test" }),
+      await ctx.db.insert("users", { email: "rando@example.test" }),
+    ]);
+    await expect(
+      t
+        .withIdentity({ subject: rando, issuer: "test" })
+        .mutation(api.admin.updateCreditPack, { key: "credits_100", priceCents: 1 }),
+    ).rejects.toThrow(/Not authorized/);
+
+    const asBoss = t.withIdentity({ subject: boss, issuer: "test" });
+    await asBoss.mutation(api.admin.updateCreditPack, {
+      key: "credits_100",
+      priceCents: 250,
+    });
+    await asBoss.mutation(api.admin.updateCreditPack, {
+      key: "credits_1000",
+      active: false,
+    });
+    expect(await t.query(api.credits.packs, {})).toEqual([
+      { key: "credits_100", credits: 100, priceCents: 250, active: true },
+      { key: "credits_500", credits: 500, priceCents: 800, active: true },
+    ]);
+  });
+});

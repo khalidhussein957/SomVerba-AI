@@ -1,9 +1,11 @@
 "use client";
 
 import { api } from "@convex/_generated/api";
+import { CREDIT_COST } from "@convex/ai/intents";
 import { useAction, useMutation, useQuery } from "convex/react";
 import {
   Check,
+  Coins,
   ExternalLink,
   Loader2,
   ReceiptText,
@@ -189,6 +191,8 @@ export default function SubscriptionPage() {
 
       <UsageCard />
 
+      <CreditsCard />
+
       {current !== undefined && current !== null && (
         <CurrentPlanCard
           current={current}
@@ -284,6 +288,96 @@ export default function SubscriptionPage() {
             Powered by SNAP payments
           </p>
         </div>
+      )}
+    </div>
+  );
+}
+
+const CREDIT_REASON_LABELS = {
+  purchase: "Bought",
+  spend: "Used",
+  refund: "Refunded",
+} as const;
+
+function CreditsCard() {
+  const mine = useQuery(api.credits.myBalance);
+  const packs = useQuery(api.credits.packs);
+  const buyPack = useAction(api.credits.buyPack);
+  const [busyKey, setBusyKey] = useState<string | null>(null);
+
+  const onBuy = async (packKey: string) => {
+    setBusyKey(packKey);
+    try {
+      const { checkoutUrl } = await buyPack({ packKey });
+      window.location.assign(checkoutUrl);
+    } catch (err) {
+      toast.error(errorMessage(err, "Checkout failed."));
+      setBusyKey(null);
+    }
+  };
+
+  return (
+    <div className="rounded-2xl border border-border bg-card p-5">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <p className="flex items-center gap-2 text-sm font-semibold">
+            <Coins className="size-4" /> AI credits
+          </p>
+          <p className="mt-1 text-xs text-muted-foreground">
+            Used when your monthly allowance runs out. They don&apos;t
+            expire. {CREDIT_COST.small} per standard action,{" "}
+            {CREDIT_COST.large} per premium.
+          </p>
+        </div>
+        <p className="text-2xl font-semibold tracking-tight">
+          {mine ? mine.balance.toLocaleString() : "—"}
+          <span className="ml-1 text-sm font-medium text-muted-foreground">
+            credits
+          </span>
+        </p>
+      </div>
+
+      {packs && packs.length > 0 && (
+        <div className="mt-4 grid gap-3 sm:grid-cols-3">
+          {packs.map((p) => (
+            <div
+              key={p.key}
+              className="flex items-center justify-between gap-3 rounded-lg border border-border bg-background px-3 py-2"
+            >
+              <div>
+                <p className="text-sm font-semibold">
+                  {p.credits.toLocaleString()} credits
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  {formatUsdCents(p.priceCents, { maximumFractionDigits: 2 })}
+                </p>
+              </div>
+              <Button
+                size="sm"
+                onClick={() => onBuy(p.key)}
+                disabled={busyKey !== null}
+              >
+                {busyKey === p.key && <Loader2 className="size-4 animate-spin" />}
+                Buy
+              </Button>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {mine && mine.recent.length > 0 && (
+        <ul className="mt-4 grid gap-1 text-xs">
+          {mine.recent.map((r) => (
+            <li key={r._id} className="flex justify-between gap-3">
+              <span className="text-muted-foreground">
+                {formatDate(r.createdAt)} · {CREDIT_REASON_LABELS[r.reason]}
+              </span>
+              <span className="font-mono font-semibold">
+                {r.delta > 0 ? `+${r.delta}` : r.delta}
+              </span>
+            </li>
+          ))}
+        </ul>
       )}
     </div>
   );
