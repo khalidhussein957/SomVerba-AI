@@ -179,6 +179,82 @@ describe("organizations — create + membership", () => {
     });
     const inv = await t.run(async (ctx) => ctx.db.get(res.invitationId!));
     expect(inv?.email).toBe("nobody@example.com");
+    // They sign up later with that email and can accept.
+    const newbie = await makeUser(t, "nobody@example.com");
+    const pending = await newbie.as.query(
+      api.organizations.listMyInvitations,
+      { now: Date.now() },
+    );
+    expect(pending.map((p) => p._id)).toEqual([res.invitationId]);
+    await newbie.as.mutation(api.organizations.acceptInvitation, {
+      invitationId: res.invitationId!,
+    });
+    const mine = await newbie.as.query(api.organizations.listMine, {});
+    expect(mine[0].role).toBe("student");
+  });
+
+  test("expired invite is hidden and can't be accepted", async () => {
+    const t = setupTest();
+    const alice = await makeUser(t, "a-exp@example.com");
+    const bob = await makeUser(t, "b-exp@example.com");
+    const orgId = await alice.as.mutation(
+      api.organizations.createOrganization,
+      { name: "Org" },
+    );
+    const { invitationId } = await alice.as.mutation(
+      api.organizations.inviteMember,
+      { organizationId: orgId, email: "b-exp@example.com", role: "student" },
+    );
+    await t.run(async (ctx) =>
+      ctx.db.patch(invitationId!, { expiresAt: Date.now() - 1 }),
+    );
+    expect(
+      await bob.as.query(api.organizations.listMyInvitations, {
+        now: Date.now(),
+      }),
+    ).toHaveLength(0);
+    await expect(
+      bob.as.mutation(api.organizations.acceptInvitation, {
+        invitationId: invitationId!,
+      }),
+    ).rejects.toThrow(/expired/i);
+    expect(await bob.as.query(api.organizations.listMine, {})).toHaveLength(0);
+  });
+
+  test("admin lists + revokes pending invites; others can't", async () => {
+    const t = setupTest();
+    const alice = await makeUser(t, "a-rev@example.com");
+    const bob = await makeUser(t, "b-rev@example.com");
+    const orgId = await alice.as.mutation(
+      api.organizations.createOrganization,
+      { name: "Org" },
+    );
+    await joinOrg(t, alice, orgId, "b-rev@example.com", "faculty");
+    const { invitationId } = await alice.as.mutation(
+      api.organizations.inviteMember,
+      { organizationId: orgId, email: "later@example.com", role: "student" },
+    );
+    const list = await alice.as.query(api.organizations.listInvitations, {
+      organizationId: orgId,
+      now: Date.now(),
+    });
+    expect(list.map((i) => i.email)).toEqual(["later@example.com"]);
+    // Non-admin member can neither see nor revoke invites.
+    await expect(
+      bob.as.query(api.organizations.listInvitations, {
+        organizationId: orgId,
+        now: Date.now(),
+      }),
+    ).rejects.toThrow(/orgAdmin/);
+    await expect(
+      bob.as.mutation(api.organizations.revokeInvitation, {
+        invitationId: invitationId!,
+      }),
+    ).rejects.toThrow(/orgAdmin/);
+    await alice.as.mutation(api.organizations.revokeInvitation, {
+      invitationId: invitationId!,
+    });
+    expect(await t.run(async (ctx) => ctx.db.get(invitationId!))).toBeNull();
   });
 
   test("re-invite patches role instead of duplicating", async () => {

@@ -329,6 +329,32 @@ test("cursors: each editor sees the other's caret", async ({ browser }) => {
   await ctxB.close();
 });
 
+test("organization: admin sees and revokes a pending invite", async ({ page }) => {
+  await signUp(page, `orgadmin-${digits()}@example.test`);
+  await page.goto("/dashboard/organization");
+  await page.getByRole("button", { name: "New organization" }).click();
+  const orgName = `E2E University ${digits()}`;
+  await page.getByPlaceholder("Name (e.g. Harvard Law School)").fill(orgName);
+  await page.getByRole("button", { name: "Create organization" }).click();
+  await expect(page.getByRole("heading", { name: orgName })).toBeVisible();
+
+  // Nobody has this email yet: the invite stays pending.
+  const invitee = `newcomer-${digits()}@example.test`;
+  await page.getByPlaceholder("member@example.com").fill(invitee);
+  await page.getByRole("button", { name: "Invite", exact: true }).click();
+  const pending = page
+    .getByText("Pending invitations", { exact: true })
+    .locator("..");
+  const row = pending.getByRole("listitem").filter({ hasText: invitee });
+  await expect(row).toBeVisible();
+  await expect(row).toContainText("expires in 30 days");
+
+  page.once("dialog", (d) => void d.accept());
+  await row.getByRole("button", { name: "Revoke" }).click();
+  await expect(page.getByText(invitee)).toHaveCount(0);
+  await expect(page.getByText("Pending invitations", { exact: true })).toHaveCount(0);
+});
+
 test("assistant: a new conversation gets a streamed reply", async ({ page }) => {
   await signUp(page, `chatter-${digits()}@example.test`);
   await page.goto("/dashboard/ai-assistant");

@@ -476,6 +476,62 @@ export const listMyInvitations = query({
   },
 });
 
+// ─── Invitations (admin side) ──────────────────────────────────────
+
+export const listInvitations = query({
+  args: { organizationId: v.id("organizations"), now: v.number() },
+  returns: v.array(
+    v.object({
+      _id: v.id("organizationInvitations"),
+      email: v.string(),
+      role: orgRoleLiteral,
+      assignmentTitle: v.union(v.string(), v.null()),
+      invitedByName: v.union(v.string(), v.null()),
+      expiresAt: v.number(),
+    }),
+  ),
+  handler: async (ctx, { organizationId, now }) => {
+    await requireOrgRole(ctx, organizationId, "orgAdmin");
+    const rows = await ctx.db
+      .query("organizationInvitations")
+      .withIndex("by_organization", (q) =>
+        q.eq("organizationId", organizationId),
+      )
+      .take(200);
+    return await Promise.all(
+      rows
+        .filter((r) => r.expiresAt > now)
+        .map(async (r) => {
+          const assignment =
+            r.assignmentId === undefined
+              ? null
+              : await ctx.db.get(r.assignmentId);
+          const inviter = await ctx.db.get(r.invitedBy);
+          return {
+            _id: r._id,
+            email: r.email,
+            role: r.role,
+            assignmentTitle: assignment?.title ?? null,
+            invitedByName: inviter?.name ?? inviter?.email ?? null,
+            expiresAt: r.expiresAt,
+          };
+        }),
+    );
+  },
+});
+
+export const revokeInvitation = mutation({
+  args: { invitationId: v.id("organizationInvitations") },
+  returns: v.null(),
+  handler: async (ctx, { invitationId }) => {
+    const inv = await ctx.db.get(invitationId);
+    if (inv === null) return null;
+    await requireOrgRole(ctx, inv.organizationId, "orgAdmin");
+    await ctx.db.delete(invitationId);
+    return null;
+  },
+});
+
 /**
  * Accept an org invitation: joins the org with the invited role and,
  * for assignment invites, provisions the submission workspace (what
