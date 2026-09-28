@@ -854,6 +854,27 @@ test("subscription: paid invoice webhook activates the plan", async ({
     await expect(page.getByText(/^Pro/).first()).toBeVisible();
     await expect(page.getByRole("button", { name: "Current plan" })).toBeVisible();
     expect(await effectivePlan()).toBe("pro");
+
+    // Deleted is terminal: a later `subscription.updated` → active is
+    // ignored, recorded, and shown on the admin page.
+    const sub = { id: subId, customer_id: `cus_e2e_${run}` };
+    await deliverSnapWebhook(page.request, JSON.stringify({
+      id: `evt_e2e_del_${run}`, type: "subscription.deleted", created_at: t + 1,
+      data: { object: { ...sub, status: "canceled" } },
+    }));
+    await expect.poll(effectivePlan).toBe("free");
+    await deliverSnapWebhook(page.request, JSON.stringify({
+      id: `evt_e2e_late_${run}`, type: "subscription.updated", created_at: t + 2,
+      data: { object: { ...sub, status: "active" } },
+    }));
+    const adminView = await browser.newPage();
+    await signInOrUp(adminView, "e2e-admin@example.test");
+    await adminView.goto("/admin/subscriptions");
+    await expect(
+      adminView.getByText("ignored: illegal status transition canceled -> active").first(),
+    ).toBeVisible();
+    expect(await effectivePlan()).toBe("free");
+    await adminView.close();
   } finally {
     stub.close();
   }

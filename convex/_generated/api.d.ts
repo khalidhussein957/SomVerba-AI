@@ -38,6 +38,7 @@ import type * as aiContext from "../aiContext.js";
 import type * as assignments from "../assignments.js";
 import type * as auth from "../auth.js";
 import type * as billing from "../billing.js";
+import type * as billing_events from "../billing/events.js";
 import type * as billing_provider from "../billing/provider.js";
 import type * as billing_providers_snap from "../billing/providers/snap.js";
 import type * as billing_resourceQuota from "../billing/resourceQuota.js";
@@ -118,6 +119,7 @@ declare const fullApi: ApiFromModules<{
   assignments: typeof assignments;
   auth: typeof auth;
   billing: typeof billing;
+  "billing/events": typeof billing_events;
   "billing/provider": typeof billing_provider;
   "billing/providers/snap": typeof billing_providers_snap;
   "billing/resourceQuota": typeof billing_resourceQuota;

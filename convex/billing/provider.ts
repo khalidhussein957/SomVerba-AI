@@ -1,4 +1,5 @@
 import { ConvexError } from "convex/values";
+import type { BillingEvent } from "./events";
 import { snap } from "./providers/snap";
 
 /**
@@ -13,10 +14,8 @@ import { snap } from "./providers/snap";
  * Adding a second provider: implement `PaymentProvider` in
  * `providers/<name>.ts` and switch on an env var here, e.g.
  * `process.env.BILLING_PROVIDER === "stripe" ? stripe : snap`. Its
- * `verifyWebhook` must emit SNAP's event type names, and
- * `billing/webhook.ts#dispatch` still parses SNAP's envelope/object
- * field names from the stored raw payload — that parsing would need to
- * move behind the interface too.
+ * `normalizeEvent` maps its webhook payloads to `BillingEvent`s; no code
+ * outside `providers/` reads a raw provider payload.
  */
 
 export type CheckoutSession = { id: string; url: string };
@@ -85,6 +84,9 @@ export interface PaymentProvider {
   }): Promise<{ url: string }>;
   /** Authenticates the raw body; throws `WebhookError` on any failure. */
   verifyWebhook(rawBody: string, headers: Headers): Promise<WebhookEvent>;
+  /** Maps a verified raw webhook body (as stored in `billingEvents`) to
+   *  a provider-independent event. Throws on unparseable JSON. */
+  normalizeEvent(rawBody: string): BillingEvent;
   /** Refunds `amountCents`, or the whole remaining balance when omitted. */
   refund(args: {
     paymentId: string;
