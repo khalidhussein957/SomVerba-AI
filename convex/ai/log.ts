@@ -35,6 +35,7 @@ export const logRequest = internalMutation({
     documentId: v.optional(v.id("documents")),
     requestId: v.optional(v.string()),
     errorCode: v.optional(v.string()),
+    charged: v.optional(v.boolean()),
   },
   returns: v.null(),
   handler: async (ctx, { documentId, ...args }) => {

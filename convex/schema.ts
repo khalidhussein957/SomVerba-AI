@@ -41,6 +41,9 @@ export default defineSchema({
     provider: v.optional(v.string()),
     // ProviderFailureKind on error rows ("credit", "timeout", ...).
     errorCode: v.optional(v.string()),
+    // Error row whose partial output already reached the user, so the
+    // reserved slot/credits were kept instead of refunded.
+    charged: v.optional(v.boolean()),
     // User feedback on the delivered suggestion (ai/feedback.ts), set
     // on the success row: did they keep it, and 👍/👎.
     outcome: v.optional(v.union(v.literal("accepted"), v.literal("rejected"))),

@@ -550,3 +550,179 @@ test("the extension floater streams a rewrite with its token", async () => {
   const bad = await t.fetch("/ai/rewrite/stream", rewrite({ extensionToken: "nope" }));
   expect(bad.status).toBe(401);
 });
+
+// Reserve -> consume/release: a failure refunds only while nothing has
+// reached the user; once a chunk streamed, the run stays charged.
+describe("partial output is charged", () => {
+  // OpenRouter stream that sends one chunk, then drops the connection.
+  function sseThenDrop(): Response {
+    const enc = new TextEncoder();
+    let sent = false;
+    const body = new ReadableStream({
+      pull(c) {
+        if (sent) return c.error(new Error("connection reset"));
+        sent = true;
+        c.enqueue(
+          enc.encode(
+            `data: ${JSON.stringify({ choices: [{ delta: { content: "Hello " } }] })}\n\n`,
+          ),
+        );
+      },
+    });
+    return new Response(body, {
+      status: 200,
+      headers: { "content-type": "text/event-stream" },
+    });
+  }
+
+  const down = () => new Response("upstream down", { status: 503 });
+
+  // Streams a rewrite; `credits` > 0 exhausts the monthly quota first
+  // so the run is paid with credits.
+  async function streamWith(reply: () => Response, credits = 0) {
+    vi.stubEnv("OPENROUTER_API_KEY", "test-key");
+    vi.stubGlobal("fetch", vi.fn(async () => reply()));
+    const t = setupTest();
+    const alice = await newUser(t, "alice@example.com");
+    if (credits > 0) {
+      await t.run(async (ctx) => {
+        const now = new Date();
+        await ctx.db.insert("usage", {
+          userId: alice.id,
+          monthYear: `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, "0")}`,
+          smallCount: 1_000,
+          largeCount: 0,
+        });
+        await ctx.db.insert("creditBalances", { userId: alice.id, balance: credits });
+      });
+    }
+    const res = await alice.as.fetch("/ai/rewrite/stream", rewrite({}));
+    const text = await res.text();
+    return {
+      text,
+      ...(await t.run(async (ctx) => ({
+        logs: await ctx.db.query("aiRequests").collect(),
+        smallCount: (await ctx.db.query("usage").first())?.smallCount,
+        balance: (await ctx.db.query("creditBalances").first())?.balance,
+      }))),
+    };
+  }
+
+  test("quota: error before the first chunk refunds the slot", async () => {
+    const r = await streamWith(down);
+    expect(r.text).toContain('"error"');
+    expect(r.smallCount).toBe(0);
+    expect(r.logs.some((l) => l.charged)).toBe(false);
+  });
+
+  test("quota: error after a chunk keeps the slot, logs it charged", async () => {
+    const r = await streamWith(sseThenDrop);
+    expect(r.text).toContain('"chunk":"Hello "');
+    expect(r.text).toContain('"error"'); // client still gets the error frame
+    expect(r.text).not.toContain('"done"');
+    expect(r.smallCount).toBe(1);
+    expect(r.logs).toHaveLength(1);
+    expect(r.logs[0]).toMatchObject({ status: "error", charged: true });
+    expect(r.logs[0].errorCode).toBeDefined();
+  });
+
+  test("credits: error before the first chunk refunds the credits", async () => {
+    const r = await streamWith(down, 5);
+    expect(r.balance).toBe(5);
+    expect(r.smallCount).toBe(1_000);
+  });
+
+  test("credits: error after a chunk keeps the credits spent", async () => {
+    const r = await streamWith(sseThenDrop, 5);
+    expect(r.text).toContain('"chunk":"Hello "');
+    expect(r.balance).toBe(4);
+    expect(r.logs[0]).toMatchObject({ status: "error", charged: true });
+  });
+
+  test("chat: a charged partial reply is saved to the conversation", async () => {
+    vi.stubEnv("OPENROUTER_API_KEY", "test-key");
+    vi.stubGlobal("fetch", vi.fn(async () => sseThenDrop()));
+    const t = setupTest();
+    const alice = await newUser(t, "alice@example.com");
+    const conversationId = await alice.as.mutation(api.chat.createConversation, {});
+    const text = await (
+      await alice.as.fetch("/ai/chat/stream", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ conversationId, userMessage: "Hi" }),
+      })
+    ).text();
+    expect(text).toContain('"error"');
+    const messages = await t.run((ctx) => ctx.db.query("chatMessages").collect());
+    expect(messages.map((m) => m.content)).toEqual(["Hi", "Hello "]);
+  });
+
+  test("non-streaming: unparseable output is refunded", async () => {
+    vi.stubEnv("OPENROUTER_API_KEY", "test-key");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({
+              id: "x",
+              object: "chat.completion",
+              created: 0,
+              model: "m",
+              choices: [
+                {
+                  index: 0,
+                  message: { role: "assistant", content: "not json" },
+                  finish_reason: "stop",
+                },
+              ],
+              usage: { prompt_tokens: 5, completion_tokens: 2, total_tokens: 7 },
+            }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          ),
+      ),
+    );
+    const t = setupTest();
+    const { userId, documentId } = await t.run(async (ctx) => {
+      // A free plan that includes the "ask" intent AI check is charged as.
+      await ctx.db.insert("plans", {
+        key: "free",
+        displayName: "Free",
+        monthlyQuotaSmall: 5,
+        monthlyQuotaLarge: 0,
+        maxInputChars: 1000,
+        smallThresholdChars: 500,
+        smallModel: "openrouter/test/model",
+        largeModel: "openrouter/test/model",
+        allowedIntents: ["ask"],
+      });
+      const userId = await ctx.db.insert("users", { email: "a@example.com" });
+      const workspaceId = await ctx.db.insert("workspaces", {
+        name: "A",
+        ownerUserId: userId,
+        personal: true,
+      });
+      await ctx.db.insert("workspaceMembers", { workspaceId, userId, role: "admin" });
+      const documentId = await ctx.db.insert("documents", {
+        userId,
+        workspaceId,
+        title: "Doc",
+        contentJson: "{}",
+        updatedAt: 0,
+      });
+      return { userId, documentId };
+    });
+    const as = t.withIdentity({ subject: userId, issuer: "test" });
+    await expect(
+      as.action(api.ai.aiCheck.checkPassages, { documentId, text: "Some text." }),
+    ).rejects.toThrow();
+    const { logs, usage } = await t.run(async (ctx) => ({
+      logs: await ctx.db.query("aiRequests").collect(),
+      usage: await ctx.db.query("usage").collect(),
+    }));
+    expect(usage[0].smallCount).toBe(0);
+    expect(logs).toHaveLength(1);
+    expect(logs[0]).toMatchObject({ status: "error", outputTokens: 2 });
+    expect(logs[0].charged).toBeUndefined();
+  });
+});
