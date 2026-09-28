@@ -769,6 +769,7 @@ export const recentBillingEvents = query({
       livemode: v.boolean(),
       processedAt: v.optional(v.number()),
       errorMessage: v.optional(v.string()),
+      ignoredReason: v.optional(v.string()),
       email: v.union(v.string(), v.null()),
     }),
   ),
@@ -787,6 +788,7 @@ export const recentBillingEvents = query({
           livemode: r.livemode,
           processedAt: r.processedAt,
           errorMessage: r.errorMessage,
+          ignoredReason: r.ignoredReason,
           email,
         };
       }),

@@ -1,3 +1,4 @@
+import type { BillingEvent, SubscriptionStatus } from "../events";
 import {
   type PaymentProvider,
   type WebhookEvent,
@@ -309,6 +310,10 @@ export const snap: PaymentProvider = {
     return normalized;
   },
 
+  normalizeEvent(rawBody) {
+    return normalizeSnapEvent(JSON.parse(rawBody) as unknown);
+  },
+
   async refund({ paymentId, amountCents, reason, idempotencyKey }) {
     // SNAP requires an amount; default to the payment's refundable balance.
     let amount = amountCents;
@@ -331,6 +336,124 @@ export const snap: PaymentProvider = {
     return { id: refund.id, status: refund.status };
   },
 };
+
+// ─── Webhook payload → BillingEvent ────────────────────────────────
+
+type Obj = Record<string, unknown>;
+
+function asObj(v: unknown): Obj {
+  return typeof v === "object" && v !== null && !Array.isArray(v)
+    ? (v as Obj)
+    : {};
+}
+
+/** SNAP sends snake_case; its V1 API also accepts / returns camelCase. */
+function field(obj: Obj, snake: string): unknown {
+  return (
+    obj[snake] ??
+    obj[snake.replace(/_([a-z])/g, (_, c: string) => c.toUpperCase())]
+  );
+}
+function str(obj: Obj, key: string): string | undefined {
+  const v = field(obj, key);
+  return typeof v === "string" && v.length > 0 ? v : undefined;
+}
+function num(obj: Obj, key: string): number | undefined {
+  const v = field(obj, key);
+  return typeof v === "number" ? v : undefined;
+}
+function bool(obj: Obj, key: string): boolean | undefined {
+  const v = field(obj, key);
+  return typeof v === "boolean" ? v : undefined;
+}
+
+const STATUSES: readonly string[] = [
+  "incomplete",
+  "incomplete_expired",
+  "trialing",
+  "active",
+  "past_due",
+  "canceled",
+] satisfies SubscriptionStatus[];
+
+/** Exported for tests; production goes through `snap.normalizeEvent`. */
+export function normalizeSnapEvent(raw: unknown): BillingEvent {
+  const envelope = asObj(raw);
+  const type = typeof envelope.type === "string" ? envelope.type : "";
+  const occurredAt = num(envelope, "created_at");
+  const object = asObj(asObj(envelope.data).object);
+  const metadata = asObj(object.metadata);
+  switch (type) {
+    case "subscription.created":
+    case "subscription.updated":
+    case "subscription.trial_will_end": {
+      const status = str(object, "status");
+      const interval = str(object, "interval");
+      return {
+        kind: "subscription.updated",
+        occurredAt,
+        providerSubscriptionId: str(object, "id"),
+        customerId: str(object, "customer_id"),
+        status:
+          status !== undefined && STATUSES.includes(status)
+            ? (status as SubscriptionStatus)
+            : undefined,
+        priceId: str(object, "price_id"),
+        interval:
+          interval === "month" || interval === "year" ? interval : undefined,
+        currentPeriodEnd: num(object, "current_period_end"),
+        cancelAtPeriodEnd: bool(object, "cancel_at_period_end"),
+        trialEndsAt: num(object, "trial_end"),
+        latestInvoiceId: str(object, "latest_invoice_id"),
+        metadata,
+      };
+    }
+    case "subscription.deleted":
+      return {
+        kind: "subscription.deleted",
+        occurredAt,
+        providerSubscriptionId: str(object, "id"),
+        metadata,
+      };
+    case "invoice.paid":
+    case "invoice.payment_failed":
+      return {
+        kind: type,
+        occurredAt,
+        invoiceId: str(object, "id"),
+        providerSubscriptionId: str(object, "subscription_id"),
+        amountCents: num(object, "amount_due") ?? 0,
+        currency: str(object, "currency"),
+        hostedInvoiceUrl: str(object, "hosted_invoice_url"),
+        paidAt: num(object, "paid_at"),
+        dueAt: num(object, "due_at"),
+        metadata,
+      };
+    case "payment.succeeded":
+    case "payment.failed":
+      return {
+        kind: type,
+        occurredAt,
+        paymentId: str(object, "id"),
+        amountCents: num(object, "amount"),
+        currency: str(object, "currency"),
+        metadata,
+      };
+    // A completed checkout session names its payment in transaction_id.
+    case "checkout.session.completed":
+      return {
+        kind: "payment.succeeded",
+        occurredAt,
+        paymentId: str(object, "transaction_id"),
+        checkoutId: str(object, "id"),
+        amountCents: num(object, "amount"),
+        currency: str(object, "currency"),
+        metadata,
+      };
+    default:
+      return { kind: "unknown", occurredAt, type };
+  }
+}
 
 // ─── Webhook signature verification ────────────────────────────────
 

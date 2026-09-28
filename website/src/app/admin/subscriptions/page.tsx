@@ -361,6 +361,7 @@ function EventsTable({
     livemode: boolean;
     processedAt?: number;
     errorMessage?: string;
+    ignoredReason?: string;
     email: string | null;
   }[];
 }) {
@@ -398,6 +399,7 @@ function EventsTable({
               <Td className="font-mono">{r.email ?? "—"}</Td>
               <Td className={r.errorMessage ? "text-destructive" : ""}>
                 {r.errorMessage ??
+                  (r.ignoredReason && `ignored: ${r.ignoredReason}`) ??
                   (r.processedAt ? "processed" : "queued")}
               </Td>
             </tr>

@@ -230,7 +230,7 @@ export async function fulfilCreditOrder(
     return undefined;
   }
   if (order.status === "paid") {
-    // Paid by a checkout.session.completed without transaction_id: this
+    // Paid by a completed checkout that didn't name its payment: this
     // is that payment, not a second one.
     if (paymentId !== undefined && order.providerPaymentId === undefined) {
       await ctx.db.patch(order._id, { providerPaymentId: paymentId });

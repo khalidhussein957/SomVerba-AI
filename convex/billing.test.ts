@@ -588,6 +588,82 @@ describe("SNAP webhook dispatch", () => {
     expect(sub?.lastEventAt).toBe(300);
   });
 
+  test("status transitions: canceled → active is ignored and logged, incomplete → active applies", async () => {
+    const t = setupTest();
+    const alice = await t.run(async (ctx) =>
+      ctx.db.insert("users", { email: "alice-transition@example.com" }),
+    );
+    const send = (
+      id: string,
+      createdAt: number,
+      status: string,
+      subId = "sub_tr",
+    ) =>
+      t.mutation(internal.billing.webhook.dispatch, {
+        snapEventId: id,
+        type: "subscription.updated",
+        livemode: false,
+        payload: JSON.stringify({
+          id,
+          type: "subscription.updated",
+          created_at: createdAt,
+          data: {
+            object: {
+              id: subId,
+              status,
+              metadata: { userId: alice, planKey: "pro" },
+            },
+          },
+        }),
+      });
+    const sub = () =>
+      t.run(async (ctx) =>
+        ctx.db
+          .query("userSubscriptions")
+          .withIndex("by_user", (q) => q.eq("userId", alice))
+          .unique(),
+      );
+    const eventRow = (id: string) =>
+      t.run(async (ctx) =>
+        ctx.db
+          .query("billingEvents")
+          .withIndex("by_event", (q) => q.eq("snapEventId", id))
+          .unique(),
+      );
+
+    await send("evt_t1", 1, "incomplete");
+    await send("evt_t2", 2, "active");
+    expect(await sub()).toMatchObject({ status: "active", planKey: "pro" });
+    expect((await eventRow("evt_t2"))?.ignoredReason).toBeUndefined();
+
+    // Newer timestamp, so lastEventAt doesn't catch it; the table does.
+    await send("evt_t3", 3, "incomplete");
+    expect((await sub())?.status).toBe("active");
+    expect((await eventRow("evt_t3"))?.ignoredReason).toMatch(
+      /active -> incomplete/,
+    );
+
+    await send("evt_t4", 4, "canceled");
+    await send("evt_t5", 5, "active");
+    expect(await sub()).toMatchObject({
+      status: "canceled",
+      planKey: "free",
+      lastEventAt: 4,
+    });
+    const ignored = await eventRow("evt_t5");
+    expect(ignored?.processedAt).toBeDefined();
+    expect(ignored?.errorMessage).toBeUndefined();
+    expect(ignored?.ignoredReason).toMatch(/canceled -> active/);
+
+    // Resubscribing is a new provider subscription: it takes the row over.
+    await send("evt_t6", 6, "active", "sub_tr2");
+    expect(await sub()).toMatchObject({
+      status: "active",
+      planKey: "pro",
+      snapSubscriptionId: "sub_tr2",
+    });
+  });
+
   test("subscription events only set a paid planKey when active/trialing", async () => {
     const t = setupTest();
     const alice = await t.run(async (ctx) =>

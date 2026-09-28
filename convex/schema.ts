@@ -141,7 +141,7 @@ export default defineSchema({
     // is created in `incomplete` state and needs payment to activate.
     latestInvoiceId: v.optional(v.string()),
     latestInvoiceUrl: v.optional(v.string()),
-    // `created_at` of the newest SNAP subscription event applied to this
+    // Occurrence time of the newest subscription event applied to this
     // row; older (out-of-order) events are ignored by the webhook.
     lastEventAt: v.optional(v.number()),
   })
@@ -203,6 +203,9 @@ export default defineSchema({
     receivedAt: v.number(),
     processedAt: v.optional(v.number()),
     errorMessage: v.optional(v.string()),
+    // Processed but deliberately not applied (stale / illegal status
+    // transition); unlike errorMessage, never retried.
+    ignoredReason: v.optional(v.string()),
   })
     .index("by_event", ["snapEventId"])
     .index("by_user_and_time", ["userId", "receivedAt"])
