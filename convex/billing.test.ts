@@ -281,8 +281,8 @@ describe("SNAP provider request shapes", () => {
       new RegExp(`^subscription:${userId}:pro:month:\\d+$`),
     );
     expect(subscription.body).toEqual({
-      customer_id: "cus_1",
-      price_id: "price_m",
+      customerId: "cus_1",
+      priceId: "price_m",
       currency: "USD",
       metadata: { userId, planKey: "pro", interval: "month" },
     });
@@ -306,7 +306,7 @@ describe("SNAP provider request shapes", () => {
     calls.length = 0;
     await as.action(api.billing.startCheckout, args);
     expect(calls.some((c) => c.url.endsWith("/v1/customers"))).toBe(false);
-    expect(calls[0].body).toMatchObject({ customer_id: "cus_1" });
+    expect(calls[0].body).toMatchObject({ customerId: "cus_1" });
   });
 
   test("startCheckout refuses while a paid subscription is live", async () => {

@@ -678,13 +678,13 @@ describe("workspaceBilling — SNAP subscription flow", () => {
     });
     expect(calls[0].key).toBe(`customer:workspace:${wsId}`);
     expect(calls[1].body).toEqual({
-      customer_id: "cus_ws",
-      price_id: "price_team_m",
+      customerId: "cus_ws",
+      priceId: "price_team_m",
       currency: "USD",
       metadata: { workspaceId: wsId, planKey: "team", interval: "month", seats: "12" },
     });
     // 12 seats − 5 included = 7 per-seat units.
-    expect(calls[2].body).toEqual({ price_id: "price_seat_m", quantity: 7 });
+    expect(calls[2].body).toEqual({ priceId: "price_seat_m", quantity: 7 });
 
     expect(await wsSub(t, wsId)).toMatchObject({
       snapCustomerId: "cus_ws",
