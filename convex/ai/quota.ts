@@ -2,19 +2,20 @@ import { ConvexError, v } from "convex/values";
 import type { Doc } from "../_generated/dataModel";
 import { internalMutation } from "../_generated/server";
 import { loadEffectivePlanKey } from "../billing/resourceQuota";
-import { addCredits, getBalance, hasLedgerEntry } from "../credits";
+import {
+  addCredits,
+  featureCreditCost,
+  getBalance,
+  hasLedgerEntry,
+} from "../credits";
 import { insertMissingPlans } from "../plans";
 import { rateLimiter } from "../rateLimiter";
-import { CREDIT_COST, intentLiteral } from "./intents";
-
-// Names users see in plan-gate errors (features absent here read as
-// "This AI action").
-const FEATURE_LABELS: Record<string, string> = {
-  chat: "The AI Assistant",
-  "claim-detect": "Detect claims",
-  "claim-evidence": "Find evidence",
-  "ai-check": "AI check",
-};
+import {
+  type AiFeature,
+  FEATURE_NAMES,
+  intentLiteral,
+  LARGE_TIER_MULTIPLIER,
+} from "./intents";
 
 /**
  * Default-runtime quota gate. Called from `ai/rewrite:run` (Node action)
@@ -29,7 +30,8 @@ const FEATURE_LABELS: Record<string, string> = {
  *   - Route to the plan's per-feature model, else small vs large by length
  *   - Increment the correct monthly usage counter (small vs large)
  *   - Once the tier's monthly quota is used up, spend prepaid credits
- *     (CREDIT_COST per action); throw only when the balance is short
+ *     (the feature's credit cost, × LARGE_TIER_MULTIPLIER on the large
+ *     tier); throw only when the balance is short
  */
 
 const FREE_PLAN_KEY = "free";
@@ -105,7 +107,7 @@ export const checkAndConsume = internalMutation({
     // Feature gate.
     if (!plan.allowedIntents.includes(intent)) {
       throw new ConvexError(
-        `${FEATURE_LABELS[feature] ?? "This AI action"} isn't on your ` +
+        `${FEATURE_NAMES[feature as AiFeature] ?? "This AI action"} isn't on your ` +
           `${plan.displayName} plan. Upgrade your plan to use it.`,
       );
     }
@@ -133,9 +135,14 @@ export const checkAndConsume = internalMutation({
     // the amount. The intent gate above already ran, so credits never
     // unlock an action the plan doesn't include.
     if (currentCount >= quota) {
-      const creditCost = CREDIT_COST[tier];
+      const creditCost =
+        (await featureCreditCost(ctx, feature)) *
+        (tier === "large" ? LARGE_TIER_MULTIPLIER : 1);
       if ((await getBalance(ctx, userId)) >= creditCost) {
-        await addCredits(ctx, userId, -creditCost, "spend", requestId);
+        // A 0-cost (admin-set free) action writes no ledger row.
+        if (creditCost > 0) {
+          await addCredits(ctx, userId, -creditCost, "spend", requestId);
+        }
         return {
           model,
           tier,

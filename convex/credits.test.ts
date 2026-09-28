@@ -124,6 +124,97 @@ describe("spending credits", () => {
   });
 });
 
+describe("per-feature credit costs", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  // Quota used up, so every call below is paid with credits.
+  const spend = async (
+    t: T,
+    userId: Id<"users">,
+    feature: string,
+    textLength = 10,
+    requestId?: string,
+  ) =>
+    t.mutation(internal.ai.quota.checkAndConsume, {
+      userId,
+      textLength,
+      intent: "fix",
+      feature,
+      requestId,
+    });
+  const exhausted = async (t: T, credits: number) => {
+    const userId = await seed(t, credits);
+    await spend(t, userId, "fix"); // the one monthly standard action
+    return userId;
+  };
+
+  test("defaults apply per feature, × multiplier on the large tier", async () => {
+    const t = setupTest();
+    const userId = await exhausted(t, 100);
+    expect((await spend(t, userId, "grammar")).creditCost).toBe(1);
+    expect((await spend(t, userId, "claim-detect")).creditCost).toBe(2);
+    expect((await spend(t, userId, "project-outline")).creditCost).toBe(3);
+    expect((await spend(t, userId, "claim-detect", 600)).creditCost).toBe(6);
+    expect(await balance(t, userId)).toBe(100 - 1 - 2 - 3 - 6);
+  });
+
+  test("admin override changes the charge; refund returns it exactly", async () => {
+    vi.stubEnv("ADMIN_EMAILS", "boss@example.test");
+    const t = setupTest();
+    const userId = await exhausted(t, 100);
+    const boss = await t.run((ctx) =>
+      ctx.db.insert("users", { email: "boss@example.test" }),
+    );
+    await t
+      .withIdentity({ subject: boss, issuer: "test" })
+      .mutation(api.admin.updateCreditCost, { feature: "grammar", cost: 7 });
+    const gate = await spend(t, userId, "grammar", 600, "r9");
+    expect(gate.creditCost).toBe(21);
+    expect(await balance(t, userId)).toBe(79);
+    await t.mutation(internal.ai.quota.refund, {
+      userId,
+      tier: gate.tier,
+      paidWith: gate.paidWith,
+      creditCost: gate.creditCost,
+      requestId: "r9",
+    });
+    expect(await balance(t, userId)).toBe(100);
+    const costs = await t.query(api.credits.costs, {});
+    expect(costs.features.find((f) => f.feature === "grammar")).toEqual({
+      feature: "grammar",
+      name: "Grammar check",
+      cost: 7,
+    });
+  });
+
+  test("only admins edit; unknown features and bad costs are rejected", async () => {
+    vi.stubEnv("ADMIN_EMAILS", "boss@example.test");
+    const t = setupTest();
+    const [boss, rando] = await t.run(async (ctx) => [
+      await ctx.db.insert("users", { email: "boss@example.test" }),
+      await ctx.db.insert("users", { email: "rando@example.test" }),
+    ]);
+    const edit = (who: Id<"users">, feature: string, cost: number) =>
+      t
+        .withIdentity({ subject: who, issuer: "test" })
+        .mutation(api.admin.updateCreditCost, { feature, cost });
+    await expect(edit(rando, "grammar", 5)).rejects.toThrow(/Not authorized/);
+    await expect(edit(boss, "grammer", 5)).rejects.toThrow(/Unknown feature/);
+    await expect(edit(boss, "grammar", 1001)).rejects.toThrow(/0 to 1000/);
+    await expect(edit(boss, "grammar", 1.5)).rejects.toThrow(/0 to 1000/);
+    await expect(edit(boss, "grammar", -1)).rejects.toThrow(/0 to 1000/);
+    expect(await t.run((ctx) => ctx.db.query("creditCosts").collect())).toEqual([]);
+  });
+
+  test("a 0 cost is free past the quota, with no balance and no ledger row", async () => {
+    const t = setupTest();
+    const userId = await exhausted(t, 0);
+    await t.run((ctx) => ctx.db.insert("creditCosts", { feature: "grammar", cost: 0 }));
+    expect((await spend(t, userId, "grammar")).creditCost).toBe(0);
+    expect(await t.run((ctx) => ctx.db.query("creditLedger").collect())).toEqual([]);
+  });
+});
+
 describe("credit pack webhook", () => {
   const send = (t: T, id: string, type: string, object: Record<string, unknown>) =>
     t.mutation(internal.billing.webhook.dispatch, {
@@ -217,7 +308,7 @@ describe("buyPack", () => {
       new RegExp(`^credits:${userId}:credits_100:200:\\d+$`),
     );
     expect(calls[0].body).toEqual({
-      amount: 200,
+      amount: 200,
       currency: "USD",
       successUrl: "https://app.example.test/dashboard/subscription?credits=1",
       cancelUrl: "https://app.example.test/dashboard/subscription?cancelled=1",

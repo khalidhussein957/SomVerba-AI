@@ -270,6 +270,12 @@ export default defineSchema({
     priceCents: v.number(),
     active: v.boolean(),
   }).index("by_key", ["key"]),
+  // Admin overrides of DEFAULT_CREDIT_COSTS; a feature without a row
+  // costs its default.
+  creditCosts: defineTable({
+    feature: v.string(),
+    cost: v.number(),
+  }).index("by_feature", ["feature"]),
 
   // Documents live inside a workspace. Ownership + read/write access is
   // resolved through workspaceMembers with roles (viewer / editor /

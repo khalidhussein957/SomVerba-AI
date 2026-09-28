@@ -1,4 +1,4 @@
-import { expect, type Page, test } from "@playwright/test";
+import { type APIRequestContext, expect, type Page, test } from "@playwright/test";
 import { createHmac } from "node:crypto";
 import { ConvexHttpClient } from "convex/browser";
 import { api } from "../convex/_generated/api";
@@ -73,6 +73,18 @@ async function newDocument(page: Page, text: string) {
   await editor.click();
   await page.keyboard.type(text);
   return editor;
+}
+
+/** POST a SNAP webhook signed with the SNAP_WEBHOOK_SECRET that
+ *  setup-backend.mjs sets. */
+async function deliverSnapWebhook(request: APIRequestContext, body: string) {
+  const t = Math.floor(Date.now() / 1000);
+  const v1 = createHmac("sha256", "whsec_e2e_local").update(`${t}.${body}`).digest("hex");
+  const res = await request.post("http://127.0.0.1:3211/billing/snap/webhook", {
+    data: body,
+    headers: { "Content-Type": "application/json", "X-SNAP-Signature": `t=${t},v1=${v1}` },
+  });
+  expect(res.status()).toBe(200);
 }
 
 const tool = (page: Page, name: string) =>
@@ -484,7 +496,7 @@ test("assistant: a refused message shows the error and keeps the text", async ({
   await page.getByRole("button", { name: "New conversation" }).first().click();
   const box = page.getByPlaceholder("Ask me anything about your writing…");
   const error =
-    "The AI Assistant isn't on your Free plan. Upgrade your plan to use it.";
+    "AI Assistant isn't on your Free plan. Upgrade your plan to use it.";
   await page.route("**/ai/chat/stream", (r) =>
     r.fulfill({
       status: 429,
@@ -852,15 +864,7 @@ test("credits: a paid pack shows up and pays for actions after the allowance", a
       },
     },
   });
-  const deliver = async () => {
-    const t = Math.floor(Date.now() / 1000);
-    const v1 = createHmac("sha256", "whsec_e2e_local").update(`${t}.${body}`).digest("hex");
-    const res = await request.post("http://127.0.0.1:3211/billing/snap/webhook", {
-      data: body,
-      headers: { "Content-Type": "application/json", "X-SNAP-Signature": `t=${t},v1=${v1}` },
-    });
-    expect(res.status()).toBe(200);
-  };
+  const deliver = () => deliverSnapWebhook(request, body);
   await deliver();
   await page.reload();
   await expect(balance).toHaveText(/^100\s*credits$/);
@@ -903,4 +907,81 @@ test("credits: a paid pack shows up and pays for actions after the allowance", a
   await page.goto("/dashboard/subscription");
   await expect(balance).toHaveText(/^99\s*credits$/);
   await expect(card.getByText(/· Used$/)).toBeVisible();
+});
+
+test("credits: costs per feature are shown and an admin override changes the charge", async ({
+  page,
+  browser,
+  request,
+}) => {
+  const adminPage = await browser.newPage();
+  await signInOrUp(adminPage, "e2e-admin@example.test");
+  const admin = await convexAs(adminPage);
+  await admin.mutation(api.admin.seedPlans, {});
+  const free = (await admin.query(api.admin.listPlans, {})).find((p) => p.key === "free")!;
+  try {
+    // The admin sets Improve to 2 in the Credits per action grid.
+    await adminPage.goto("/admin/subscriptions");
+    const grid = adminPage.locator("div.rounded-2xl", { hasText: "Credits per action" });
+    const improveCost = grid.getByLabel("Improve", { exact: true });
+    await improveCost.fill("2");
+    await improveCost.blur();
+    await expect(adminPage.getByText("Improve: 2 credits.")).toBeVisible();
+
+    // A new user sees it in the cost list.
+    await signUp(page, `costs-${digits()}@example.test`);
+    const convex = await convexAs(page);
+    const userId = (await convex.query(api.users.currentUser, {}))!._id;
+    await page.goto("/dashboard/subscription");
+    const card = page.locator("div.rounded-2xl", { hasText: "AI credits" }).first();
+    await card.getByText("See costs").click();
+    await expect(
+      card.locator("li", { has: page.getByText("Improve", { exact: true }) }),
+    ).toHaveText(/^Improve\s*2$/);
+
+    // A 100-credit pack, no free allowance: one Improve spends 2.
+    await deliverSnapWebhook(
+      request,
+      JSON.stringify({
+        id: `evt_e2e_${digits()}`,
+        type: "payment.succeeded",
+        livemode: false,
+        data: {
+          object: {
+            id: `pay_e2e_${digits()}`,
+            amount: 200,
+            metadata: {
+              kind: "credit_pack",
+              userId,
+              packKey: "credits_100",
+              credits: "100",
+              priceCents: "200",
+            },
+          },
+        },
+      }),
+    );
+    await expect
+      .poll(async () => (await convex.query(api.credits.myBalance, {}))?.balance)
+      .toBe(100);
+    await admin.mutation(api.admin.updatePlan, {
+      planId: free._id,
+      patch: { monthlyQuotaSmall: 0 },
+    });
+    await newDocument(page, "Sleep improve memory in student.");
+    await page.keyboard.press("Control+A");
+    await tool(page, "AI").click();
+    await page.getByRole("button", { name: "Improve", exact: true }).click();
+    await expect(page.getByText(/^Improved:/).first()).toBeVisible();
+    await expect
+      .poll(async () => (await convex.query(api.credits.myBalance, {}))?.balance)
+      .toBe(98);
+  } finally {
+    await admin.mutation(api.admin.updatePlan, {
+      planId: free._id,
+      patch: { monthlyQuotaSmall: free.monthlyQuotaSmall },
+    });
+    await admin.mutation(api.admin.updateCreditCost, { feature: "improve", cost: 1 });
+    await adminPage.close();
+  }
 });

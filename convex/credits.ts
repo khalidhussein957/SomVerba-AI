@@ -9,6 +9,13 @@ import {
   type MutationCtx,
   type QueryCtx,
 } from "./_generated/server";
+import {
+  AI_FEATURES,
+  type AiFeature,
+  DEFAULT_CREDIT_COSTS,
+  FEATURE_NAMES,
+  LARGE_TIER_MULTIPLIER,
+} from "./ai/intents";
 import { getProvider, requireSiteUrl } from "./billing/provider";
 import schema from "./schema";
 
@@ -80,6 +87,26 @@ export async function insertMissingCreditPacks(
   }
   return inserted;
 }
+
+/** Credits one small-tier action of `feature` costs: the admin override,
+ *  else the default. */
+export async function featureCreditCost(
+  ctx: QueryCtx,
+  feature: string,
+): Promise<number> {
+  const row = await ctx.db
+    .query("creditCosts")
+    .withIndex("by_feature", (q) => q.eq("feature", feature))
+    .unique();
+  return row?.cost ?? DEFAULT_CREDIT_COSTS[feature as AiFeature] ?? 1;
+}
+
+const costsValidator = v.object({
+  largeTierMultiplier: v.number(),
+  features: v.array(
+    v.object({ feature: v.string(), name: v.string(), cost: v.number() }),
+  ),
+});
 
 async function balanceRow(
   ctx: QueryCtx,
@@ -200,6 +227,24 @@ export const packs = query({
   args: {},
   returns: v.array(packValidator),
   handler: async (ctx) => (await loadPacks(ctx)).filter((p) => p.active),
+});
+
+export const costs = query({
+  args: {},
+  returns: costsValidator,
+  handler: async (ctx) => {
+    // One row per feature at most, so this stays small.
+    const rows = await ctx.db.query("creditCosts").take(AI_FEATURES.length);
+    const overrides = new Map(rows.map((r) => [r.feature, r.cost]));
+    return {
+      largeTierMultiplier: LARGE_TIER_MULTIPLIER,
+      features: AI_FEATURES.map((feature) => ({
+        feature,
+        name: FEATURE_NAMES[feature],
+        cost: overrides.get(feature) ?? DEFAULT_CREDIT_COSTS[feature],
+      })),
+    };
+  },
 });
 
 export const getPack = internalQuery({
