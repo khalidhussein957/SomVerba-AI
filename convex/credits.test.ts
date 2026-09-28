@@ -215,14 +215,182 @@ describe("per-feature credit costs", () => {
   });
 });
 
-describe("credit pack webhook", () => {
-  const send = (t: T, id: string, type: string, object: Record<string, unknown>) =>
-    t.mutation(internal.billing.webhook.dispatch, {
-      snapEventId: id,
-      type,
-      livemode: false,
-      payload: JSON.stringify({ id, type, created_at: Date.now(), data: { object } }),
+const send = (t: T, id: string, type: string, object: Record<string, unknown>) =>
+  t.mutation(internal.billing.webhook.dispatch, {
+    snapEventId: id,
+    type,
+    livemode: false,
+    payload: JSON.stringify({ id, type, created_at: Date.now(), data: { object } }),
+  });
+
+const getOrder = (t: T, orderId: Id<"paymentOrders">) =>
+  t.run(async (ctx) => (await ctx.db.get(orderId))!);
+
+describe("credit order webhook", () => {
+  const newOrder = async (t: T, userId: Id<"users">, packKey = "credits_500") =>
+    (await t.mutation(internal.credits.createOrder, { userId, packKey })).orderId;
+  // metadata as buyPack sends it, plus a forged pack claim the webhook
+  // must ignore.
+  const meta = (orderId: string, userId: string) => ({
+    kind: "credit_pack",
+    orderId,
+    userId,
+    packKey: "credits_1000",
+    credits: "1000",
+  });
+
+  test("grants the order's credits once, across redeliveries and both event types", async () => {
+    const t = setupTest();
+    const userId = await seed(t);
+    const orderId = await newOrder(t, userId);
+    const payment = {
+      id: "pay_1",
+      amount: 800,
+      currency: "USD",
+      metadata: meta(orderId, userId),
+    };
+    await send(t, "evt_1", "payment.succeeded", payment);
+    await send(t, "evt_1", "payment.succeeded", payment); // redelivery
+    await send(t, "evt_2", "payment.succeeded", payment); // new event, same payment
+    await send(t, "evt_3", "checkout.session.completed", {
+      id: "cs_1",
+      amount: 800,
+      transaction_id: "pay_1",
+      metadata: meta(orderId, userId),
     });
+    expect(await balance(t, userId)).toBe(500);
+    const ledger = await t.run((ctx) => ctx.db.query("creditLedger").collect());
+    expect(ledger).toMatchObject([{ delta: 500, reason: "purchase", ref: orderId }]);
+    expect(await getOrder(t, orderId)).toMatchObject({
+      status: "paid",
+      providerPaymentId: "pay_1",
+      paidAt: expect.any(Number),
+    });
+  });
+
+  test("checkout.session.completed finds the order by checkout id", async () => {
+    const t = setupTest();
+    const userId = await seed(t);
+    const orderId = await newOrder(t, userId);
+    await t.mutation(internal.credits.setOrderCheckout, {
+      orderId,
+      providerCheckoutId: "cs_7",
+    });
+    await send(t, "evt_1", "checkout.session.completed", {
+      id: "cs_7",
+      amount: 800,
+      transaction_id: "pay_7",
+      metadata: { kind: "credit_pack" },
+    });
+    expect(await balance(t, userId)).toBe(500);
+    expect((await getOrder(t, orderId)).status).toBe("paid");
+  });
+
+  test("a session without transaction_id, then its payment: one grant, payment id kept", async () => {
+    const t = setupTest();
+    const userId = await seed(t);
+    const orderId = await newOrder(t, userId);
+    await send(t, "evt_1", "checkout.session.completed", {
+      id: "cs_8",
+      amount: 800,
+      metadata: meta(orderId, userId),
+    });
+    await send(t, "evt_2", "payment.succeeded", {
+      id: "pay_8",
+      amount: 800,
+      metadata: meta(orderId, userId),
+    });
+    expect(await balance(t, userId)).toBe(500);
+    expect(await getOrder(t, orderId)).toMatchObject({
+      status: "paid",
+      providerPaymentId: "pay_8",
+    });
+  });
+
+  test("a price edit after the order: the order's snapshot counts", async () => {
+    const t = setupTest();
+    const userId = await seed(t);
+    const orderId = await newOrder(t, userId); // 800 cents
+    await t.run((ctx) =>
+      ctx.db.insert("creditPacks", {
+        key: "credits_500",
+        credits: 500,
+        priceCents: 5000,
+        active: true,
+      }),
+    );
+    await send(t, "evt_1", "payment.succeeded", {
+      id: "pay_1",
+      amount: 800,
+      metadata: meta(orderId, userId),
+    });
+    expect(await balance(t, userId)).toBe(500);
+  });
+
+  test("underpaid or wrong currency: failed, no credits; a full payment still fulfils", async () => {
+    const t = setupTest();
+    const userId = await seed(t);
+    const orderId = await newOrder(t, userId);
+    await send(t, "evt_1", "payment.succeeded", {
+      id: "pay_low",
+      amount: 799,
+      metadata: meta(orderId, userId),
+    });
+    expect((await getOrder(t, orderId)).status).toBe("failed");
+    await send(t, "evt_2", "payment.succeeded", {
+      id: "pay_eur",
+      amount: 800,
+      currency: "EUR",
+      metadata: meta(orderId, userId),
+    });
+    expect(await balance(t, userId)).toBe(0);
+    await send(t, "evt_3", "payment.succeeded", {
+      id: "pay_ok",
+      amount: 800,
+      metadata: meta(orderId, userId),
+    });
+    expect(await balance(t, userId)).toBe(500);
+  });
+
+  test("payment.failed marks a pending order failed", async () => {
+    const t = setupTest();
+    const userId = await seed(t);
+    const orderId = await newOrder(t, userId);
+    await send(t, "evt_1", "payment.failed", { id: "pay_x", metadata: meta(orderId, userId) });
+    expect((await getOrder(t, orderId)).status).toBe("failed");
+    expect(await balance(t, userId)).toBe(0);
+  });
+
+  test("unknown, malformed or someone else's order id is ignored", async () => {
+    const t = setupTest();
+    const userId = await seed(t);
+    const other = await t.run((ctx) => ctx.db.insert("users", { email: "o@example.test" }));
+    const orderId = await newOrder(t, other);
+    const deleted = await newOrder(t, userId, "credits_100");
+    await t.run((ctx) => ctx.db.delete(deleted));
+    const pay = (id: string, metadata: Record<string, string>) =>
+      send(t, `evt_${id}`, "payment.succeeded", { id, amount: 800, metadata });
+    await pay("pay_a", meta(orderId, userId)); // other user's order
+    await pay("pay_b", meta("not-an-id", userId));
+    await pay("pay_c", meta(deleted, userId));
+    expect(await balance(t, userId)).toBe(0);
+    expect(await balance(t, other)).toBe(0);
+    expect((await getOrder(t, orderId)).status).toBe("pending");
+  });
+
+  test("expireOrders expires pending orders older than a day", async () => {
+    const t = setupTest();
+    const userId = await seed(t);
+    const [old, fresh] = [await newOrder(t, userId), await newOrder(t, userId, "credits_100")];
+    await t.run((ctx) => ctx.db.patch(old, { createdAt: Date.now() - 25 * 3600_000 }));
+    await t.mutation(internal.credits.expireOrders, {});
+    expect((await getOrder(t, old)).status).toBe("expired");
+    expect((await getOrder(t, fresh)).status).toBe("pending");
+  });
+});
+
+// ponytail: remove with the legacy path in credits.fulfilCreditOrder.
+describe("legacy credit pack webhook (no orderId)", () => {
   const meta = (userId: string, packKey = "credits_500", credits = "500") => ({
     kind: "credit_pack",
     userId,
@@ -283,7 +451,7 @@ describe("buyPack", () => {
     vi.unstubAllEnvs();
   });
 
-  test("starts a one-time checkout for the pack", async () => {
+  test("creates a pending order, then a checkout naming it; a double click reuses it", async () => {
     vi.stubEnv("SNAP_API_BASE_URL", "https://snap.test/");
     vi.stubEnv("SNAP_SECRET_KEY", "sk_test_credits");
     vi.stubEnv("SITE_URL", "https://app.example.test");
@@ -298,28 +466,39 @@ describe("buyPack", () => {
     });
     const t = setupTest();
     const userId = await seed(t);
-    const res = await t
-      .withIdentity({ subject: userId, issuer: "test" })
-      .action(api.credits.buyPack, { packKey: "credits_100" });
-    expect(res).toEqual({ checkoutUrl: "https://pay.snap.test/cs_9" });
-    expect(calls).toHaveLength(1);
+    const buy = (packKey: string) =>
+      t.withIdentity({ subject: userId, issuer: "test" }).action(api.credits.buyPack, { packKey });
+    expect(await buy("credits_100")).toEqual({ checkoutUrl: "https://pay.snap.test/cs_9" });
+    const orders = await t.run((ctx) => ctx.db.query("paymentOrders").collect());
+    expect(orders).toMatchObject([
+      {
+        userId,
+        type: "credit_pack",
+        packKey: "credits_100",
+        productName: "100 AI credits",
+        credits: 100,
+        amountCents: 200,
+        currency: "USD",
+        status: "pending",
+        provider: "snap",
+        providerCheckoutId: "cs_9",
+      },
+    ]);
+    const orderId = orders[0]._id;
     expect(calls[0].url).toBe("https://snap.test/v1/checkout/sessions");
-    expect(calls[0].headers["Idempotency-Key"]).toMatch(
-      new RegExp(`^credits:${userId}:credits_100:200:\\d+$`),
-    );
+    expect(calls[0].headers["Idempotency-Key"]).toBe(`credit_order:${orderId}`);
     expect(calls[0].body).toEqual({
       amount: 200,
       currency: "USD",
       successUrl: "https://app.example.test/dashboard/subscription?credits=1",
       cancelUrl: "https://app.example.test/dashboard/subscription?cancelled=1",
-      metadata: {
-        kind: "credit_pack",
-        userId,
-        packKey: "credits_100",
-        credits: "100",
-        priceCents: "200",
-      },
+      metadata: { kind: "credit_pack", orderId, userId },
     });
+
+    await buy("credits_100"); // double click: same order, same key
+    expect(calls[1].headers["Idempotency-Key"]).toBe(`credit_order:${orderId}`);
+    await buy("credits_500"); // another pack: a new order
+    expect(await t.run((ctx) => ctx.db.query("paymentOrders").collect())).toHaveLength(2);
   });
 
   test("refuses an inactive pack", async () => {

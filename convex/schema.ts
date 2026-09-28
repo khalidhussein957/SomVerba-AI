@@ -260,7 +260,8 @@ export default defineSchema({
       v.literal("spend"),
       v.literal("refund"),
     ),
-    // purchase: payment id; spend/refund: the AI requestId.
+    // purchase: paymentOrders id (legacy rows: payment id);
+    // spend/refund: the AI requestId.
     ref: v.optional(v.string()),
     createdAt: v.number(),
   })
@@ -273,6 +274,33 @@ export default defineSchema({
     priceCents: v.number(),
     active: v.boolean(),
   }).index("by_key", ["key"]),
+  // One-time purchases (credits.buyPack). The webhook fulfils the order
+  // with the price/credits snapshotted here, never the checkout metadata.
+  paymentOrders: defineTable({
+    userId: v.id("users"),
+    workspaceId: v.optional(v.id("workspaces")),
+    type: v.literal("credit_pack"),
+    packKey: v.string(),
+    productName: v.string(),
+    credits: v.number(),
+    amountCents: v.number(),
+    currency: v.literal("USD"),
+    status: v.union(
+      v.literal("pending"),
+      v.literal("paid"),
+      v.literal("failed"),
+      v.literal("expired"),
+    ),
+    provider: v.literal("snap"),
+    providerCheckoutId: v.optional(v.string()),
+    providerPaymentId: v.optional(v.string()),
+    createdAt: v.number(),
+    paidAt: v.optional(v.number()),
+  })
+    .index("by_userId_and_createdAt", ["userId", "createdAt"])
+    .index("by_status_and_createdAt", ["status", "createdAt"])
+    .index("by_providerCheckoutId", ["providerCheckoutId"])
+    .index("by_providerPaymentId", ["providerPaymentId"]),
   // Admin overrides of DEFAULT_CREDIT_COSTS; a feature without a row
   // costs its default.
   creditCosts: defineTable({
