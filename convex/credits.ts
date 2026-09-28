@@ -4,7 +4,7 @@ import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import {
   action,
-  internalQuery,
+  internalMutation,
   query,
   type MutationCtx,
   type QueryCtx,
@@ -161,12 +161,128 @@ export async function hasLedgerEntry(
   return rows.some((r) => r.reason === reason);
 }
 
+type WebhookPayment = {
+  metadata: Record<string, unknown>;
+  paymentId: string | undefined;
+  /** Set on checkout.session.completed (the session's own id). */
+  checkoutId: string | undefined;
+  amountCents: number | undefined;
+  currency: string | undefined;
+};
+
 /**
- * Webhook side of `buyPack`: grant the pack's credits once per payment.
- * Returns the user credited, or undefined when the event is ignored
- * (unknown user/pack, credits mismatch, already granted).
+ * The order a credit-pack webhook names: by `metadata.orderId`, else by
+ * checkout id. `undefined` = names none (legacy checkout); `null` =
+ * names one we don't have, or someone else's.
  */
-export async function grantCreditPack(
+async function findOrder(
+  ctx: QueryCtx,
+  { metadata, checkoutId }: WebhookPayment,
+): Promise<Doc<"paymentOrders"> | null | undefined> {
+  let order: Doc<"paymentOrders"> | null;
+  if (typeof metadata.orderId === "string") {
+    const id = ctx.db.normalizeId("paymentOrders", metadata.orderId);
+    order = id === null ? null : await ctx.db.get(id);
+  } else if (checkoutId !== undefined) {
+    order = await ctx.db
+      .query("paymentOrders")
+      .withIndex("by_providerCheckoutId", (q) =>
+        q.eq("providerCheckoutId", checkoutId),
+      )
+      .first();
+    if (order === null) return undefined;
+  } else {
+    return undefined;
+  }
+  if (
+    order !== null &&
+    typeof metadata.userId === "string" &&
+    metadata.userId !== order.userId
+  ) {
+    return null;
+  }
+  return order;
+}
+
+/**
+ * Webhook side of `buyPack`: mark the order paid and grant its
+ * snapshotted credits, once. Returns the user credited (or already
+ * credited), undefined when the event is ignored.
+ */
+export async function fulfilCreditOrder(
+  ctx: MutationCtx,
+  payment: WebhookPayment,
+): Promise<Id<"users"> | undefined> {
+  const { paymentId, amountCents, currency } = payment;
+  const order = await findOrder(ctx, payment);
+  // ponytail: legacy metadata grant for checkouts opened before
+  // paymentOrders shipped (sessions expire in 30 min, SNAP retries for
+  // days); remove after 2026-10-31 together with grantCreditPack.
+  if (order === undefined) {
+    return await grantCreditPack(ctx, {
+      paymentId,
+      metadata: payment.metadata,
+      amountCents,
+    });
+  }
+  if (order === null) {
+    console.warn("credit order: unknown or foreign order", paymentId);
+    return undefined;
+  }
+  if (order.status === "paid") {
+    // Paid by a checkout.session.completed without transaction_id: this
+    // is that payment, not a second one.
+    if (paymentId !== undefined && order.providerPaymentId === undefined) {
+      await ctx.db.patch(order._id, { providerPaymentId: paymentId });
+    } else if (paymentId !== undefined && paymentId !== order.providerPaymentId) {
+      console.warn(
+        `credit order ${order._id}: second payment ${paymentId}, already paid by ${order.providerPaymentId}; refund it`,
+      );
+    }
+    return order.userId;
+  }
+  if (amountCents === undefined) {
+    console.warn(`credit order ${order._id}: payment has no amount`, paymentId);
+    return undefined;
+  }
+  // A failed/expired order is still fulfilled by a full payment: the
+  // money was taken.
+  if (
+    amountCents < order.amountCents ||
+    (currency !== undefined && currency.toUpperCase() !== order.currency)
+  ) {
+    console.warn(
+      `credit order ${order._id}: paid ${amountCents} ${currency ?? ""}, price ${order.amountCents} ${order.currency}; not granted`,
+      paymentId,
+    );
+    await ctx.db.patch(order._id, { status: "failed" });
+    return undefined;
+  }
+  await ctx.db.patch(order._id, {
+    status: "paid",
+    providerPaymentId: paymentId,
+    paidAt: Date.now(),
+  });
+  await addCredits(ctx, order.userId, order.credits, "purchase", order._id);
+  return order.userId;
+}
+
+/** `payment.failed`: a pending order becomes failed (a later success
+ *  still fulfils it). */
+export async function failCreditOrder(
+  ctx: MutationCtx,
+  payment: WebhookPayment,
+): Promise<Id<"users"> | undefined> {
+  const order = await findOrder(ctx, payment);
+  if (!order) return undefined;
+  if (order.status === "pending") {
+    await ctx.db.patch(order._id, { status: "failed" });
+  }
+  return order.userId;
+}
+
+/** Legacy: grant from checkout metadata (no order), once per payment. */
+async function grantCreditPack(
   ctx: MutationCtx,
   args: {
     paymentId: string | undefined;
@@ -188,8 +304,6 @@ export async function grantCreditPack(
     console.warn("credit pack: unknown pack or credits mismatch", paymentId);
     return undefined;
   }
-  // Price at checkout time (buyPack puts it in the metadata), so an admin
-  // price edit between checkout and payment doesn't strand the buyer.
   const priceCents = Number(str("priceCents") ?? pack.priceCents);
   if (amountCents === undefined || !(amountCents >= priceCents)) {
     console.warn(
@@ -247,11 +361,80 @@ export const costs = query({
   },
 });
 
-export const getPack = internalQuery({
-  args: { packKey: v.string() },
-  returns: v.union(v.null(), packValidator),
-  handler: async (ctx, { packKey }) =>
-    (await loadPacks(ctx)).find((p) => p.key === packKey) ?? null,
+/** A double-click within this window reuses the pending order. */
+const ORDER_REUSE_MS = 5 * 60_000;
+
+/** Creates (or reuses) a pending order, price/credits snapshotted now. */
+export const createOrder = internalMutation({
+  args: { userId: v.id("users"), packKey: v.string() },
+  returns: v.object({ orderId: v.id("paymentOrders"), amountCents: v.number() }),
+  handler: async (ctx, { userId, packKey }) => {
+    const pack = (await loadPacks(ctx)).find((p) => p.key === packKey);
+    if (pack === undefined || !pack.active) {
+      throw new ConvexError("This credit pack isn't available.");
+    }
+    const now = Date.now();
+    const recent = await ctx.db
+      .query("paymentOrders")
+      .withIndex("by_userId_and_createdAt", (q) =>
+        q.eq("userId", userId).gte("createdAt", now - ORDER_REUSE_MS),
+      )
+      .take(20);
+    const reuse = recent.find(
+      (o) =>
+        o.status === "pending" &&
+        o.packKey === pack.key &&
+        o.credits === pack.credits &&
+        o.amountCents === pack.priceCents,
+    );
+    if (reuse !== undefined) {
+      return { orderId: reuse._id, amountCents: reuse.amountCents };
+    }
+    const orderId = await ctx.db.insert("paymentOrders", {
+      userId,
+      type: "credit_pack",
+      packKey: pack.key,
+      productName: `${pack.credits} AI credits`,
+      credits: pack.credits,
+      amountCents: pack.priceCents,
+      currency: "USD",
+      status: "pending",
+      provider: "snap",
+      createdAt: now,
+    });
+    return { orderId, amountCents: pack.priceCents };
+  },
+});
+
+export const setOrderCheckout = internalMutation({
+  args: { orderId: v.id("paymentOrders"), providerCheckoutId: v.string() },
+  returns: v.null(),
+  handler: async (ctx, { orderId, providerCheckoutId }) => {
+    await ctx.db.patch(orderId, { providerCheckoutId });
+    return null;
+  },
+});
+
+const EXPIRE_AFTER_MS = 24 * 60 * 60_000;
+const EXPIRE_BATCH = 200;
+
+/** Cron: pending orders older than a day become expired. */
+export const expireOrders = internalMutation({
+  args: {},
+  returns: v.null(),
+  handler: async (ctx) => {
+    const stale = await ctx.db
+      .query("paymentOrders")
+      .withIndex("by_status_and_createdAt", (q) =>
+        q.eq("status", "pending").lt("createdAt", Date.now() - EXPIRE_AFTER_MS),
+      )
+      .take(EXPIRE_BATCH);
+    for (const o of stale) await ctx.db.patch(o._id, { status: "expired" });
+    if (stale.length === EXPIRE_BATCH) {
+      await ctx.scheduler.runAfter(0, internal.credits.expireOrders, {});
+    }
+    return null;
+  },
 });
 
 export const buyPack = action({
@@ -260,26 +443,23 @@ export const buyPack = action({
   handler: async (ctx, { packKey }) => {
     const userId = await getAuthUserId(ctx);
     if (userId === null) throw new ConvexError("Not authenticated");
-    const pack = await ctx.runQuery(internal.credits.getPack, { packKey });
-    if (pack === null || !pack.active) {
-      throw new ConvexError("This credit pack isn't available.");
-    }
+    const { orderId, amountCents } = await ctx.runMutation(
+      internal.credits.createOrder,
+      { userId, packKey },
+    );
     const returnUrl = requireSiteUrl("/dashboard/subscription");
     const session = await getProvider().createOneTimeCheckout({
-      amountCents: pack.priceCents,
+      amountCents,
       successUrl: `${returnUrl}?credits=1`,
       cancelUrl: `${returnUrl}?cancelled=1`,
-      metadata: {
-        kind: "credit_pack",
-        userId,
-        packKey: pack.key,
-        credits: String(pack.credits),
-        priceCents: String(pack.priceCents),
-      },
-      // Same user + pack + price within a minute returns the same session
-      // (double-click); price is in the key so an edit mid-minute can't
-      // hit SNAP's "same key, different body" error.
-      idempotencyKey: `credits:${userId}:${pack.key}:${pack.priceCents}:${Math.floor(Date.now() / 60_000)}`,
+      // userId is for support/debugging; the webhook trusts the order.
+      metadata: { kind: "credit_pack", orderId, userId },
+      // A reused order (double-click) gets SNAP's same session back.
+      idempotencyKey: `credit_order:${orderId}`,
+    });
+    await ctx.runMutation(internal.credits.setOrderCheckout, {
+      orderId,
+      providerCheckoutId: session.id,
     });
     return { checkoutUrl: session.url };
   },

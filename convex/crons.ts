@@ -45,4 +45,7 @@ crons.cron("sweep orphan claims", "45 3 * * *", internal.claims.sweepOrphans, {}
 // Drop live-cursor rows idle for a day. Batches + reschedules itself.
 crons.cron("purge stale cursors", "0 4 * * *", internal.presence.purgeCursors, {});
 
+// Pending credit-pack orders older than a day become expired.
+crons.cron("expire payment orders", "15 4 * * *", internal.credits.expireOrders, {});
+
 export default crons;

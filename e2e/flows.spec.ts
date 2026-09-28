@@ -1,5 +1,6 @@
 import { type APIRequestContext, expect, type Page, test } from "@playwright/test";
 import { createHmac } from "node:crypto";
+import { createServer } from "node:http";
 import { ConvexHttpClient } from "convex/browser";
 import { api } from "../convex/_generated/api";
 import type { Id } from "../convex/_generated/dataModel";
@@ -65,6 +66,17 @@ async function convexAs(page: Page) {
   return convex;
 }
 
+/** Open the editor panel on the AI tab (persisted UI store) so typing
+ *  doesn't fire the auto grammar check, which spends a credit once the
+ *  free allowance is 0. Takes effect on the next navigation. */
+async function panelOnAiTab(page: Page) {
+  await page.evaluate(() => {
+    const saved = JSON.parse(localStorage.getItem("somverba:ui") ?? "{}");
+    const state = { ...saved.state, editorPanelOpen: true, editorPanelTab: "ai" };
+    localStorage.setItem("somverba:ui", JSON.stringify({ ...saved, state }));
+  });
+}
+
 async function newDocument(page: Page, text: string) {
   await page.goto("/dashboard/documents");
   await page.getByRole("button", { name: "New document" }).click();
@@ -85,6 +97,28 @@ async function deliverSnapWebhook(request: APIRequestContext, body: string) {
     headers: { "Content-Type": "application/json", "X-SNAP-Signature": `t=${t},v1=${v1}` },
   });
   expect(res.status()).toBe(200);
+}
+
+/** buyPack against a stub SNAP checkout endpoint (SNAP_API_BASE_URL on
+ *  the test backend); returns the pending order's checkout metadata. */
+async function buyCreditPack(convex: ConvexHttpClient, packKey: string) {
+  let metadata: Record<string, string> | undefined;
+  const stub = createServer((req, res) => {
+    let body = "";
+    req.on("data", (chunk) => (body += chunk));
+    req.on("end", () => {
+      metadata = JSON.parse(body).metadata;
+      res.setHeader("Content-Type", "application/json");
+      res.end(JSON.stringify({ id: `cs_e2e_${digits()}`, url: "http://127.0.0.1:4455/pay" }));
+    });
+  });
+  await new Promise<void>((r) => stub.listen(4455, "127.0.0.1", r));
+  try {
+    await convex.action(api.credits.buyPack, { packKey });
+  } finally {
+    stub.close();
+  }
+  return metadata!;
 }
 
 const tool = (page: Page, name: string) =>
@@ -831,7 +865,6 @@ test("credits: a paid pack shows up and pays for actions after the allowance", a
 }) => {
   await signUp(page, `credits-${digits()}@example.test`);
   const convex = await convexAs(page);
-  const userId = (await convex.query(api.users.currentUser, {}))!._id;
 
   await page.goto("/dashboard/subscription");
   const card = page.locator("div.rounded-2xl", { hasText: "AI credits" }).first();
@@ -843,26 +876,14 @@ test("credits: a paid pack shows up and pays for actions after the allowance", a
     await expect(card.getByText(price, { exact: true })).toBeVisible();
   }
 
-  // A completed checkout, as SNAP would report it (signed with the
-  // SNAP_WEBHOOK_SECRET that setup-backend.mjs sets).
-  const paymentId = `pay_e2e_${digits()}`;
+  // A pending order, then its completed payment as SNAP would report it
+  // (signed with the SNAP_WEBHOOK_SECRET that setup-backend.mjs sets).
+  const metadata = await buyCreditPack(convex, "credits_100");
   const body = JSON.stringify({
     id: `evt_e2e_${digits()}`,
     type: "payment.succeeded",
     livemode: false,
-    data: {
-      object: {
-        id: paymentId,
-        amount: 200,
-        metadata: {
-          kind: "credit_pack",
-          userId,
-          packKey: "credits_100",
-          credits: "100",
-          priceCents: "200",
-        },
-      },
-    },
+    data: { object: { id: `pay_e2e_${digits()}`, amount: 200, metadata } },
   });
   const deliver = () => deliverSnapWebhook(request, body);
   await deliver();
@@ -889,6 +910,7 @@ test("credits: a paid pack shows up and pays for actions after the allowance", a
     patch: { monthlyQuotaSmall: 0 },
   });
   try {
+    await panelOnAiTab(page);
     await newDocument(page, "Sleep improve memory in student.");
     await page.keyboard.press("Control+A");
     await tool(page, "AI").click();
@@ -931,7 +953,6 @@ test("credits: costs per feature are shown and an admin override changes the cha
     // A new user sees it in the cost list.
     await signUp(page, `costs-${digits()}@example.test`);
     const convex = await convexAs(page);
-    const userId = (await convex.query(api.users.currentUser, {}))!._id;
     await page.goto("/dashboard/subscription");
     const card = page.locator("div.rounded-2xl", { hasText: "AI credits" }).first();
     await card.getByText("See costs").click();
@@ -950,13 +971,7 @@ test("credits: costs per feature are shown and an admin override changes the cha
           object: {
             id: `pay_e2e_${digits()}`,
             amount: 200,
-            metadata: {
-              kind: "credit_pack",
-              userId,
-              packKey: "credits_100",
-              credits: "100",
-              priceCents: "200",
-            },
+            metadata: await buyCreditPack(convex, "credits_100"),
           },
         },
       }),
@@ -968,6 +983,7 @@ test("credits: costs per feature are shown and an admin override changes the cha
       planId: free._id,
       patch: { monthlyQuotaSmall: 0 },
     });
+    await panelOnAiTab(page);
     await newDocument(page, "Sleep improve memory in student.");
     await page.keyboard.press("Control+A");
     await tool(page, "AI").click();
