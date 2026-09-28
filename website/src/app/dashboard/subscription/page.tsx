@@ -1,7 +1,6 @@
 "use client";
 
 import { api } from "@convex/_generated/api";
-import { CREDIT_COST } from "@convex/ai/intents";
 import { useAction, useMutation, useQuery } from "convex/react";
 import {
   Check,
@@ -302,6 +301,7 @@ const CREDIT_REASON_LABELS = {
 function CreditsCard() {
   const mine = useQuery(api.credits.myBalance);
   const packs = useQuery(api.credits.packs);
+  const costs = useQuery(api.credits.costs);
   const buyPack = useAction(api.credits.buyPack);
   const [busyKey, setBusyKey] = useState<string | null>(null);
 
@@ -325,9 +325,26 @@ function CreditsCard() {
           </p>
           <p className="mt-1 text-xs text-muted-foreground">
             Used when your monthly allowance runs out. They don&apos;t
-            expire. {CREDIT_COST.small} per standard action,{" "}
-            {CREDIT_COST.large} per premium.
+            expire. Costs vary by feature.
           </p>
+          {costs && (
+            <details className="mt-1 text-xs">
+              <summary className="cursor-pointer text-primary">
+                See costs
+              </summary>
+              <p className="mt-2 text-muted-foreground">
+                Premium (long text) actions cost {costs.largeTierMultiplier}×.
+              </p>
+              <ul className="mt-1 grid gap-x-6 gap-y-0.5 sm:grid-cols-2">
+                {costs.features.map((f) => (
+                  <li key={f.feature} className="flex justify-between gap-3">
+                    <span className="text-muted-foreground">{f.name}</span>
+                    <span className="font-mono">{f.cost}</span>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
         </div>
         <p className="text-2xl font-semibold tracking-tight">
           {mine ? mine.balance.toLocaleString() : "—"}

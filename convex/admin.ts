@@ -223,6 +223,28 @@ export const updateCreditPack = mutation({
   },
 });
 
+/** Override one feature's credit cost (see credits.featureCreditCost). */
+export const updateCreditCost = mutation({
+  args: { feature: v.string(), cost: v.number() },
+  returns: v.null(),
+  handler: async (ctx, { feature, cost }) => {
+    await requireAdmin(ctx);
+    if (!(AI_FEATURES as readonly string[]).includes(feature)) {
+      throw new ConvexError(`Unknown feature "${feature}".`);
+    }
+    if (!(Number.isInteger(cost) && cost >= 0 && cost <= 1000)) {
+      throw new ConvexError("Cost must be a whole number from 0 to 1000.");
+    }
+    const row = await ctx.db
+      .query("creditCosts")
+      .withIndex("by_feature", (q) => q.eq("feature", feature))
+      .unique();
+    if (row === null) await ctx.db.insert("creditCosts", { feature, cost });
+    else await ctx.db.patch(row._id, { cost });
+    return null;
+  },
+});
+
 const userSummary = v.object({
   _id: v.id("users"),
   name: v.union(v.string(), v.null()),

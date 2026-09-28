@@ -4,7 +4,6 @@ import { api } from "@convex/_generated/api";
 import type { Doc } from "@convex/_generated/dataModel";
 import {
   AI_FEATURES,
-  CREDIT_COST,
   REWRITE_INTENTS,
 } from "@convex/ai/intents";
 import { useMutation, useQuery } from "convex/react";
@@ -158,14 +157,74 @@ function CreditPacksSection() {
         <h2 className="text-xl font-semibold tracking-tight">Credit packs</h2>
         <p className="mt-1 text-sm text-muted-foreground">
           Prepaid AI credits any user can buy. Used after the plan&apos;s
-          monthly allowance runs out: {CREDIT_COST.small} per standard
-          action, {CREDIT_COST.large} per premium.
+          monthly allowance runs out, at each feature&apos;s cost below.
         </p>
       </div>
       {packs?.map((p) => (
         <CreditPackRow key={`${p.key}:${p.priceCents}:${p.active}`} pack={p} />
       ))}
+      <CreditCostsSection />
     </div>
+  );
+}
+
+function CreditCostsSection() {
+  const costs = useQuery(api.credits.costs);
+  if (!costs) return null;
+  return (
+    <div className="rounded-2xl border border-border bg-card p-4">
+      <p className="text-sm font-semibold">Credits per action</p>
+      <p className="mt-1 text-xs text-muted-foreground">
+        Premium (long text) actions cost {costs.largeTierMultiplier}× this.
+        Saves when you leave a field.
+      </p>
+      <div className="mt-3 grid gap-x-6 gap-y-2 sm:grid-cols-2 lg:grid-cols-3">
+        {costs.features.map((f) => (
+          <CreditCostField key={`${f.feature}:${f.cost}`} {...f} />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function CreditCostField({
+  feature,
+  name,
+  cost,
+}: {
+  feature: string;
+  name: string;
+  cost: number;
+}) {
+  const update = useMutation(api.admin.updateCreditCost);
+  const [value, setValue] = useState(String(cost));
+  const save = async () => {
+    if (value.trim() === "" || Number(value) === cost) {
+      setValue(String(cost));
+      return;
+    }
+    try {
+      await update({ feature, cost: Number(value) });
+      toast.success(`${name}: ${value} credits.`);
+    } catch (err) {
+      toast.error(errorMessage(err, "Save failed."));
+      setValue(String(cost));
+    }
+  };
+  return (
+    <label className="flex items-center justify-between gap-3 text-sm">
+      <span className="text-muted-foreground">{name}</span>
+      <Input
+        type="number"
+        min={0}
+        max={1000}
+        step={1}
+        className="h-8 w-20"
+        value={value}
+        onChange={(e) => setValue(e.target.value)}
+        onBlur={save}
+      />
+    </label>
   );
 }
 
