@@ -27,7 +27,8 @@ import { parseToolCall, type ToolCall } from "./tools";
  *   2. reserve quota              (checkAndConsume picks model + tier)
  *   3. caller calls the provider  (SDK, fallback chain, or stream)
  *   4. run.succeed(...)           log attempts + success row with cost
- *      or run.fail(err)           refund, log, return a friendly Error
+ *      or run.fail(err)           refund (unless output was already
+ *                                 delivered), log, return a friendly Error
  *
  * Context is built BEFORE quota so an access failure never burns a
  * slot. Once succeed() is called the reply was delivered, so nothing
@@ -102,8 +103,14 @@ export type AiRun = {
   succeed: (usage: Usage, attempts?: FallbackAttempt[]) => Promise<number>;
   /** Refund + log a failed request. Returns the user-facing error to
    *  throw (raw provider text never reaches the user). Pass `usage`
-   *  when the provider answered but post-processing failed. */
-  fail: (err: unknown, usage?: Usage) => Promise<ConvexError<string>>;
+   *  when the provider answered but post-processing failed. `delivered`
+   *  (partial output already reached the user) keeps the charge: no
+   *  refund, and the row is logged `charged` with its cost. */
+  fail: (
+    err: unknown,
+    usage?: Usage,
+    delivered?: boolean,
+  ) => Promise<ConvexError<string>>;
 };
 
 /** Session user, or the owner of a valid extension token. */
@@ -203,26 +210,31 @@ export async function startAiRun(
       });
       return latencyMs;
     },
-    fail: async (err, usage) => {
+    fail: async (err, usage, delivered = false) => {
       const latencyMs = Date.now() - start;
       // Best effort: a failing refund/log must not mask the real error.
-      await ctx.runMutation(internal.ai.quota.refund, {
-        userId: req.userId,
-        tier: gate.tier,
-        paidWith: gate.paidWith,
-        creditCost: gate.creditCost,
-        requestId,
-      }).catch(() => {});
+      if (!delivered) {
+        await ctx.runMutation(internal.ai.quota.refund, {
+          userId: req.userId,
+          tier: gate.tier,
+          paidWith: gate.paidWith,
+          creditCost: gate.creditCost,
+          requestId,
+        }).catch(() => {});
+      }
       const attempts = (err as { attempts?: FallbackAttempt[] }).attempts;
       if (attempts?.length) {
         await logAttempts(attempts).catch(() => {});
       } else {
+        const model = usage?.model ?? gate.model;
+        const inputTokens = usage?.inputTokens ?? 0;
+        const outputTokens = usage?.outputTokens ?? 0;
         await ctx
           .runMutation(internal.ai.log.logRequest, {
             ...base,
-            model: usage?.model ?? gate.model,
-            inputTokens: usage?.inputTokens ?? 0,
-            outputTokens: usage?.outputTokens ?? 0,
+            model,
+            inputTokens,
+            outputTokens,
             latencyMs,
             status: "error",
             errorCode: classifyProviderError(err),
@@ -230,6 +242,10 @@ export async function startAiRun(
               ? err.message
               : String(err)
             ).slice(0, 500),
+            ...(delivered && {
+              charged: true,
+              costMicroUsd: estimateCostMicroUsd(model, inputTokens, outputTokens),
+            }),
           })
           .catch(() => {});
       }
@@ -300,7 +316,8 @@ async function openWithFallback(
     try {
       const handle = open(models[i]);
       const chunks = handle.chunks[Symbol.asyncIterator]();
-      return { handle, chunks, first: await firstChunk(chunks) };
+      const first = await firstChunk(chunks);
+      return { handle, chunks, first, model: models[i] };
     } catch (err) {
       attempts.push({
         model: models[i],
@@ -324,8 +341,10 @@ async function openWithFallback(
 /**
  * Pipe a provider stream to the client as SSE and settle the run:
  * succeed() once the provider delivered the whole reply, fail() if it
- * didn't. Errors after succeed() (client gone, `onComplete` write) never
- * refund. `onComplete` runs after logging, before the done frame.
+ * didn't: refunded only if no text reached the client yet. Errors after
+ * succeed() (client gone, `onComplete` write) never refund. `onComplete`
+ * runs after logging, before the done frame; after a charged failure it
+ * gets the partial text the user already saw (and paid for).
  *
  * With `runTool`, a reply that starts with `{` or ``` is held back: if
  * it's a tool call (see ai/tools.ts) the tool runs, the exchange is
@@ -345,27 +364,35 @@ export function streamAiRun(
         controller.enqueue(
           encoder.encode(`data: ${JSON.stringify(payload)}\n\n`),
         );
+      // Once text reached the client the run is charged even if it then
+      // fails (reserve -> consume); before that, a failure refunds.
+      let delivered = false;
+      const pushChunk = (chunk: string) => {
+        push({ chunk });
+        delivered = true;
+      };
       let completed = false;
       const attempts: FallbackAttempt[] = [];
+      const usage = { model: run.model, inputTokens: 0, outputTokens: 0 };
+      let text = "";
       try {
         const toolTurns: ChatMessage[] = [];
-        const usage = { model: run.model, inputTokens: 0, outputTokens: 0 };
-        let text = "";
         for (let round = 0; ; round++) {
-          const { handle, chunks, first } = await openWithFallback(
+          const { handle, chunks, first, model } = await openWithFallback(
             run,
             (m) => open(m, toolTurns),
             attempts,
           );
+          usage.model = model;
           let held = runTool !== undefined && round < MAX_TOOL_ROUNDS;
           text = "";
           for (let r = first; !r.done; r = await chunks.next()) {
             text += r.value;
             if (!held) {
-              push({ chunk: r.value });
+              pushChunk(r.value);
             } else if (/^\s*[^\s{`]/.test(text)) {
               held = false; // plain text: release what was held
-              push({ chunk: text });
+              pushChunk(text);
             }
           }
           const final = await handle.finalize();
@@ -384,7 +411,7 @@ export function streamAiRun(
             );
             continue;
           }
-          if (held) push({ chunk: text });
+          if (held) pushChunk(text);
           break;
         }
         completed = true;
@@ -393,7 +420,9 @@ export function streamAiRun(
         push({ done: true, requestId: run.requestId, ...usage, latencyMs });
       } catch (err) {
         if (!completed) {
-          const friendly = await run.fail(err);
+          // Usage covers finalized rounds; the failed round's is unknown.
+          const friendly = await run.fail(err, usage, delivered);
+          if (delivered) await onComplete?.(text, usage).catch(() => {});
           try {
             push({ error: friendly.message });
           } catch {
