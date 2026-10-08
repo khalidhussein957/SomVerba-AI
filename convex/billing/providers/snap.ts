@@ -266,9 +266,10 @@ export const snap: PaymentProvider = {
     const session = await snapFetch<{ url: string }>("/v1/portal_sessions", {
       method: "POST",
       body: {
-        customer_id: args.customerId,
-        return_url: args.returnUrl,
-        expires_in: args.expiresInSeconds,
+        // camelCase: SNAP rejects snake_case on this endpoint.
+        customerId: args.customerId,
+        returnUrl: args.returnUrl,
+        expiresIn: args.expiresInSeconds,
       },
     });
     return { url: session.url };

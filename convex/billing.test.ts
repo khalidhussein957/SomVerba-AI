@@ -374,7 +374,7 @@ describe("SNAP provider request shapes", () => {
     expect(calls[0].body).toEqual({});
   });
 
-  test("billing.openPortal posts customer_id / return_url / expires_in", async () => {
+  test("billing.openPortal posts camelCase {customerId, returnUrl, expiresIn}", async () => {
     const calls = stubSnap({ id: "ps_1", url: "https://portal.snap.test/ps_1", expires_at: 0 });
     const t = setupTest();
     const userId = await seedUser(t, { snapCustomerId: "cus_1" });
@@ -387,9 +387,9 @@ describe("SNAP provider request shapes", () => {
     expect(calls[0].url).toBe("https://snap.test/v1/portal_sessions");
     expectAuthed(calls[0]);
     expect(calls[0].body).toEqual({
-      customer_id: "cus_1",
-      return_url: "https://app.example.test/dashboard/subscription",
-      expires_in: 3600,
+      customerId: "cus_1",
+      returnUrl: "https://app.example.test/dashboard/subscription",
+      expiresIn: 3600,
     });
   });
 

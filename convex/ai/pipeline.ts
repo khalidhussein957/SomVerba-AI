@@ -6,7 +6,7 @@ import type { Id } from "../_generated/dataModel";
 import type { ActionCtx } from "../_generated/server";
 import type { ContextOptions } from "./context";
 import type { AiFeature, Intent } from "./intents";
-import { estimateCostMicroUsd } from "./pricing";
+import { estimateCostMicroUsd, estimateTokens } from "./pricing";
 import {
   classifyProviderError,
   friendlyErrorMessage,
@@ -99,6 +99,8 @@ export type AiRun = {
   planKey: string;
   /** Context preamble to prepend to the prompt's system message. */
   preamble: string;
+  /** Input text + preamble length, for estimating unreported tokens. */
+  promptChars: number;
   /** Log a delivered reply. Returns latency in ms. */
   succeed: (usage: Usage, attempts?: FallbackAttempt[]) => Promise<number>;
   /** Refund + log a failed request. Returns the user-facing error to
@@ -190,6 +192,7 @@ export async function startAiRun(
     ...gate,
     requestId: base.requestId,
     preamble,
+    promptChars: req.textLength + preamble.length,
     succeed: async (usage, attempts = []) => {
       const latencyMs = Date.now() - start;
       await logAttempts(attempts);
@@ -237,7 +240,9 @@ export async function startAiRun(
             outputTokens,
             latencyMs,
             status: "error",
-            errorCode: classifyProviderError(err),
+            errorCode:
+              (err as { errorCode?: string } | null)?.errorCode ??
+              classifyProviderError(err),
             errorMessage: (err instanceof Error
               ? err.message
               : String(err)
@@ -358,7 +363,14 @@ export function streamAiRun(
   runTool?: (call: ToolCall) => Promise<string>,
 ): Response {
   const encoder = new TextEncoder();
+  let disconnected = false;
   const stream = new ReadableStream({
+    cancel() {
+      // The client went away. Checked per chunk rather than ending the
+      // provider stream here, so a stream that ends naturally is always
+      // a full reply (a cancel after the last chunk still succeeds).
+      disconnected = true;
+    },
     async start(controller) {
       const push = (payload: object) =>
         controller.enqueue(
@@ -375,18 +387,28 @@ export function streamAiRun(
       const attempts: FallbackAttempt[] = [];
       const usage = { model: run.model, inputTokens: 0, outputTokens: 0 };
       let text = "";
+      const toolTurns: ChatMessage[] = [];
+      // The open provider stream, so a failure can close it.
+      let chunks: AsyncIterator<string> | undefined;
+      // A round is open from its stream opening until finalize() has
+      // added its usage; a failure in between leaves its tokens unknown.
+      let roundOpen = false;
       try {
-        const toolTurns: ChatMessage[] = [];
         for (let round = 0; ; round++) {
-          const { handle, chunks, first, model } = await openWithFallback(
+          if (disconnected) throw new Error("Client disconnected");
+          const opened = await openWithFallback(
             run,
             (m) => open(m, toolTurns),
             attempts,
           );
+          const { handle, first, model } = opened;
+          chunks = opened.chunks;
+          roundOpen = true;
           usage.model = model;
           let held = runTool !== undefined && round < MAX_TOOL_ROUNDS;
           text = "";
-          for (let r = first; !r.done; r = await chunks.next()) {
+          for (let r = first; !r.done; r = await opened.chunks.next()) {
+            if (disconnected) throw new Error("Client disconnected");
             text += r.value;
             if (!held) {
               pushChunk(r.value);
@@ -396,6 +418,7 @@ export function streamAiRun(
             }
           }
           const final = await handle.finalize();
+          roundOpen = false;
           usage.inputTokens += final.inputTokens;
           usage.outputTokens += final.outputTokens;
           usage.model = final.model;
@@ -419,9 +442,31 @@ export function streamAiRun(
         await onComplete?.(text, usage);
         push({ done: true, requestId: run.requestId, ...usage, latencyMs });
       } catch (err) {
+        // return() runs the stream's finally blocks, which cancel the
+        // provider's response body. Best effort.
+        void Promise.resolve()
+          .then(() => chunks?.return?.())
+          .catch(() => {});
         if (!completed) {
-          // Usage covers finalized rounds; the failed round's is unknown.
-          const friendly = await run.fail(err, usage, delivered);
+          // Usage covers finalized rounds. The failed round's is unknown;
+          // when it is charged, estimate it from the prompt and the text
+          // delivered so the logged cost isn't ~$0.
+          if (delivered && roundOpen) {
+            usage.inputTokens += estimateTokens(
+              run.promptChars +
+                toolTurns.reduce((n, t) => n + t.content.length, 0),
+            );
+            usage.outputTokens += estimateTokens(text.length);
+          }
+          const friendly = await run.fail(
+            disconnected
+              ? Object.assign(new Error("Client disconnected"), {
+                  errorCode: "client_disconnected",
+                })
+              : err,
+            usage,
+            delivered,
+          );
           if (delivered) await onComplete?.(text, usage).catch(() => {});
           try {
             push({ error: friendly.message });
