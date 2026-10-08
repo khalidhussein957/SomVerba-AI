@@ -390,12 +390,24 @@ const STATUSES: readonly string[] = [
   "canceled",
 ] satisfies SubscriptionStatus[];
 
+function slugToPath(slug: string | undefined): string | undefined {
+  return slug === undefined ? undefined : `/invoice/${encodeURIComponent(slug)}`;
+}
+
 /** Exported for tests; production goes through `snap.normalizeEvent`. */
 export function normalizeSnapEvent(raw: unknown): BillingEvent {
   const envelope = asObj(raw);
   const type = typeof envelope.type === "string" ? envelope.type : "";
-  const occurredAt = num(envelope, "created_at");
-  const object = asObj(asObj(envelope.data).object);
+  // Live SNAP puts the object's fields straight on `data` (with
+  // `data.object` = "invoice" | "subscription" | …), not on
+  // `data.object` as its docs show; accept both shapes.
+  const data = asObj(envelope.data);
+  const object =
+    typeof data.object === "object" ? asObj(data.object) : data;
+  const occurredAt =
+    num(envelope, "created_at") ??
+    num(envelope, "created") ??
+    num(object, "created_at");
   const metadata = asObj(object.metadata);
   switch (type) {
     case "subscription.created":
@@ -417,7 +429,7 @@ export function normalizeSnapEvent(raw: unknown): BillingEvent {
           interval === "month" || interval === "year" ? interval : undefined,
         currentPeriodEnd: num(object, "current_period_end"),
         cancelAtPeriodEnd: bool(object, "cancel_at_period_end"),
-        trialEndsAt: num(object, "trial_end"),
+        trialEndsAt: num(object, "trial_end") ?? num(object, "trial_ends_at"),
         latestInvoiceId: str(object, "latest_invoice_id"),
         metadata,
       };
@@ -435,10 +447,16 @@ export function normalizeSnapEvent(raw: unknown): BillingEvent {
         kind: type,
         occurredAt,
         invoiceId: str(object, "id"),
-        providerSubscriptionId: str(object, "subscription_id"),
-        amountCents: num(object, "amount_due") ?? 0,
+        // Live SNAP: subscription id in metadata, amount as `total`,
+        // and only a slug for the hosted page.
+        providerSubscriptionId:
+          str(object, "subscription_id") ?? str(metadata, "subscription_id"),
+        amountCents: num(object, "amount_due") ?? num(object, "total") ?? 0,
         currency: str(object, "currency"),
-        hostedInvoiceUrl: hostedUrl(str(object, "hosted_invoice_url")),
+        hostedInvoiceUrl: hostedUrl(
+          str(object, "hosted_invoice_url") ??
+            slugToPath(str(object, "hosted_invoice_slug")),
+        ),
         paidAt: num(object, "paid_at"),
         dueAt: num(object, "due_at"),
         metadata,
