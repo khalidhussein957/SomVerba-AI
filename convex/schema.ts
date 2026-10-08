@@ -251,12 +251,21 @@ export default defineSchema({
 
   // Prepaid AI credits (see convex/credits.ts). Spent only once the
   // plan's monthly quota for the action's tier is used up. No expiry.
+  // A credit account: exactly one of userId (personal) / workspaceId
+  // (Team workspace) is set.
   creditBalances: defineTable({
-    userId: v.id("users"),
+    userId: v.optional(v.id("users")),
+    workspaceId: v.optional(v.id("workspaces")),
     balance: v.number(),
-  }).index("by_user", ["userId"]),
+  })
+    .index("by_user", ["userId"])
+    .index("by_workspace", ["workspaceId"]),
   creditLedger: defineTable({
-    userId: v.id("users"),
+    // The account, as on creditBalances: userId or workspaceId.
+    userId: v.optional(v.id("users")),
+    workspaceId: v.optional(v.id("workspaces")),
+    // Who spent/bought (unset on rows written before workspace credits).
+    actorUserId: v.optional(v.id("users")),
     delta: v.number(),
     reason: v.union(
       v.literal("purchase"),
@@ -269,6 +278,7 @@ export default defineSchema({
     createdAt: v.number(),
   })
     .index("by_user_and_createdAt", ["userId", "createdAt"])
+    .index("by_workspace_and_createdAt", ["workspaceId", "createdAt"])
     .index("by_ref", ["ref"]),
   // Seeded from SEED_CREDIT_PACKS; admins edit price/active.
   creditPacks: defineTable({

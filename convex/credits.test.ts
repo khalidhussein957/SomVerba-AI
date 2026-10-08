@@ -520,6 +520,171 @@ describe("buyPack", () => {
   });
 });
 
+describe("workspace credits (Team plan)", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  });
+
+  /** `seed`'s free user (quota 1, used up below) as an editor of a Team
+   *  workspace holding 50 credits, plus a personal workspace + docs. */
+  async function seedTeam(t: T) {
+    const userId = await seed(t, 10);
+    await gate(t, userId); // the one monthly standard action
+    return await t.run(async (ctx) => {
+      await ctx.db.insert("plans", {
+        key: "team",
+        displayName: "Team",
+        monthlyQuotaSmall: 0,
+        monthlyQuotaLarge: 0,
+        maxInputChars: 1000,
+        smallThresholdChars: 500,
+        smallModel: "small-model",
+        largeModel: "large-model",
+        allowedIntents: ["fix"],
+        isTeamPlan: true,
+      });
+      const admin = await ctx.db.insert("users", { email: "a@example.test", name: "Ada" });
+      const outsider = await ctx.db.insert("users", { email: "x@example.test" });
+      const ws = await ctx.db.insert("workspaces", { name: "Team", ownerUserId: admin, personal: false });
+      const personal = await ctx.db.insert("workspaces", { name: "Mine", ownerUserId: userId, personal: true });
+      await ctx.db.insert("workspaceMembers", { workspaceId: ws, userId: admin, role: "admin" });
+      await ctx.db.insert("workspaceMembers", { workspaceId: ws, userId, role: "editor" });
+      await ctx.db.insert("workspaceMembers", { workspaceId: personal, userId, role: "admin" });
+      // Admin grant: no SNAP status, honoured as-is.
+      await ctx.db.insert("workspaceSubscriptions", { workspaceId: ws, planKey: "team", since: 0, seatCount: 5 });
+      await ctx.db.insert("creditBalances", { workspaceId: ws, balance: 50 });
+      const doc = (workspaceId: Id<"workspaces">) =>
+        ctx.db.insert("documents", { userId, workspaceId, title: "d", contentJson: "{}", updatedAt: 0 });
+      return { userId, admin, outsider, ws, teamDoc: await doc(ws), personalDoc: await doc(personal) };
+    });
+  }
+  const wsBalance = (t: T, ws: Id<"workspaces">) =>
+    t.run(
+      async (ctx) =>
+        (await ctx.db
+          .query("creditBalances")
+          .withIndex("by_workspace", (q) => q.eq("workspaceId", ws))
+          .unique())?.balance ?? 0,
+    );
+  const spendIn = (t: T, userId: Id<"users">, requestId: string, doc: Id<"documents">) =>
+    t.mutation(internal.ai.quota.checkAndConsume, {
+      userId,
+      textLength: 600,
+      intent: "fix",
+      feature: "fix",
+      requestId,
+      documentId: doc,
+    });
+
+  test("a member's action in the Team workspace spends workspace credits; a personal doc spends personal ones; refunds go back where they came from", async () => {
+    const t = setupTest();
+    const { userId, ws, teamDoc, personalDoc } = await seedTeam(t);
+
+    const g1 = await spendIn(t, userId, "w1", teamDoc);
+    expect(g1).toMatchObject({ paidWith: "credits", creditCost: 3 });
+    expect(await wsBalance(t, ws)).toBe(47);
+    expect(await balance(t, userId)).toBe(10);
+    const ledger = await t.run((ctx) => ctx.db.query("creditLedger").collect());
+    expect(ledger).toMatchObject([
+      { workspaceId: ws, actorUserId: userId, delta: -3, reason: "spend", ref: "w1" },
+    ]);
+    expect(ledger[0].userId).toBeUndefined();
+
+    await spendIn(t, userId, "p1", personalDoc);
+    expect(await balance(t, userId)).toBe(7);
+    expect(await wsBalance(t, ws)).toBe(47);
+
+    const refund = (requestId: string) =>
+      t.mutation(internal.ai.quota.refund, {
+        userId,
+        tier: "large",
+        paidWith: "credits",
+        creditCost: 3,
+        requestId,
+      });
+    await refund("w1");
+    await refund("w1");
+    await refund("p1");
+    expect(await wsBalance(t, ws)).toBe(50);
+    expect(await balance(t, userId)).toBe(10);
+  });
+
+  test("non-members and lapsed Team plans fall back to the user's credits", async () => {
+    const t = setupTest();
+    const { userId, outsider, ws, teamDoc } = await seedTeam(t);
+    await t.run((ctx) => ctx.db.insert("creditBalances", { userId: outsider, balance: 5 }));
+    await t.mutation(internal.ai.quota.checkAndConsume, {
+      userId: outsider,
+      textLength: 600,
+      intent: "fix",
+      feature: "fix",
+      workspaceId: ws,
+    });
+    expect(await balance(t, outsider)).toBe(2);
+    await t.run(async (ctx) => {
+      const sub = await ctx.db.query("workspaceSubscriptions").first();
+      await ctx.db.patch(sub!._id, { status: "canceled", snapSubscriptionId: "sub_1" });
+    });
+    await spendIn(t, userId, "r", teamDoc);
+    expect(await balance(t, userId)).toBe(7);
+    expect(await wsBalance(t, ws)).toBe(50);
+  });
+
+  test("workspaceBalance: members read activity with names, no emails; outsiders can't", async () => {
+    const t = setupTest();
+    const { userId, admin, outsider, ws, teamDoc } = await seedTeam(t);
+    await t.run((ctx) => ctx.db.patch(userId, { name: "Bo" }));
+    await spendIn(t, userId, "w1", teamDoc);
+    const res = await t
+      .withIdentity({ subject: admin, issuer: "test" })
+      .query(api.credits.workspaceBalance, { workspaceId: ws });
+    expect(res).toMatchObject({
+      balance: 47,
+      isTeam: true,
+      recent: [{ delta: -3, reason: "spend", actorName: "Bo" }],
+    });
+    expect(JSON.stringify(res)).not.toContain("@");
+    await expect(
+      t
+        .withIdentity({ subject: outsider, issuer: "test" })
+        .query(api.credits.workspaceBalance, { workspaceId: ws }),
+    ).rejects.toThrow(/Not authorized/);
+  });
+
+  test("only admins buy for the workspace; the webhook credits the order's workspace", async () => {
+    vi.stubEnv("SNAP_API_BASE_URL", "https://snap.test/");
+    vi.stubEnv("SNAP_SECRET_KEY", "sk_test_credits");
+    vi.stubEnv("SITE_URL", "https://app.example.test");
+    vi.stubGlobal("fetch", async () =>
+      new Response(JSON.stringify({ id: "cs_w", url: "https://pay.snap.test/cs_w" })),
+    );
+    const t = setupTest();
+    const { userId, admin, ws } = await seedTeam(t);
+    const buy = (who: Id<"users">) =>
+      t
+        .withIdentity({ subject: who, issuer: "test" })
+        .action(api.credits.buyPack, { packKey: "credits_100", workspaceId: ws });
+    await expect(buy(userId)).rejects.toThrow(/Requires admin role/);
+    await buy(admin);
+    const [order] = await t.run((ctx) => ctx.db.query("paymentOrders").collect());
+    expect(order).toMatchObject({ userId: admin, workspaceId: ws, status: "pending" });
+
+    // Metadata naming the buyer's personal account changes nothing.
+    await send(t, "evt_w", "payment.succeeded", {
+      id: "pay_w",
+      amount: 200,
+      metadata: { kind: "credit_pack", orderId: order._id, userId: admin },
+    });
+    expect(await wsBalance(t, ws)).toBe(150);
+    expect(await balance(t, admin)).toBe(0);
+    const purchase = (await t.run((ctx) => ctx.db.query("creditLedger").collect())).find(
+      (r) => r.reason === "purchase",
+    );
+    expect(purchase).toMatchObject({ workspaceId: ws, actorUserId: admin, delta: 100 });
+  });
+});
+
 describe("admin.updateCreditPack", () => {
   afterEach(() => vi.unstubAllEnvs());
 
