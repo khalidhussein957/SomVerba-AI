@@ -54,6 +54,19 @@ function base(): string {
 }
 
 /**
+ * SNAP returns hosted invoice links as site-relative paths
+ * ("/invoice/<token>"). They live on SNAP's public site, not ours, so
+ * resolve them against SNAP_HOSTED_BASE_URL (e.g.
+ * https://snap-website-plum.vercel.app). Absolute URLs pass through.
+ */
+function hostedUrl(url: string): string;
+function hostedUrl(url: string | undefined): string | undefined;
+function hostedUrl(url: string | undefined): string | undefined {
+  if (url === undefined || /^https?:\/\//i.test(url)) return url;
+  return new URL(url, `${requireEnv("SNAP_HOSTED_BASE_URL")}/`).toString();
+}
+
+/**
  * Randomly-generated 32-hex UUID used when no business-scoped key is
  * available. Falls back to `crypto.randomUUID()` when present.
  */
@@ -207,7 +220,7 @@ export const snap: PaymentProvider = {
     return {
       subscriptionId: sub.id,
       invoiceId: sub.latest_invoice_id,
-      payUrl: invoice.hosted_invoice_url,
+      payUrl: hostedUrl(invoice.hosted_invoice_url),
       seatItemId,
     };
   },
@@ -425,7 +438,7 @@ export function normalizeSnapEvent(raw: unknown): BillingEvent {
         providerSubscriptionId: str(object, "subscription_id"),
         amountCents: num(object, "amount_due") ?? 0,
         currency: str(object, "currency"),
-        hostedInvoiceUrl: str(object, "hosted_invoice_url"),
+        hostedInvoiceUrl: hostedUrl(str(object, "hosted_invoice_url")),
         paidAt: num(object, "paid_at"),
         dueAt: num(object, "due_at"),
         metadata,
