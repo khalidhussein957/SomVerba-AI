@@ -187,6 +187,46 @@ async function route(ctx: MutationCtx, event: BillingEvent): Promise<Outcome> {
   }
 }
 
+/**
+ * Re-run stored events through `route`, oldest first. For events that
+ * were processed before the normalizer understood a payload shape
+ * (SNAP won't resend them). Handlers are safe to repeat: invoices
+ * upsert by id, credit orders grant once, subscriptions skip stale
+ * or illegal transitions. Run by an operator from the CLI.
+ */
+export const reprocess = internalMutation({
+  args: { snapEventIds: v.array(v.string()) },
+  returns: v.array(v.string()),
+  handler: async (ctx, { snapEventIds }) => {
+    if (snapEventIds.length > 50) throw new Error("At most 50 events per call");
+    const rows = [];
+    for (const id of snapEventIds) {
+      const row = await ctx.db
+        .query("billingEvents")
+        .withIndex("by_event", (q) => q.eq("snapEventId", id))
+        .unique();
+      if (row !== null) rows.push(row);
+    }
+    rows.sort((a, b) => a.receivedAt - b.receivedAt);
+    const results: string[] = [];
+    for (const row of rows) {
+      const outcome = await route(
+        ctx,
+        getProvider().normalizeEvent(row.payload),
+      );
+      await ctx.db.patch(row._id, {
+        processedAt: Date.now(),
+        userId: outcome.userId,
+        workspaceId: outcome.workspaceId,
+        ignoredReason: outcome.ignored,
+        errorMessage: undefined,
+      });
+      results.push(`${row.snapEventId} ${row.type}: ${outcome.ignored ?? "ok"}`);
+    }
+    return results;
+  },
+});
+
 /** Persists a dispatch failure (dispatch itself rolled back). */
 export const recordError = internalMutation({
   args: eventPayload.extend({ errorMessage: v.string() }),

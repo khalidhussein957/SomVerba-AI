@@ -231,3 +231,84 @@ describe("SNAP hosted invoice links", () => {
     }
   });
 });
+
+describe("SNAP live payload shape (fields on data, not data.object)", () => {
+  const live = (type: string, data: object) => ({
+    id: "evt_live",
+    type,
+    created: 1791464889978,
+    data,
+  });
+
+  test("subscription.updated reads flat data and trial_ends_at", () => {
+    expect(
+      normalizeSnapEvent(
+        live("subscription.updated", {
+          object: "subscription",
+          id: "sub_live",
+          customer_id: "cus_live",
+          price_id: "price_live",
+          status: "active",
+          current_period_end: 2000,
+          cancel_at_period_end: false,
+          trial_ends_at: 1500,
+          latest_invoice_id: "in_live",
+          metadata: { userId: "u1", planKey: "pro", interval: "month" },
+        }),
+      ),
+    ).toMatchObject({
+      kind: "subscription.updated",
+      occurredAt: 1791464889978,
+      providerSubscriptionId: "sub_live",
+      status: "active",
+      trialEndsAt: 1500,
+      metadata: { planKey: "pro" },
+    });
+  });
+
+  test("invoice.paid takes subscription id from metadata, total, and the slug", () => {
+    process.env.SNAP_HOSTED_BASE_URL = "https://snap.example";
+    try {
+      expect(
+        normalizeSnapEvent(
+          live("invoice.paid", {
+            object: "invoice",
+            id: "in_live",
+            total: 1200,
+            currency: "USD",
+            hosted_invoice_slug: "tok_live",
+            paid_at: 1791464890000,
+            metadata: { subscription_id: "sub_live" },
+          }),
+        ),
+      ).toMatchObject({
+        kind: "invoice.paid",
+        invoiceId: "in_live",
+        providerSubscriptionId: "sub_live",
+        amountCents: 1200,
+        hostedInvoiceUrl: "https://snap.example/invoice/tok_live",
+      });
+    } finally {
+      delete process.env.SNAP_HOSTED_BASE_URL;
+    }
+  });
+
+  test("payment.succeeded reads flat data", () => {
+    expect(
+      normalizeSnapEvent(
+        live("payment.succeeded", {
+          object: "payment",
+          id: "pay_live",
+          amount: 200,
+          currency: "USD",
+          metadata: { kind: "credit_pack", orderId: "o1" },
+        }),
+      ),
+    ).toMatchObject({
+      kind: "payment.succeeded",
+      paymentId: "pay_live",
+      amountCents: 200,
+      metadata: { kind: "credit_pack" },
+    });
+  });
+});
