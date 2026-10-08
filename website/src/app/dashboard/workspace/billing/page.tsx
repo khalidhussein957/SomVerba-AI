@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
+import { CreditsCard } from "@/components/dashboard/credits-card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { formatDate, formatUsdCents } from "@/lib/format";
@@ -98,6 +99,9 @@ export default function WorkspaceBillingPage() {
       ) : (
         <>
           <SummaryCard summary={summary} workspaceId={activeId} />
+          <div className="mt-8">
+            <CreditsCard workspaceId={activeId} canBuy={summary.isAdmin} />
+          </div>
           {summary.isAdmin && plans && (
             <PlanPicker
               currentPlanKey={summary.planKey}

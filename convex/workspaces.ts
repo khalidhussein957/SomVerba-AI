@@ -777,6 +777,24 @@ async function deleteWorkspaceChildrenBatch(
     )
   )
     return true;
+  // Workspace AI credits (paymentOrders stay as the purchase record).
+  if (
+    (await drain(
+      await ctx.db
+        .query("creditBalances")
+        .withIndex("by_workspace", (q) => q.eq("workspaceId", workspaceId))
+        .take(budget),
+    )) ||
+    (await drain(
+      await ctx.db
+        .query("creditLedger")
+        .withIndex("by_workspace_and_createdAt", (q) =>
+          q.eq("workspaceId", workspaceId),
+        )
+        .take(budget),
+    ))
+  )
+    return true;
 
   // Academic projects + their children.
   const projects = await ctx.db

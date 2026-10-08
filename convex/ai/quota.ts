@@ -1,15 +1,19 @@
 import { ConvexError, v } from "convex/values";
-import type { Doc } from "../_generated/dataModel";
-import { internalMutation } from "../_generated/server";
+import type { Doc, Id } from "../_generated/dataModel";
+import { internalMutation, type QueryCtx } from "../_generated/server";
 import { loadEffectivePlanKey } from "../billing/resourceQuota";
 import {
   addCredits,
+  type CreditAccount,
   featureCreditCost,
+  findSpend,
   getBalance,
   hasLedgerEntry,
+  hasTeamPlan,
 } from "../credits";
 import { insertMissingPlans } from "../plans";
 import { rateLimiter } from "../rateLimiter";
+import { getMembership } from "../workspaces";
 import {
   type AiFeature,
   FEATURE_NAMES,
@@ -54,6 +58,30 @@ async function loadPlan(
     .unique();
 }
 
+/**
+ * Which credit account pays for an AI action: the request's workspace
+ * (given, or the document's) when it is on a Team plan and the user is
+ * a member of it; otherwise the user's own.
+ */
+export async function creditAccountFor(
+  ctx: QueryCtx,
+  userId: Id<"users">,
+  workspaceId: Id<"workspaces"> | undefined,
+  documentId: Id<"documents"> | undefined,
+): Promise<CreditAccount> {
+  const wsId =
+    workspaceId ??
+    (documentId ? (await ctx.db.get(documentId))?.workspaceId : undefined);
+  if (
+    wsId !== undefined &&
+    (await getMembership(ctx, wsId, userId)) !== null &&
+    (await hasTeamPlan(ctx, wsId))
+  ) {
+    return { workspaceId: wsId };
+  }
+  return { userId };
+}
+
 export const checkAndConsume = internalMutation({
   args: {
     userId: v.id("users"),
@@ -62,6 +90,9 @@ export const checkAndConsume = internalMutation({
     feature: v.string(),
     /** Ledger ref for a credit spend, so its refund can be matched. */
     requestId: v.optional(v.string()),
+    /** Where the action runs; picks the credit account (see creditAccountFor). */
+    workspaceId: v.optional(v.id("workspaces")),
+    documentId: v.optional(v.id("documents")),
   },
   returns: v.object({
     model: v.string(),
@@ -71,7 +102,10 @@ export const checkAndConsume = internalMutation({
     /** Credits deducted; 0 when paid from the monthly quota. */
     creditCost: v.number(),
   }),
-  handler: async (ctx, { userId, textLength, intent, feature, requestId }) => {
+  handler: async (
+    ctx,
+    { userId, textLength, intent, feature, requestId, workspaceId, documentId },
+  ) => {
     // Burst gate. Cheap sanity check against abuse loops.
     await rateLimiter.limit(ctx, "aiAction", { key: userId, throws: true });
 
@@ -138,10 +172,11 @@ export const checkAndConsume = internalMutation({
       const creditCost =
         (await featureCreditCost(ctx, feature)) *
         (tier === "large" ? LARGE_TIER_MULTIPLIER : 1);
-      if ((await getBalance(ctx, userId)) >= creditCost) {
+      const account = await creditAccountFor(ctx, userId, workspaceId, documentId);
+      if ((await getBalance(ctx, account)) >= creditCost) {
         // A 0-cost (admin-set free) action writes no ledger row.
         if (creditCost > 0) {
-          await addCredits(ctx, userId, -creditCost, "spend", requestId);
+          await addCredits(ctx, account, -creditCost, "spend", requestId, userId);
         }
         return {
           model,
@@ -152,6 +187,12 @@ export const checkAndConsume = internalMutation({
         };
       }
       const kind = tier === "small" ? "standard" : "premium";
+      if (account.workspaceId !== undefined) {
+        throw new ConvexError(
+          `Monthly ${kind} quota reached and the workspace has too few AI credits ` +
+            `(${creditCost} per ${kind} action). Ask a workspace admin to buy more.`,
+        );
+      }
       throw new ConvexError(
         quota <= 0
           ? `The ${plan.displayName} plan doesn't include ${kind} AI actions. ` +
@@ -193,7 +234,7 @@ export const checkAndConsume = internalMutation({
  * Roll back a reserved counter when the LLM call fails after the
  * increment (e.g. provider error, timeout). Idempotent-ish: won't decrement
  * below 0. A credit-paid run gets its credits back instead, once per
- * requestId.
+ * requestId, into the account its spend row names.
  */
 export const refund = internalMutation({
   args: {
@@ -206,11 +247,16 @@ export const refund = internalMutation({
   returns: v.null(),
   handler: async (ctx, { userId, tier, paidWith, creditCost, requestId }) => {
     if (paidWith === "credits") {
-      if (!creditCost) return null;
-      if (requestId && (await hasLedgerEntry(ctx, requestId, "refund"))) {
+      if (!creditCost || !requestId) return null;
+      const spend = await findSpend(ctx, requestId);
+      if (!spend || (await hasLedgerEntry(ctx, requestId, "refund"))) {
         return null;
       }
-      await addCredits(ctx, userId, creditCost, "refund", requestId);
+      const account: CreditAccount =
+        spend.workspaceId !== undefined
+          ? { workspaceId: spend.workspaceId }
+          : { userId: spend.userId ?? userId };
+      await addCredits(ctx, account, -spend.delta, "refund", requestId, userId);
       return null;
     }
     const monthYear = monthKey(new Date());

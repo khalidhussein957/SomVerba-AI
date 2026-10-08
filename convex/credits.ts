@@ -17,13 +17,20 @@ import {
   LARGE_TIER_MULTIPLIER,
 } from "./ai/intents";
 import { getProvider, requireSiteUrl } from "./billing/provider";
+import { effectivePlanKey } from "./billing/resourceQuota";
 import schema from "./schema";
+import { getWorkspaceSubscription } from "./workspaceBilling";
+import { requireWorkspaceRole, requireWorkspaceRoleFor } from "./workspaces";
 
 /**
  * Prepaid AI credits. Bought once through a one-time checkout, spent by
  * `ai/quota.checkAndConsume` only after the plan's monthly quota for the
  * action's tier is used up. They never expire and never unlock actions
  * outside the plan's `allowedIntents`.
+ *
+ * An account is a user's (Individual/Pro/Academic) or a Team
+ * workspace's: AI work done in a Team workspace by one of its members
+ * spends the workspace balance (see `ai/quota.creditAccountFor`).
  */
 
 /** Defaults; admins edit price/active per key in /admin/subscriptions.
@@ -108,44 +115,85 @@ const costsValidator = v.object({
   ),
 });
 
+export type CreditAccount =
+  | { userId: Id<"users">; workspaceId?: undefined }
+  | { workspaceId: Id<"workspaces">; userId?: undefined };
+
 async function balanceRow(
   ctx: QueryCtx,
-  userId: Id<"users">,
+  { userId, workspaceId }: CreditAccount,
 ): Promise<Doc<"creditBalances"> | null> {
-  return await ctx.db
-    .query("creditBalances")
-    .withIndex("by_user", (q) => q.eq("userId", userId))
-    .unique();
+  return userId !== undefined
+    ? await ctx.db
+        .query("creditBalances")
+        .withIndex("by_user", (q) => q.eq("userId", userId))
+        .unique()
+    : await ctx.db
+        .query("creditBalances")
+        .withIndex("by_workspace", (q) => q.eq("workspaceId", workspaceId))
+        .unique();
 }
 
 export async function getBalance(
   ctx: QueryCtx,
-  userId: Id<"users">,
+  account: CreditAccount,
 ): Promise<number> {
-  return (await balanceRow(ctx, userId))?.balance ?? 0;
+  return (await balanceRow(ctx, account))?.balance ?? 0;
 }
 
-/** Apply `delta` to the balance and record it in the ledger. */
+/** Apply `delta` to the account's balance and record it in the ledger,
+ *  attributed to `actorUserId`. */
 export async function addCredits(
   ctx: MutationCtx,
-  userId: Id<"users">,
+  account: CreditAccount,
   delta: number,
   reason: Doc<"creditLedger">["reason"],
   ref: string | undefined,
+  actorUserId: Id<"users">,
 ): Promise<void> {
-  const row = await balanceRow(ctx, userId);
+  const keys =
+    account.userId !== undefined
+      ? { userId: account.userId }
+      : { workspaceId: account.workspaceId };
+  const row = await balanceRow(ctx, account);
   if (row === null) {
-    await ctx.db.insert("creditBalances", { userId, balance: delta });
+    await ctx.db.insert("creditBalances", { ...keys, balance: delta });
   } else {
     await ctx.db.patch(row._id, { balance: row.balance + delta });
   }
   await ctx.db.insert("creditLedger", {
-    userId,
+    ...keys,
+    actorUserId,
     delta,
     reason,
     ref,
     createdAt: Date.now(),
   });
+}
+
+/** Does the workspace's subscription currently entitle it to a Team plan? */
+export async function hasTeamPlan(
+  ctx: QueryCtx,
+  workspaceId: Id<"workspaces">,
+): Promise<boolean> {
+  const key = effectivePlanKey(await getWorkspaceSubscription(ctx, workspaceId));
+  const plan = await ctx.db
+    .query("plans")
+    .withIndex("by_key", (q) => q.eq("key", key))
+    .unique();
+  return plan?.isTeamPlan === true;
+}
+
+/** The ledger row a credit-paid AI request spent, if any. */
+export async function findSpend(
+  ctx: QueryCtx,
+  requestId: string,
+): Promise<Doc<"creditLedger"> | undefined> {
+  const rows = await ctx.db
+    .query("creditLedger")
+    .withIndex("by_ref", (q) => q.eq("ref", requestId))
+    .take(10);
+  return rows.find((r) => r.reason === "spend");
 }
 
 /** Does the ledger already hold a `reason` row for `ref`? */
@@ -263,7 +311,17 @@ export async function fulfilCreditOrder(
     providerPaymentId: paymentId,
     paidAt: Date.now(),
   });
-  await addCredits(ctx, order.userId, order.credits, "purchase", order._id);
+  // The order decides the account, never the checkout metadata.
+  await addCredits(
+    ctx,
+    order.workspaceId !== undefined
+      ? { workspaceId: order.workspaceId }
+      : { userId: order.userId },
+    order.credits,
+    "purchase",
+    order._id,
+    order.userId,
+  );
   return order.userId;
 }
 
@@ -313,7 +371,7 @@ async function grantCreditPack(
     return undefined;
   }
   if (await hasLedgerEntry(ctx, paymentId, "purchase")) return userId;
-  await addCredits(ctx, userId, pack.credits, "purchase", paymentId);
+  await addCredits(ctx, { userId }, pack.credits, "purchase", paymentId, userId);
   return userId;
 }
 
@@ -333,7 +391,71 @@ export const myBalance = query({
       .withIndex("by_user_and_createdAt", (q) => q.eq("userId", userId))
       .order("desc")
       .take(10);
-    return { balance: await getBalance(ctx, userId), recent };
+    return { balance: await getBalance(ctx, { userId }), recent };
+  },
+});
+
+/** A workspace's credit balance and recent activity, for its members.
+ *  Activity names the member (no emails). */
+export const workspaceBalance = query({
+  args: { workspaceId: v.id("workspaces") },
+  returns: v.object({
+    balance: v.number(),
+    isTeam: v.boolean(),
+    recent: v.array(
+      v.object({
+        _id: v.id("creditLedger"),
+        delta: v.number(),
+        reason: schema.tables.creditLedger.validator.fields.reason,
+        createdAt: v.number(),
+        actorName: v.optional(v.string()),
+      }),
+    ),
+  }),
+  handler: async (ctx, { workspaceId }) => {
+    await requireWorkspaceRole(ctx, workspaceId, "viewer");
+    const rows = await ctx.db
+      .query("creditLedger")
+      .withIndex("by_workspace_and_createdAt", (q) =>
+        q.eq("workspaceId", workspaceId),
+      )
+      .order("desc")
+      .take(10);
+    const recent = [];
+    for (const r of rows) {
+      const actor = r.actorUserId ? await ctx.db.get(r.actorUserId) : null;
+      recent.push({
+        _id: r._id,
+        delta: r.delta,
+        reason: r.reason,
+        createdAt: r.createdAt,
+        actorName: actor?.name,
+      });
+    }
+    return {
+      balance: await getBalance(ctx, { workspaceId }),
+      isTeam: await hasTeamPlan(ctx, workspaceId),
+      recent,
+    };
+  },
+});
+
+/** Is the caller a member of any Team-plan workspace? (Subscription page
+ *  note: their AI usage there draws on the workspace's credits.) */
+export const inTeamWorkspace = query({
+  args: {},
+  returns: v.boolean(),
+  handler: async (ctx) => {
+    const userId = await getAuthUserId(ctx);
+    if (userId === null) return false;
+    const memberships = await ctx.db
+      .query("workspaceMembers")
+      .withIndex("by_user", (q) => q.eq("userId", userId))
+      .take(50);
+    for (const m of memberships) {
+      if (await hasTeamPlan(ctx, m.workspaceId)) return true;
+    }
+    return false;
   },
 });
 
@@ -366,9 +488,20 @@ const ORDER_REUSE_MS = 5 * 60_000;
 
 /** Creates (or reuses) a pending order, price/credits snapshotted now. */
 export const createOrder = internalMutation({
-  args: { userId: v.id("users"), packKey: v.string() },
+  args: {
+    userId: v.id("users"),
+    packKey: v.string(),
+    /** Buy for this workspace's account (admins of a Team workspace). */
+    workspaceId: v.optional(v.id("workspaces")),
+  },
   returns: v.object({ orderId: v.id("paymentOrders"), amountCents: v.number() }),
-  handler: async (ctx, { userId, packKey }) => {
+  handler: async (ctx, { userId, packKey, workspaceId }) => {
+    if (workspaceId !== undefined) {
+      await requireWorkspaceRoleFor(ctx, workspaceId, userId, "admin");
+      if (!(await hasTeamPlan(ctx, workspaceId))) {
+        throw new ConvexError("Workspace AI credits need a Team plan.");
+      }
+    }
     const pack = (await loadPacks(ctx)).find((p) => p.key === packKey);
     if (pack === undefined || !pack.active) {
       throw new ConvexError("This credit pack isn't available.");
@@ -383,6 +516,7 @@ export const createOrder = internalMutation({
     const reuse = recent.find(
       (o) =>
         o.status === "pending" &&
+        o.workspaceId === workspaceId &&
         o.packKey === pack.key &&
         o.credits === pack.credits &&
         o.amountCents === pack.priceCents,
@@ -392,6 +526,7 @@ export const createOrder = internalMutation({
     }
     const orderId = await ctx.db.insert("paymentOrders", {
       userId,
+      workspaceId,
       type: "credit_pack",
       packKey: pack.key,
       productName: `${pack.credits} AI credits`,
@@ -438,16 +573,18 @@ export const expireOrders = internalMutation({
 });
 
 export const buyPack = action({
-  args: { packKey: v.string() },
+  args: { packKey: v.string(), workspaceId: v.optional(v.id("workspaces")) },
   returns: v.object({ checkoutUrl: v.string() }),
-  handler: async (ctx, { packKey }) => {
+  handler: async (ctx, { packKey, workspaceId }) => {
     const userId = await getAuthUserId(ctx);
     if (userId === null) throw new ConvexError("Not authenticated");
     const { orderId, amountCents } = await ctx.runMutation(
       internal.credits.createOrder,
-      { userId, packKey },
+      { userId, packKey, workspaceId },
     );
-    const returnUrl = requireSiteUrl("/dashboard/subscription");
+    const returnUrl = requireSiteUrl(
+      workspaceId ? "/dashboard/workspace/billing" : "/dashboard/subscription",
+    );
     const session = await getProvider().createOneTimeCheckout({
       amountCents,
       successUrl: `${returnUrl}?credits=1`,

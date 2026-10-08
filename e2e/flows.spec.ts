@@ -1,5 +1,9 @@
 import { type APIRequestContext, expect, type Page, test } from "@playwright/test";
+import { execFileSync } from "node:child_process";
 import { createHmac } from "node:crypto";
+import { writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createServer } from "node:http";
 import { ConvexHttpClient } from "convex/browser";
 import { api } from "../convex/_generated/api";
@@ -101,7 +105,11 @@ async function deliverSnapWebhook(request: APIRequestContext, body: string) {
 
 /** buyPack against a stub SNAP checkout endpoint (SNAP_API_BASE_URL on
  *  the test backend); returns the pending order's checkout metadata. */
-async function buyCreditPack(convex: ConvexHttpClient, packKey: string) {
+async function buyCreditPack(
+  convex: ConvexHttpClient,
+  packKey: string,
+  workspaceId?: Id<"workspaces">,
+) {
   let metadata: Record<string, string> | undefined;
   const stub = createServer((req, res) => {
     let body = "";
@@ -114,7 +122,7 @@ async function buyCreditPack(convex: ConvexHttpClient, packKey: string) {
   });
   await new Promise<void>((r) => stub.listen(4455, "127.0.0.1", r));
   try {
-    await convex.action(api.credits.buyPack, { packKey });
+    await convex.action(api.credits.buyPack, { packKey, workspaceId });
   } finally {
     stub.close();
   }
@@ -1021,4 +1029,108 @@ test("credits: costs per feature are shown and an admin override changes the cha
     await admin.mutation(api.admin.updateCreditCost, { feature: "improve", cost: 1 });
     await adminPage.close();
   }
+});
+
+test("workspace credits: a Team admin buys for the workspace and members spend them", async ({
+  page,
+  browser,
+  request,
+}) => {
+  const run = digits();
+  const adminPage = await browser.newPage();
+  await signInOrUp(adminPage, "e2e-admin@example.test");
+  const admin = await convexAs(adminPage);
+  await admin.mutation(api.admin.seedPlans, {});
+  // No admin API sets `isTeamPlan`, so a dedicated team plan goes in
+  // once through the CLI (this local anonymous backend only).
+  if (!(await admin.query(api.admin.listPlans, {})).some((p) => p.key === "e2e_team")) {
+    const file = join(tmpdir(), `e2e-team-plan-${run}.jsonl`);
+    writeFileSync(file, JSON.stringify({
+      key: "e2e_team", displayName: "E2E Team", monthlyQuotaSmall: 5000,
+      monthlyQuotaLarge: 2000, maxInputChars: 12000, smallThresholdChars: 1000,
+      smallModel: "gemini-3.1-flash-lite", largeModel: "gemini-3.8-flash",
+      allowedIntents: ["improve"], includedSeats: 5, isTeamPlan: true,
+    }));
+    execFileSync(
+      process.execPath,
+      ["node_modules/convex/bin/main.js", "import", "--table", "plans", "--append", "-y", file],
+      { stdio: "ignore", env: { ...process.env, CONVEX_AGENT_MODE: "anonymous" } },
+    );
+  }
+
+  // A workspace the admin owns, put on the team plan by SNAP's webhook.
+  const workspaceId = await admin.mutation(api.workspaces.createWorkspace, {
+    name: `E2E Team ${run}`,
+  });
+  await deliverSnapWebhook(request, JSON.stringify({
+    id: `evt_e2e_ws_${run}`, type: "subscription.updated",
+    created_at: Math.floor(Date.now() / 1000),
+    data: { object: {
+      id: `sub_e2e_ws_${run}`, customer_id: `cus_e2e_ws_${run}`, status: "active",
+      metadata: { workspaceId, planKey: "e2e_team", seats: "5" },
+    } },
+  }));
+
+  // A member joins through an invitation.
+  const memberName = `Member ${run}`;
+  await signUp(page, `wsmember-${run}@example.test`, memberName);
+  const member = await convexAs(page);
+  const { invitationId } = await admin.mutation(api.workspaces.inviteByEmail, {
+    workspaceId, email: `wsmember-${run}@example.test`, role: "editor",
+  });
+  await member.mutation(api.workspaceInvitations.accept, { invitationId: invitationId! });
+
+  // The admin sees the workspace card with Buy, and buys 100.
+  await adminPage.evaluate((id) => {
+    const saved = JSON.parse(localStorage.getItem("somverba:ui") ?? "{}");
+    const state = { ...saved.state, activeWorkspaceId: id };
+    localStorage.setItem("somverba:ui", JSON.stringify({ ...saved, state }));
+  }, workspaceId);
+  await adminPage.goto("/dashboard/workspace/billing");
+  const card = adminPage.locator("div.rounded-2xl", { hasText: "AI credits (workspace)" });
+  const balance = card.locator("p.text-2xl");
+  await expect(balance).toHaveText(/^0\s*credits$/);
+  await expect(card.getByRole("button", { name: "Buy" })).toHaveCount(3);
+  await deliverSnapWebhook(request, JSON.stringify({
+    id: `evt_e2e_${digits()}`, type: "payment.succeeded", livemode: false,
+    data: { object: {
+      id: `pay_e2e_${digits()}`, amount: 200,
+      metadata: await buyCreditPack(admin, "credits_100", workspaceId),
+    } },
+  }));
+  await expect(balance).toHaveText(/^100\s*credits$/);
+  const wsBalance = async () =>
+    (await admin.query(api.credits.workspaceBalance, { workspaceId })).balance;
+  expect((await member.query(api.credits.myBalance, {}))?.balance).toBe(0);
+
+  // Allowance at 0: the member's Improve in a workspace document spends
+  // the workspace's credit (their own balance is 0, so it can't be theirs).
+  const free = (await admin.query(api.admin.listPlans, {})).find((p) => p.key === "free")!;
+  await admin.mutation(api.admin.updatePlan, {
+    planId: free._id,
+    patch: { monthlyQuotaSmall: 0 },
+  });
+  try {
+    const docId = await member.mutation(api.documents.create, { workspaceId });
+    await page.goto("/dashboard");
+    await panelOnAiTab(page);
+    await page.goto(`/dashboard/documents/${docId}`);
+    const editor = page.locator(".sv-editor-root");
+    await editor.click();
+    await page.keyboard.type("Sleep improve memory in student.");
+    await page.keyboard.press("Control+A");
+    await tool(page, "AI").click();
+    await page.getByRole("button", { name: "Improve", exact: true }).click();
+    await expect(page.getByText(/^Improved:/).first()).toBeVisible();
+    await expect.poll(wsBalance).toBe(99);
+    expect((await member.query(api.credits.myBalance, {}))?.balance).toBe(0);
+  } finally {
+    await admin.mutation(api.admin.updatePlan, {
+      planId: free._id,
+      patch: { monthlyQuotaSmall: free.monthlyQuotaSmall },
+    });
+  }
+  await expect(balance).toHaveText(/^99\s*credits$/);
+  await expect(card.getByText(new RegExp(`· Used · ${memberName}$`))).toBeVisible();
+  await adminPage.close();
 });

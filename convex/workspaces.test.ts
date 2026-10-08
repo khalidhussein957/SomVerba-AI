@@ -330,9 +330,24 @@ describe("workspaces — RBAC on documents", () => {
       workspaceId: wsId,
     });
     await asAlice.mutation(api.versions.createSnapshot, { documentId: docId });
+    await t.run(async (ctx) => {
+      await ctx.db.insert("creditBalances", { workspaceId: wsId, balance: 5 });
+      await ctx.db.insert("creditLedger", {
+        workspaceId: wsId,
+        actorUserId: alice,
+        delta: 5,
+        reason: "purchase",
+        createdAt: Date.now(),
+      });
+    });
     await asAlice.mutation(api.workspaces.deleteWorkspace, {
       workspaceId: wsId,
     });
+    const remainingCredits = await t.run(async (ctx) => [
+      ...(await ctx.db.query("creditBalances").collect()),
+      ...(await ctx.db.query("creditLedger").collect()),
+    ]);
+    expect(remainingCredits).toHaveLength(0);
     const remainingDocs = await t.run(async (ctx) =>
       ctx.db
         .query("documents")

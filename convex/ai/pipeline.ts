@@ -157,6 +157,8 @@ export async function startAiRun(
       intent: req.intent,
       feature: req.feature,
       requestId,
+      workspaceId: req.workspaceId,
+      documentId: req.documentId,
     });
   } catch (err) {
     throw new AiRunError(429, quotaMessage(err));
