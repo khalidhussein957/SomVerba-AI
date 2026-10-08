@@ -79,6 +79,12 @@ export function estimateCostMicroUsd(
   return Math.round(dollars * 1_000_000);
 }
 
+/** Rough token count for text the provider never reported usage for
+ *  (~4 chars per token in English). */
+export function estimateTokens(chars: number): number {
+  return Math.ceil(chars / 4);
+}
+
 /** True if we have a real price entry for `model`. */
 export function hasPricing(model: string): boolean {
   return model in TABLE;

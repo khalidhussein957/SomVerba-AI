@@ -5,7 +5,9 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import prosemirrorSync from "@convex-dev/prosemirror-sync/test";
 import rateLimiterSchema from "../node_modules/@convex-dev/rate-limiter/src/component/schema";
 import { api } from "./_generated/api";
+import { type AiRun, streamAiRun, type Usage } from "./ai/pipeline";
 import { classifyProviderError } from "./ai/providerErrors";
+import type { StreamHandle } from "./ai/providerStreams";
 import schema from "./schema";
 
 const appModules = import.meta.glob("./**/*.ts");
@@ -639,6 +641,35 @@ describe("partial output is charged", () => {
     expect(r.logs[0]).toMatchObject({ status: "error", charged: true });
   });
 
+  test("a charged partial reply logs an estimated cost, not $0", async () => {
+    vi.stubEnv("OPENROUTER_API_KEY", "test-key");
+    vi.stubGlobal("fetch", vi.fn(async () => sseThenDrop()));
+    const t = setupTest();
+    const alice = await newUser(t, "alice@example.com");
+    const model = "openrouter/google/gemini-2.5-flash-lite"; // priced
+    await t.run((ctx) =>
+      ctx.db.insert("plans", {
+        key: "free",
+        displayName: "Free",
+        monthlyQuotaSmall: 5,
+        monthlyQuotaLarge: 0,
+        maxInputChars: 1000,
+        smallThresholdChars: 500,
+        smallModel: model,
+        largeModel: model,
+        allowedIntents: ["fix"],
+      }),
+    );
+    await (await alice.as.fetch("/ai/rewrite/stream", rewrite({}))).text();
+    const logs = await t.run((ctx) => ctx.db.query("aiRequests").collect());
+    expect(logs).toHaveLength(1);
+    // The failed round never reported usage: estimated from the prompt
+    // and the delivered "Hello " (~chars/4).
+    expect(logs[0]).toMatchObject({ model, charged: true, outputTokens: 2 });
+    expect(logs[0].inputTokens).toBeGreaterThan(0);
+    expect(logs[0].costMicroUsd).toBeGreaterThan(0);
+  });
+
   test("chat: a charged partial reply is saved to the conversation", async () => {
     vi.stubEnv("OPENROUTER_API_KEY", "test-key");
     vi.stubGlobal("fetch", vi.fn(async () => sseThenDrop()));
@@ -724,5 +755,89 @@ describe("partial output is charged", () => {
     expect(logs).toHaveLength(1);
     expect(logs[0]).toMatchObject({ status: "error", outputTokens: 2 });
     expect(logs[0].charged).toBeUndefined();
+  });
+});
+
+describe("streamAiRun stops the provider stream", () => {
+  function fakeRun() {
+    const fail = vi.fn(
+      async (_err: unknown, _usage?: Usage, _delivered?: boolean) =>
+        new ConvexError("failed"),
+    );
+    const run: AiRun = {
+      requestId: "req",
+      model: "m",
+      tier: "small",
+      planKey: "free",
+      preamble: "",
+      promptChars: 0,
+      succeed: vi.fn(async () => 0),
+      fail,
+    };
+    return { run, fail };
+  }
+
+  // A provider stream driven by `next`, with a spy on return().
+  function fakeHandle(next: () => Promise<IteratorResult<string>>) {
+    const ret = vi.fn(async () => ({ done: true as const, value: undefined }));
+    const iterator: AsyncIterator<string> = { next, return: ret };
+    const handle: StreamHandle = {
+      chunks: { [Symbol.asyncIterator]: () => iterator },
+      finalize: async () => ({ text: "", inputTokens: 0, outputTokens: 0, model: "m" }),
+    };
+    return { handle, ret };
+  }
+
+  test("a mid-stream failure calls return()", async () => {
+    let n = 0;
+    const { handle, ret } = fakeHandle(async () => {
+      if (n++ === 0) return { done: false, value: "Hi" };
+      throw new Error("connection reset");
+    });
+    const { run, fail } = fakeRun();
+    const text = await streamAiRun(run, () => handle).text();
+    expect(text).toContain('"error"');
+    expect(ret).toHaveBeenCalled();
+    expect(fail).toHaveBeenCalledTimes(1);
+    expect(fail.mock.calls[0][0]).toMatchObject({ message: "connection reset" });
+    expect(fail.mock.calls[0][2]).toBe(true); // charged
+  });
+
+  test("a client disconnect calls return() and logs client_disconnected", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let n = 0;
+    const { handle, ret } = fakeHandle(async () => {
+      if (n++ === 0) return { done: false, value: "Hi" };
+      await gate;
+      return n > 3 ? { done: true, value: undefined } : { done: false, value: " there" };
+    });
+    const { run, fail } = fakeRun();
+    const reader = streamAiRun(run, () => handle).body!.getReader();
+    await reader.read(); // first chunk
+    await reader.cancel();
+    release();
+    await vi.waitFor(() => expect(fail).toHaveBeenCalledTimes(1));
+    expect(ret).toHaveBeenCalled();
+    expect(fail.mock.calls[0][0]).toMatchObject({ errorCode: "client_disconnected" });
+    expect(run.succeed).not.toHaveBeenCalled();
+  });
+
+  test("a disconnect after the last chunk still succeeds", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let n = 0;
+    const { handle } = fakeHandle(async () => {
+      if (n++ === 0) return { done: false, value: "Hi" };
+      await gate;
+      return { done: true, value: undefined };
+    });
+    const { run, fail } = fakeRun();
+    const reader = streamAiRun(run, () => handle).body!.getReader();
+    await reader.read(); // the whole reply
+    await reader.cancel(); // gone before the done frame
+    release();
+    await vi.waitFor(() => expect(run.succeed).toHaveBeenCalledTimes(1));
+    expect(fail).not.toHaveBeenCalled();
   });
 });

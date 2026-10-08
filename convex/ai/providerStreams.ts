@@ -554,7 +554,9 @@ export async function* parseSse(
       }
     }
   } finally {
-    reader.releaseLock();
+    // Closes the provider connection when the consumer stops early
+    // (iterator return()); a no-op once the body was fully read.
+    await reader.cancel().catch(() => {});
   }
   const flushed = flush();
   if (flushed) yield flushed;
