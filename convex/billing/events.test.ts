@@ -203,3 +203,31 @@ describe("subscription status transitions", () => {
     expect(canTransition("past_due", "trialing")).toBe(false);
   });
 });
+
+describe("SNAP hosted invoice links", () => {
+  test("relative links resolve against SNAP_HOSTED_BASE_URL; absolute pass through", () => {
+    process.env.SNAP_HOSTED_BASE_URL = "https://snap.example";
+    try {
+      const rel = normalizeSnapEvent(
+        envelope("invoice.paid", {
+          id: "in_1",
+          amount_due: 1200,
+          hosted_invoice_url: "/invoice/tok_1",
+        }),
+      );
+      expect(rel).toMatchObject({
+        hostedInvoiceUrl: "https://snap.example/invoice/tok_1",
+      });
+      const abs = normalizeSnapEvent(
+        envelope("invoice.paid", {
+          id: "in_2",
+          amount_due: 1200,
+          hosted_invoice_url: "https://pay.test/in_2",
+        }),
+      );
+      expect(abs).toMatchObject({ hostedInvoiceUrl: "https://pay.test/in_2" });
+    } finally {
+      delete process.env.SNAP_HOSTED_BASE_URL;
+    }
+  });
+});
