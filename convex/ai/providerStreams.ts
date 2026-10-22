@@ -116,6 +116,15 @@ export function fallbackModels(
  */
 export function fakeReply(system: string, input: string): string | null {
   if (!process.env.AI_FAKE) return null;
+  if (system.includes("Help a student develop a research proposal")) {
+    return JSON.stringify({
+      objectives: ["Describe attendance patterns", "Explore links with learning"],
+      questions: ["What attendance patterns are reported?", "How is attendance associated with learning?"],
+      methodology: "The study would analyze eligible evidence using a documented selection and synthesis process.",
+      assumptions: ["Confirm access to suitable evidence with the supervisor."],
+      nextSteps: ["Agree on eligibility criteria before collecting evidence."],
+    });
+  }
   if (system.includes('"passages"')) {
     // writing.aiPatterns.v1: the first sentence of the input.
     const first = input.match(/[^.!?]+[.!?]/)?.[0]?.trim();

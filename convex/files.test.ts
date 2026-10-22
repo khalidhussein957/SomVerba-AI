@@ -12,6 +12,40 @@ const rateLimiterModules = import.meta.glob(
   "../node_modules/@convex-dev/rate-limiter/src/component/**/*.ts",
 );
 
+test.each(["before start", "during extraction", "after insertion"])("deleting a file %s leaves no extracted text", async (when) => {
+  const t = setupTest();
+  const { userId, workspaceId, fileId } = await t.run(async (ctx) => {
+    const userId = await ctx.db.insert("users", { email: "delete-race@example.com" });
+    const workspaceId = await ctx.db.insert("workspaces", { name: "Files", ownerUserId: userId, personal: false });
+    await ctx.db.insert("workspaceMembers", { workspaceId, userId, role: "admin" });
+    const storageId = await ctx.storage.store(new Blob(["%PDF-fake"]));
+    const fileId = await ctx.db.insert("files", {
+      userId, workspaceId, storageId, name: "source.pdf", contentType: "application/pdf",
+      size: 9, processingStatus: "pending", updatedAt: 1,
+    });
+    return { userId, workspaceId, fileId };
+  });
+  const asUser = t.withIdentity({ subject: userId, issuer: "test" });
+  const extracted = { fileId, workspaceId, userId, title: "Source", chunks: ["Private extracted text"] };
+  if (when !== "before start") {
+    expect(await t.mutation(internal.files.markProcessing, { fileId })).toBe(true);
+    expect(await t.mutation(internal.files.markProcessing, { fileId })).toBe(false);
+  }
+  if (when === "after insertion") {
+    expect(await t.mutation(internal.files.insertExtractedSources, extracted)).toBe(1);
+  }
+  await asUser.mutation(api.files.remove, { fileId });
+  expect(await t.mutation(internal.files.markProcessing, { fileId })).toBe(false);
+  expect(await t.mutation(internal.files.insertExtractedSources, extracted)).toBe(0);
+  await t.mutation(internal.files.markProcessed, { fileId, extractedChars: 22, sourceCount: 1 });
+  await t.mutation(internal.files.markFailed, { fileId, errorMessage: "Deleted while extracting" });
+  await t.run(async (ctx) => {
+    expect(await ctx.db.get(fileId)).toBeNull();
+    expect(await ctx.db.query("researchSources").collect()).toEqual([]);
+    expect(await ctx.db.query("fileChunks").collect()).toEqual([]);
+  });
+});
+
 function setupTest() {
   const t = convexTest(schema, appModules);
   t.registerComponent("rateLimiter", rateLimiterSchema, rateLimiterModules);

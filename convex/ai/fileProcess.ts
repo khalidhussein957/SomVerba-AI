@@ -43,7 +43,9 @@ export const processFileById = internalAction({
       fileId,
     });
     if (meta === null) return null;
-    await ctx.runMutation(internal.files.markProcessing, { fileId });
+    if (!(await ctx.runMutation(internal.files.markProcessing, { fileId }))) {
+      return null;
+    }
 
     try {
       const url = await ctx.storage.getUrl(meta.storageId);

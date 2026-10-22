@@ -1,5 +1,7 @@
 "use client";
 
+import { SourceMetadata } from "@/components/research/source-metadata";
+
 import { api } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
 import {
@@ -385,9 +387,9 @@ function SearchSection({ workspaceId }: { workspaceId: Id<"workspaces"> }) {
 
       {results !== null && results.length > 0 && (
         <ul className="mt-4 grid gap-2">
-          {results.map((r) => (
+          {results.map((r, index) => (
             <li
-              key={`${r.provider}:${r.externalId}`}
+              key={`${r.provider}:${r.externalId || index}`}
               className="rounded-xl border border-border bg-card p-4"
             >
               <div className="flex items-start justify-between gap-3">
@@ -409,6 +411,7 @@ function SearchSection({ workspaceId }: { workspaceId: Id<"workspaces"> }) {
                       </span>
                     )}
                   </p>
+                  <SourceMetadata provenance={r.provenance} openAccess={r.openAccess} />
                   {r.abstract && (
                     <p className="mt-2 line-clamp-3 text-xs text-secondary-foreground">
                       {r.abstract}
@@ -430,9 +433,9 @@ function SearchSection({ workspaceId }: { workspaceId: Id<"workspaces"> }) {
                   <Button
                     size="sm"
                     variant="outline"
-                    disabled={saving === r.externalId}
+                    disabled={saving === `${r.provider}:${r.externalId || index}`}
                     onClick={async () => {
-                      setSaving(r.externalId);
+                      setSaving(`${r.provider}:${r.externalId || index}`);
                       try {
                         await saveSource({
                           workspaceId,
@@ -444,6 +447,9 @@ function SearchSection({ workspaceId }: { workspaceId: Id<"workspaces"> }) {
                           doi: r.doi,
                           journal: r.journal,
                           origin: r.provider,
+                          externalId: r.externalId,
+                          provenance: r.provenance,
+                          openAccess: r.openAccess,
                         });
                         toast.success(`Saved: ${r.title}`);
                       } catch (err) {
@@ -455,7 +461,7 @@ function SearchSection({ workspaceId }: { workspaceId: Id<"workspaces"> }) {
                       }
                     }}
                   >
-                    {saving === r.externalId ? (
+                    {saving === `${r.provider}:${r.externalId || index}` ? (
                       <Loader2 className="size-3.5 animate-spin" />
                     ) : (
                       <Save className="size-3.5" />
@@ -530,6 +536,7 @@ function SavedSourcesSection({ workspaceId }: { workspaceId: Id<"workspaces"> })
                     </span>
                   )}
                 </p>
+                <SourceMetadata provenance={s.provenance} openAccess={s.openAccess} />
                 {s.content && (
                   <p className="mt-2 line-clamp-2 text-xs text-secondary-foreground">
                     {s.content}

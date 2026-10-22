@@ -126,6 +126,9 @@ function PasswordField({
 }
 
 export function AuthForm({ mode }: AuthFormProps) {
+  // SSR controls must not accept edits before React Hook Form attaches them.
+  const [hydrated, setHydrated] = useState(false);
+  useEffect(() => setHydrated(true), []);
   const router = useRouter();
   const searchParams = useSearchParams();
   // Memoize the parsed plan so we don't re-parse on every render.
@@ -274,7 +277,7 @@ export function AuthForm({ mode }: AuthFormProps) {
   };
 
   return (
-    <div className="space-y-6">
+    <fieldset disabled={!hydrated} className="space-y-6">
       <div className="grid grid-cols-2 gap-3">
         <Button
           type="button"
@@ -392,7 +395,7 @@ export function AuthForm({ mode }: AuthFormProps) {
       <p className="text-center text-xs leading-5 text-muted-foreground">
         By continuing, you agree to our Terms of Service and Privacy Policy.
       </p>
-    </div>
+    </fieldset>
   );
 }
 

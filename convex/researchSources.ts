@@ -11,6 +11,9 @@ import {
 } from "./_generated/server";
 import { requireWorkspaceRole, requireWorkspaceRoleFor } from "./workspaces";
 
+import { researchMetadataFields, mergeProvenance, safeWebUrl, sourceKey, validDoi,
+  type Provenance, type OpenAccess } from "./researchMetadata";
+
 /**
  * Research sources attached to a workspace or a specific document.
  * Populated by Phase 5's file-ingestion + web-import pipelines; this
@@ -23,9 +26,12 @@ import { requireWorkspaceRole, requireWorkspaceRoleFor } from "./workspaces";
  * the caller is currently editing.
  */
 
+import { findSource, identityPatch, prepareSourceScope } from "./sourceIdentity";
+
 const CONTENT_MAX_CHARS = 8000;
 
 const sourceShape = v.object({
+  ...researchMetadataFields,
   _id: v.id("researchSources"),
   _creationTime: v.number(),
   workspaceId: v.id("workspaces"),
@@ -64,6 +70,9 @@ const toSource = (r: Doc<"researchSources">) => ({
   doi: r.doi,
   journal: r.journal,
   origin: r.origin,
+  externalId: r.externalId,
+  provenance: r.provenance,
+  openAccess: r.openAccess,
   fileId: r.fileId,
   updatedAt: r.updatedAt,
 });
@@ -201,6 +210,7 @@ export const create = mutation({
       }
     }
     return await ctx.db.insert("researchSources", {
+      identityVersion: 1,
       workspaceId: args.workspaceId,
       documentId: args.documentId,
       userId,
@@ -231,14 +241,6 @@ export const remove = mutation({
 });
 
 /**
- * Internal — called by the research-provider action after fetching a
- * normalized record. Dedupes on DOI (a paper saved twice from
- * different providers ends up as one row, keeping the first) and
- * gates on the caller's workspace membership even though the action
- * already checked auth — belt + suspenders against a future bug in
- * the action layer.
- */
-/**
  * Public mutation for saving a search result from the client. Sits
  * on top of `saveNormalized` (which stays internal for the Node
  * action layer to call). Editor+ workspace role required — the
@@ -246,6 +248,7 @@ export const remove = mutation({
  */
 export const saveSearchResult = mutation({
   args: {
+    ...researchMetadataFields,
     workspaceId: v.id("workspaces"),
     documentId: v.optional(v.id("documents")),
     title: v.string(),
@@ -281,6 +284,7 @@ export const saveSearchResult = mutation({
  */
 export const saveNormalized = internalMutation({
   args: {
+    ...researchMetadataFields,
     workspaceId: v.id("workspaces"),
     documentId: v.optional(v.id("documents")),
     userId: v.id("users"),
@@ -315,7 +319,7 @@ export const saveNormalized = internalMutation({
 /**
  * Shared write path used by both saveSearchResult (public mutation
  * called from the client) and saveNormalized (internal, called from
- * Node actions). Handles DOI-dedup and content-refresh in one place.
+ * Node actions). Handles stable-identifier deduplication and provider observations.
  */
 async function saveNormalizedImpl(
   ctx: MutationCtx,
@@ -323,6 +327,9 @@ async function saveNormalizedImpl(
     workspaceId: Id<"workspaces">;
     documentId?: Id<"documents">;
     userId: Id<"users">;
+    externalId?: string;
+    provenance?: Provenance[];
+    openAccess?: OpenAccess;
     title: string;
     url?: string;
     content: string;
@@ -348,42 +355,93 @@ async function saveNormalizedImpl(
       throw new ConvexError("Document not in that workspace");
     }
   }
-  // Abstract-sized, never full text (see schema).
-  const content = args.content.slice(0, CONTENT_MAX_CHARS);
-  // Dedupe by DOI within the same workspace so re-saving the same
-  // paper from a different provider is a no-op that returns the
-  // existing row instead of creating a duplicate.
-  if (args.doi) {
-    const sameWorkspace = await ctx.db
-      .query("researchSources")
-      .withIndex("by_workspace_and_doi", (q) =>
-        q.eq("workspaceId", args.workspaceId).eq("doi", args.doi),
-      )
-      .first();
-    if (sameWorkspace) {
-      // Refresh the content in case the new provider has a better
-      // abstract. Everything else stays put.
-      if (content.length > sameWorkspace.content.length) {
-        await ctx.db.patch(sameWorkspace._id, {
-          content,
-          updatedAt: Date.now(),
-        });
-      }
-      return sameWorkspace._id;
-    }
+  if ((args.externalId?.length ?? 0) > 2048 || (args.doi?.length ?? 0) > 2048) {
+    throw new ConvexError("Identifier too long");
+  }
+  // These observations are client-supplied, not verified provider assertions.
+  if ((args.provenance?.length ?? 0) > 4) throw new ConvexError("Too many provider observations");
+  for (const p of args.provenance ?? []) {
+    if (!Number.isFinite(p.retrievedAt) || p.retrievedAt < 0 || p.retrievedAt > Date.now() + 60_000 ||
+        p.externalId.length > 2048 || p.title.length > 2000 ||
+        p.authors.length > 100 || p.authors.some(a => a.length > 300) ||
+        (p.abstract?.length ?? 0) > 8000 || (p.journal?.length ?? 0) > 2000 ||
+        (p.doi?.length ?? 0) > 2048) throw new ConvexError("Invalid provider observation");
+  }
+  const oaUrl = safeWebUrl(args.openAccess?.url);
+  if (args.openAccess && (!oaUrl || (args.openAccess.license?.length ?? 0) > 200 ||
+      (args.openAccess.version?.length ?? 0) > 200)) throw new ConvexError("Invalid open-access link");
+  const provenance = mergeProvenance([], args.provenance);
+  const observation = provenance.find(p => p.provider === (args.openAccess?.provider ?? "openalex"))
+    ?? provenance.find(p => p.provider === args.origin);
+  const retrievedAt = args.openAccess?.retrievedAt ?? observation?.retrievedAt ?? Date.now();
+  if (!Number.isFinite(retrievedAt) || retrievedAt < 0 || retrievedAt > Date.now() + 60_000) {
+    throw new ConvexError("Invalid access observation time");
+  }
+  const openAccess = args.openAccess ? { ...args.openAccess, url: oaUrl!,
+    provider: args.openAccess.provider ?? observation?.provider, retrievedAt } : undefined;
+  const doi = validDoi(args.doi);
+  if (args.doi?.trim() && !doi) throw new ConvexError("Invalid DOI");
+  const externalId = args.externalId?.trim() || undefined;
+  await prepareSourceScope(ctx, args.workspaceId, args.documentId);
+  const existing = await findSource(ctx, { ...args, doi, externalId });
+  const key = sourceKey(args.origin, externalId, doi);
+  if (existing) {
+    await ctx.db.patch(existing._id, {
+      ...identityPatch({ ...existing, doi: doi ?? existing.doi,
+        externalId: existing.externalId ?? (existing.origin === args.origin ? externalId : undefined) }),
+      provenance: mergeProvenance(existing.provenance, provenance),
+      openAccess: openAccess && (!existing.openAccess ||
+        retrievedAt > (existing.openAccess.retrievedAt ?? existing.provenance?.find(p =>
+          p.provider === (existing.openAccess?.provider ?? "openalex"))?.retrievedAt ?? 0)) ? openAccess : existing.openAccess,
+      updatedAt: Date.now(),
+    });
+    // Preserve saved fields, including user corrections and deliberate blanks.
+    return existing._id;
   }
   return await ctx.db.insert("researchSources", {
     workspaceId: args.workspaceId,
     documentId: args.documentId,
     userId: args.userId,
-    title: args.title.trim() || "(untitled)",
-    url: args.url,
-    content,
-    authors: args.authors,
+    title: args.title.trim().slice(0, 2000) || "(untitled)",
+    url: safeWebUrl(args.url),
+    content: args.content.slice(0, CONTENT_MAX_CHARS),
+    authors: args.authors?.slice(0, 100).map(a => a.slice(0, 300)),
     year: args.year,
-    doi: args.doi,
-    journal: args.journal,
+    doi,
+    journal: args.journal?.slice(0, 2000),
     origin: args.origin ?? "manual",
+    externalId,
+    sourceKey: key,
+    identityVersion: 1,
+    provenance,
+    openAccess,
     updatedAt: Date.now(),
   });
 }
+
+/** Bounded, resumable in-place upgrade. IDs and evidence references never change. */
+export const backfillIdentifiers = internalMutation({
+  args: { cursor: v.optional(v.string()) },
+  returns: v.null(),
+  handler: async (ctx, { cursor }) => {
+    const page = await ctx.db.query("researchSources").withIndex("by_creation_time")
+      .paginate({ numItems: 50, cursor: cursor ?? null, maximumBytesRead: 1_000_000 });
+    for (const row of page.page) {
+      if (row.identityVersion !== 1) await ctx.db.patch(row._id, identityPatch(row));
+    }
+    if (!page.isDone) await ctx.scheduler.runAfter(0, internal.researchSources.backfillIdentifiers, { cursor: page.continueCursor });
+    return null;
+  },
+});
+
+/** Fetch the saved selection even when it is outside the loaded source page. */
+export const get = query({
+  args: { sourceId: v.id("researchSources") },
+  returns: v.union(v.null(), sourceShape),
+  handler: async (ctx, { sourceId }) => {
+    const source = await ctx.db.get(sourceId);
+    if (!source) return null;
+    await requireWorkspaceRole(ctx, source.workspaceId, "viewer");
+    return toSource(source);
+  },
+});
