@@ -23,6 +23,8 @@
     "dev:convex": "convex dev",
     "test": "vitest run",
     "test:watch": "vitest",
+    "test:postgres": "vitest run -c vitest.postgres.config.ts",
+    "e2e:postgres": "playwright test -c e2e/postgres.config.ts",
     "e2e:setup": "node e2e/setup-backend.mjs",
     "e2e": "playwright test -c e2e"
   },

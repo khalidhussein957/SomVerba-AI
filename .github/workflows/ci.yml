@@ -13,9 +13,38 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
-# No secrets anywhere: e2e runs against a throwaway LOCAL anonymous
-# Convex backend that lives only for the duration of the job.
+# No secrets: test backends are disposable local services.
 jobs:
+  postgres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: local-test-only
+          POSTGRES_DB: somverba_test
+        ports:
+          - 55432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d somverba_test"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - run: bun install --frozen-lockfile
+        working-directory: website
+      - run: bun run test:postgres
+      - run: npx playwright install --with-deps chromium firefox webkit
+      - run: bun run e2e:postgres
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: postgres-browser-results
+          path: e2e/postgres-test-results/
+          retention-days: 7
+
   unit:
     runs-on: ubuntu-latest
     timeout-minutes: 15

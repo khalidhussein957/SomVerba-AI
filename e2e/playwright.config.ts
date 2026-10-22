@@ -18,6 +18,7 @@ import { defineConfig, devices } from "@playwright/test";
 export default defineConfig({
   testDir: ".",
   testMatch: "**/*.spec.ts",
+  testIgnore: "postgres.spec.ts",
   outputDir: "./test-results",
   projects: [
     { name: "chromium", use: { browserName: "chromium" } },
@@ -52,6 +53,6 @@ export default defineConfig({
       NEXT_PUBLIC_CONVEX_URL: "http://127.0.0.1:3210",
       NEXT_PUBLIC_CONVEX_SITE_URL: "http://127.0.0.1:3211",
     },
-    timeout: 180_000,
+    timeout: 600_000,
   },
 });

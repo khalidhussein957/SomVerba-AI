@@ -1,6 +1,7 @@
 import { ConvexAuthNextjsServerProvider } from "@convex-dev/auth/nextjs/server";
 import type { Metadata } from "next";
 import { Suspense } from "react";
+import { headers } from "next/headers";
 import { ConvexClientProvider } from "@/components/convex-client-provider";
 import { HashScroller } from "@/components/hash-scroller";
 import { Toaster } from "@/components/ui/sonner";
@@ -11,13 +12,12 @@ export const metadata: Metadata = {
   description: "Write with confidence using SomVerba AI.",
 };
 
-export default function RootLayout({
+export default async function RootLayout({
   children,
 }: Readonly<{
   children: React.ReactNode;
 }>) {
-  return (
-    <ConvexAuthNextjsServerProvider>
+  const content = (
       <html lang="en" className="h-full antialiased">
         <body className="min-h-full flex flex-col">
           <ConvexClientProvider>
@@ -29,6 +29,7 @@ export default function RootLayout({
           </ConvexClientProvider>
         </body>
       </html>
-    </ConvexAuthNextjsServerProvider>
   );
+  return (await headers()).get("x-somverba-backend") === "postgres" ? content
+    : <ConvexAuthNextjsServerProvider>{content}</ConvexAuthNextjsServerProvider>;
 }
