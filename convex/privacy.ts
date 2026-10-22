@@ -12,6 +12,7 @@ import { countOrgAdmins, incrementOrgMemberCount } from "./organizations";
 import {
   CASCADE_BATCH,
   getMembership,
+  resolveEffectiveWorkspaceRole,
   startWorkspaceDeletion,
 } from "./workspaces";
 
@@ -119,6 +120,20 @@ export const exportMyData = query({
       .query("academicProjects")
       .withIndex("by_user", (q) => q.eq("userId", userId))
       .take(EXPORT_CAP);
+    // Creator IDs are audit fields; export still requires current read access.
+    const readableWorkspaces = new Set<Id<"workspaces">>();
+    const workspaceIds = new Set(
+      [...documents, ...files, ...academicProjects].flatMap((row) =>
+        row.workspaceId === undefined ? [] : [row.workspaceId],
+      ),
+    );
+    for (const workspaceId of workspaceIds) {
+      if (await resolveEffectiveWorkspaceRole(ctx, workspaceId, userId)) {
+        readableWorkspaces.add(workspaceId);
+      }
+    }
+    const canExport = (row: { workspaceId?: Id<"workspaces"> }) =>
+      row.workspaceId === undefined || readableWorkspaces.has(row.workspaceId);
     const invoices = await ctx.db
       .query("invoices")
       .withIndex("by_user_and_updated", (q) => q.eq("userId", userId))
@@ -160,13 +175,13 @@ export const exportMyData = query({
             since: sub.since,
           }
         : null,
-      documents: documents.map((d) => ({
+      documents: documents.filter(canExport).map((d) => ({
         _id: d._id,
         title: d.title,
         contentJson: d.contentJson,
         updatedAt: d.updatedAt,
       })),
-      files: files.map((f) => ({
+      files: files.filter(canExport).map((f) => ({
         _id: f._id,
         name: f.name,
         contentType: f.contentType,
@@ -174,7 +189,7 @@ export const exportMyData = query({
         processingStatus: f.processingStatus,
         updatedAt: f.updatedAt,
       })),
-      academicProjects: academicProjects.map((p) => ({
+      academicProjects: academicProjects.filter(canExport).map((p) => ({
         _id: p._id,
         title: p.title,
         status: p.status,

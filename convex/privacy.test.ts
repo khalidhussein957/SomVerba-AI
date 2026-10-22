@@ -25,6 +25,43 @@ async function makeUser(t: ReturnType<typeof setupTest>, email: string) {
   return { userId, as: t.withIdentity({ subject: userId, issuer: "test" }) };
 }
 
+test("export excludes shared content after access is revoked, but keeps personal and legacy documents", async () => {
+  const t = setupTest();
+  const owner = await makeUser(t, "export-owner@example.com");
+  const writer = await makeUser(t, "export-writer@example.com");
+  const workspaceId = await owner.as.mutation(api.workspaces.createWorkspace, { name: "Team" });
+  await t.run(async (ctx) => {
+    await ctx.db.insert("workspaceMembers", { workspaceId, userId: writer.userId, role: "editor" });
+  });
+  const sharedId = await writer.as.mutation(api.documents.create, { workspaceId, title: "Team draft" });
+  const personalId = await writer.as.mutation(api.documents.create, { title: "Personal" });
+  const legacyId = await t.run(async (ctx) => {
+    const storageId = await ctx.storage.store(new Blob(["source"]));
+    await ctx.db.insert("files", {
+      workspaceId, userId: writer.userId, storageId, name: "Team source",
+      contentType: "application/pdf", size: 6, processingStatus: "done", updatedAt: 1,
+    });
+    await ctx.db.insert("academicProjects", {
+      workspaceId, userId: writer.userId, title: "Team project", status: "draft", updatedAt: 1,
+    });
+    return await ctx.db.insert("documents", {
+      userId: writer.userId, title: "Legacy", contentJson: "{}", updatedAt: 1,
+    });
+  });
+  const before = await writer.as.query(api.privacy.exportMyData, {});
+  expect(before?.documents.map((d) => d._id)).toContain(sharedId);
+  expect(before?.files).toHaveLength(1);
+  expect(before?.academicProjects).toHaveLength(1);
+
+  await owner.as.mutation(api.workspaces.removeMember, { workspaceId, userId: writer.userId });
+  await owner.as.mutation(api.documents.updateContent, { id: sharedId, contentJson: "Confidential new edits" });
+  expect(await writer.as.query(api.documents.get, { id: sharedId })).toBeNull();
+  const after = await writer.as.query(api.privacy.exportMyData, {});
+  expect(after?.documents.map((d) => d._id).sort()).toEqual([personalId, legacyId].sort());
+  expect(after?.files).toEqual([]);
+  expect(after?.academicProjects).toEqual([]);
+});
+
 describe("privacy.deleteMyAccount", () => {
   test("a student who owns an assignment workspace can delete their account", async () => {
     const t = setupTest();

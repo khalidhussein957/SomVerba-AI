@@ -31,6 +31,9 @@ export default function ProjectsPage() {
   const [showArchived, setShowArchived] = useState(false);
   const [newName, setNewName] = useState("");
   const [creating, setCreating] = useState(false);
+  const [guided, setGuided] = useState(true);
+  const [chapters, setChapters] = useState<5 | 7>(5);
+  const [rules, setRules] = useState("");
 
   const projects = useQuery(
     api.academicProjects.listForWorkspace,
@@ -55,7 +58,7 @@ export default function ProjectsPage() {
     }
     setCreating(true);
     try {
-      const id = await create({ workspaceId, title });
+      const id = await create({ workspaceId, title, defence: guided ? { chapters, rules } : undefined });
       setNewName("");
       router.push(`/dashboard/projects/${id}`);
     } catch (err) {
@@ -88,6 +91,20 @@ export default function ProjectsPage() {
       ) : (
         <>
           <div className="rounded-2xl border border-border bg-card p-4">
+            <div className="mb-4 space-y-3">
+              <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={guided} onChange={e => setGuided(e.target.checked)} /> Guided defence book</label>
+              {guided && <>
+                <label className="block text-sm">Chapter structure
+                  <select className="ms-3 rounded border border-border bg-background p-2" value={chapters} onChange={e => setChapters(Number(e.target.value) as 5 | 7)}>
+                    <option value={5}>5 chapters</option><option value={7}>7 chapters</option>
+                  </select>
+                </label>
+                <label className="block text-sm">University rules and supervisor requirements
+                  <textarea className="mt-1 w-full rounded border border-border bg-background p-3" rows={4} maxLength={16000} value={rules} onChange={e => setRules(e.target.value)} placeholder="Paste the required chapters, formatting, citation style, and any instructions you have." />
+                </label>
+                <p className="text-xs text-muted-foreground">Start with a title and your rules. Review the proposed structure and research plan before drafting. You can change chapter titles to match your university.</p>
+              </>}
+            </div>
             <div className="flex gap-2">
               <Input
                 value={newName}
@@ -99,7 +116,7 @@ export default function ProjectsPage() {
               />
               <Button
                 onClick={() => void onCreate()}
-                disabled={creating || newName.trim().length === 0}
+                disabled={creating || newName.trim().length === 0 || (guided && !rules.trim())}
               >
                 {creating ? (
                   <Loader2 className="size-4 animate-spin" />

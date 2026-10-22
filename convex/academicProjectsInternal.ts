@@ -1,3 +1,5 @@
+import { validateResearchData, defenceValidator, assertChapterReady, invalidateChapters } from "./defenceWorkflow";
+import { requireWorkspaceRoleFor } from "./workspaces";
 import { ConvexError, v } from "convex/values";
 import type { Doc } from "./_generated/dataModel";
 import { internalMutation, internalQuery } from "./_generated/server";
@@ -17,6 +19,7 @@ import { resolveEffectiveWorkspaceRole } from "./workspaces";
  */
 
 const projectShape = v.object({
+  defence: v.optional(defenceValidator),
   _id: v.id("academicProjects"),
   workspaceId: v.id("workspaces"),
   title: v.string(),
@@ -41,6 +44,7 @@ const projectShape = v.object({
 
 function pickProjectForAi(project: Doc<"academicProjects">) {
   return {
+    defence: project.defence,
     _id: project._id,
     workspaceId: project.workspaceId,
     title: project.title,
@@ -100,6 +104,7 @@ export const getSectionForAi = internalQuery({
         objective: v.optional(v.string()),
         targetWordCount: v.optional(v.number()),
       }),
+      evidenceContext: v.optional(v.string()),
       priorSections: v.array(
         v.object({
           title: v.string(),
@@ -118,6 +123,20 @@ export const getSectionForAi = internalQuery({
       userId,
     );
     if (effective === null) return null;
+    await requireWorkspaceRoleFor(ctx, project.workspaceId, userId, "editor");
+    await assertChapterReady(ctx, project, section);
+    let evidenceContext: string | undefined;
+    if (project.defence?.data) {
+      const source = await validateResearchData(ctx, project);
+      const chunks = source.fileId ? await ctx.db.query("fileChunks")
+        .withIndex("by_file_and_chunk", q => q.eq("fileId", source.fileId!)).take(12) : [];
+      const excerpts = chunks.filter(c => c.workspaceId === project.workspaceId)
+        .map(c => `Chunk ${c.chunkIndex + 1}: ${c.content}`).join("\n\n");
+      evidenceContext = JSON.stringify({ sourceId: source._id, title: source.title,
+        authors: source.authors, year: source.year, doi: source.doi, url: source.url,
+        excerpt: (excerpts || source.content).slice(0, 16000),
+        scope: "Bounded excerpts only; missing findings must remain [EVIDENCE NEEDED]." });
+    }
     const priorSections = await ctx.db
       .query("outlineSections")
       .withIndex("by_project_and_order", (q) =>
@@ -126,6 +145,7 @@ export const getSectionForAi = internalQuery({
       .take(MAX_SECTIONS_PER_PROJECT);
     return {
       project: pickProjectForAi(project),
+      evidenceContext,
       section: {
         _id: section._id,
         title: section.title,
@@ -258,13 +278,25 @@ export const deleteProjectChildrenBatch = internalMutation({
 /** Persist an AI-generated section draft. */
 export const setSectionDraft = internalMutation({
   args: {
+    userId: v.optional(v.id("users")),
+    expectedRevision: v.optional(v.number()),
     sectionId: v.id("outlineSections"),
     text: v.string(),
   },
   returns: v.null(),
-  handler: async (ctx, { sectionId, text }) => {
+  handler: async (ctx, { sectionId, text, userId, expectedRevision }) => {
     const section = await ctx.db.get(sectionId);
     if (section === null) throw new ConvexError("Section not found");
+    const project = await ctx.db.get(section.projectId);
+    if (!project) throw new ConvexError("Project not found");
+    if (project.defence) {
+      if (!userId) throw new ConvexError("Caller required");
+      await requireWorkspaceRoleFor(ctx, project.workspaceId, userId, "editor");
+      if (expectedRevision !== project.defence.revision) throw new ConvexError("The book changed while drafting. Try again");
+      await assertChapterReady(ctx, project, section);
+      await invalidateChapters(ctx, project, section.order);
+    }
+    if (text.length > 100000) throw new ConvexError("Chapter text is too long");
     await ctx.db.patch(sectionId, {
       generatedText: text,
       status: "drafted",
@@ -334,5 +366,20 @@ export const saveReview = internalMutation({
       summary: args.summary,
       dimensions: args.dimensions,
     });
+  },
+});
+
+/** Authorize proposal generation both before and after the provider call. */
+export const getProposalForAi = internalQuery({
+  args: { projectId: v.id("academicProjects"), userId: v.id("users"), expectedRevision: v.number() },
+  returns: projectShape,
+  handler: async (ctx, { projectId, userId, expectedRevision }) => {
+    const project = await ctx.db.get(projectId);
+    if (!project) throw new ConvexError("Project not found");
+    await requireWorkspaceRoleFor(ctx, project.workspaceId, userId, "editor");
+    if (!project.defence || project.status === "archived") throw new ConvexError("An active defence project is required");
+    if (project.defence.revision !== expectedRevision) throw new ConvexError("The book changed. Generate a new proposal from the current rules");
+    if (!project.title.trim() || !project.universityGuidelines?.trim()) throw new ConvexError("Add a title and university rules first");
+    return pickProjectForAi(project);
   },
 });

@@ -1,6 +1,9 @@
+import { savedProposalDraft } from "./proposalDraft";
+import { defenceValidator, approvalFields } from "./defenceWorkflow";
 import { defineSchema, defineTable } from "convex/server";
 import { authTables } from "@convex-dev/auth/server";
 import { v } from "convex/values";
+import { researchMetadataFields } from "./researchMetadata";
 
 export default defineSchema({
   ...authTables,
@@ -738,6 +741,9 @@ export default defineSchema({
   // lives in `fileChunks` — this table stays lean so the citations
   // renderer isn't loading megabytes of paragraph text every render.
   researchSources: defineTable({
+    ...researchMetadataFields,
+    sourceKey: v.optional(v.string()),
+    identityVersion: v.optional(v.number()),
     workspaceId: v.id("workspaces"),
     documentId: v.optional(v.id("documents")),
     userId: v.id("users"),
@@ -779,6 +785,10 @@ export default defineSchema({
     // DOI dedup is per-workspace; a global by_doi read scanned every
     // workspace's copy of a popular paper.
     .index("by_workspace_and_doi", ["workspaceId", "doi"])
+    .index("by_workspace_document_identityVersion", ["workspaceId", "documentId", "identityVersion"])
+    .index("by_workspace_document_origin_externalId", ["workspaceId", "documentId", "origin", "externalId"])
+    .index("by_workspaceId_and_documentId_and_sourceKey", ["workspaceId", "documentId", "sourceKey"])
+    .index("by_workspaceId_and_documentId_and_doi", ["workspaceId", "documentId", "doi"])
     // Used by the privacy delete-cascade to find manually-created
     // researchSources (fileId undefined) owned by a user without a
     // full-table scan.
@@ -795,6 +805,8 @@ export default defineSchema({
   // Every field except `title` is optional so users can create a
   // project stub and fill it in over time.
   academicProjects: defineTable({
+    proposalDraft: v.optional(savedProposalDraft),
+    defence: v.optional(defenceValidator),
     workspaceId: v.id("workspaces"),
     userId: v.id("users"), // owner (creator)
     // Link to the actual document being written. Set once the user
@@ -856,6 +868,7 @@ export default defineSchema({
   // (Introduction, Literature Review, etc.); nested via optional
   // parentId so users can express Chapter → Section trees.
   outlineSections: defineTable({
+    ...approvalFields,
     projectId: v.id("academicProjects"),
     workspaceId: v.id("workspaces"),
     parentId: v.optional(v.id("outlineSections")),

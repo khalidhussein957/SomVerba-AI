@@ -4,6 +4,8 @@ import { getAuthUserId } from "@convex-dev/auth/server";
 import { ConvexError, v } from "convex/values";
 import { internal } from "../_generated/api";
 import { action } from "../_generated/server";
+import { researchMetadataFields, normalizeDoi, validDoi, sourceKey, safeWebUrl,
+  mergeProvenance, type Provenance, type OpenAccess } from "../researchMetadata";
 
 /**
  * External research providers. Each returns a normalized shape so the
@@ -17,9 +19,8 @@ import { action } from "../_generated/server";
  *   - Semantic Scholar    (https://api.semanticscholar.org)
  *
  * The `search` action fans out across providers concurrently, merges,
- * dedupes by DOI + normalized title, and returns a ranked list. DOI
- * lookup goes straight to Crossref (canonical) with an OpenAlex
- * fallback.
+ * dedupes by stable DOI/provider identifiers, and returns a ranked list. DOI
+ * lookup combines Crossref metadata with OpenAlex availability.
  */
 
 export type Provider =
@@ -29,6 +30,7 @@ export type Provider =
   | "semantic-scholar";
 
 const normalizedShape = v.object({
+  ...researchMetadataFields,
   provider: v.union(
     v.literal("crossref"),
     v.literal("openalex"),
@@ -50,12 +52,11 @@ const normalizedShape = v.object({
 /**
  * Multi-provider search. Fans out concurrently, times each provider
  * out after 8s so a slow one doesn't stall the others, dedupes by
- * DOI + normalized title, and sorts by combined relevance signal
+ * stable DOI/provider identifiers, and sorts by combined relevance signal
  * (upstream citation count + a small "closest title" boost).
  *
  * Smart routing: if the query is a well-formed DOI, we skip the
- * fan-out and go straight to Crossref (canonical). Cuts a 4-way
- * broadcast down to a single call for the common lookup case.
+ * four-provider search and resolve it through Crossref and OpenAlex.
  */
 export const search = action({
   args: {
@@ -90,7 +91,7 @@ export const search = action({
     // DOI shortcut: skip the fan-out for DOI-looking queries.
     const maybeDoi = normalizeDoi(query);
     if (isValidDoi(maybeDoi)) {
-      const single = await doiToNormalizedViaCrossref(maybeDoi);
+      const single = await resolveDoi(maybeDoi);
       return single ? [single] : [];
     }
 
@@ -139,7 +140,7 @@ async function doiToNormalizedViaCrossref(
 }
 
 /**
- * DOI resolution: canonical → Crossref, fallback → OpenAlex. Returns
+ * DOI resolution: combine Crossref and OpenAlex observations. Returns
  * null when the DOI isn't found so the client can show a "no match"
  * state without a thrown error.
  */
@@ -153,36 +154,26 @@ export const lookupDoi = action({
     await ctx.runMutation(internal.ai.log.checkResearchLimit, { userId });
     const cleaned = normalizeDoi(doi);
     if (!isValidDoi(cleaned)) throw new ConvexError("Invalid DOI format");
-    // Crossref first.
-    try {
-      const r = await fetchWithTimeout(
-        `https://api.crossref.org/works/${encodeURIComponent(cleaned)}`,
-        5000,
-      );
-      if (r.ok) {
-        const json = (await r.json()) as { message?: unknown };
-        if (json.message) {
-          return normalizeCrossref(json.message);
-        }
-      }
-    } catch {
-      /* fall through to OpenAlex */
-    }
-    try {
-      const r = await fetchWithTimeout(
-        `https://api.openalex.org/works/https://doi.org/${encodeURIComponent(cleaned)}`,
-        5000,
-      );
-      if (r.ok) {
-        const json = (await r.json()) as unknown;
-        return normalizeOpenAlex(json);
-      }
-    } catch {
-      /* not found anywhere */
-    }
-    return null;
+    return await resolveDoi(cleaned);
   },
 });
+
+// Resolve both so Crossref bibliographic data can retain OpenAlex access links.
+async function resolveDoi(doi: string): Promise<Normalized | null> {
+  const [crossref, openalex] = await Promise.all([
+    doiToNormalizedViaCrossref(doi),
+    (async () => {
+      try {
+        const r = await fetchWithTimeout(
+          `https://api.openalex.org/works/https://doi.org/${encodeURIComponent(doi)}`, 5000);
+        return r.ok ? normalizeOpenAlex(await r.json()) : null;
+      } catch { return null; }
+    })(),
+  ]);
+  // Do not attach another publication's metadata if a provider returns a mismatch.
+  const records = [crossref, openalex].filter((r): r is Normalized => r !== null && r.doi === doi);
+  return records.length ? dedupe(records)[0] : null;
+}
 
 // `saveSource` used to be an action that just delegated to a mutation
 // — pointless indirection since the write itself is transactional
@@ -204,6 +195,8 @@ type Normalized = {
   journal?: string;
   citationCount?: number;
   relevance: number;
+  provenance?: Provenance[];
+  openAccess?: OpenAccess;
 };
 
 async function runProvider(
@@ -257,9 +250,9 @@ function normalizeCrossref(item: unknown, defaultRelevance = 1): Normalized {
   };
   const year = it.issued?.["date-parts"]?.[0]?.[0];
   const citationCount = it["is-referenced-by-count"] ?? 0;
-  return {
+  return observe({
     provider: "crossref",
-    externalId: it.DOI ?? String(defaultRelevance),
+    externalId: it.DOI ?? "",
     title: it.title?.[0] ?? "(untitled)",
     authors: (it.author ?? []).map((a) =>
       [a.given, a.family].filter(Boolean).join(" "),
@@ -274,7 +267,7 @@ function normalizeCrossref(item: unknown, defaultRelevance = 1): Normalized {
     journal: it["container-title"]?.[0],
     citationCount,
     relevance: defaultRelevance + Math.log1p(citationCount),
-  };
+  });
 }
 
 async function searchOpenAlex(
@@ -303,6 +296,8 @@ function normalizeOpenAlex(item: unknown, defaultRelevance = 1): Normalized {
     authorships?: { author?: { display_name?: string } }[];
     abstract_inverted_index?: Record<string, number[]>;
     primary_location?: { source?: { display_name?: string } };
+    best_oa_location?: { is_oa?: boolean; landing_page_url?: string | null;
+      pdf_url?: string | null; license?: string | null; version?: string | null } | null;
     cited_by_count?: number;
   };
   const citationCount = it.cited_by_count ?? 0;
@@ -310,7 +305,8 @@ function normalizeOpenAlex(item: unknown, defaultRelevance = 1): Normalized {
   const abstract = it.abstract_inverted_index
     ? invertedIndexToText(it.abstract_inverted_index)
     : undefined;
-  return {
+  return observe({
+    openAccess: openAlexLocation(it.best_oa_location),
     provider: "openalex",
     externalId: it.id ?? "",
     title: it.title ?? "(untitled)",
@@ -322,7 +318,7 @@ function normalizeOpenAlex(item: unknown, defaultRelevance = 1): Normalized {
     journal: it.primary_location?.source?.display_name,
     citationCount,
     relevance: defaultRelevance + Math.log1p(citationCount),
-  };
+  });
 }
 
 function invertedIndexToText(index: Record<string, number[]>): string {
@@ -362,7 +358,7 @@ async function searchArxiv(
     let m: RegExpExecArray | null;
     while ((m = authorRegex.exec(entry)) !== null) authorNames.push(m[1]);
     const year = published ? Number(published.slice(0, 4)) : undefined;
-    return {
+    return observe({
       provider: "arxiv" as const,
       externalId: id,
       title: title || "(untitled)",
@@ -371,7 +367,7 @@ async function searchArxiv(
       url: id,
       abstract: summary,
       relevance: limit - i,
-    };
+    });
   });
 }
 
@@ -407,7 +403,7 @@ async function searchSemanticScholar(
       url?: string;
     }[];
   };
-  return (json.data ?? []).slice(0, limit).map((p, i) => ({
+  return (json.data ?? []).slice(0, limit).map((p, i) => observe({
     provider: "semantic-scholar" as const,
     externalId: p.paperId ?? "",
     title: p.title ?? "(untitled)",
@@ -460,43 +456,54 @@ async function fetchWithTimeout(
   }
 }
 
-/**
- * Deduplicate results by DOI (canonical) then normalized title.
- * When two records match, keep the one with the higher relevance
- * score so the "best" provider wins.
- */
-function dedupe(results: Normalized[]): Normalized[] {
+/** Automatic merging requires a stable identifier, never a title alone. */
+export function dedupe(results: Normalized[]): Normalized[] {
   const byKey = new Map<string, Normalized>();
   for (const r of results) {
-    const key = r.doi
-      ? `doi:${r.doi.toLowerCase()}`
-      : `title:${normalizeTitleForDedup(r.title)}`;
+    const key = sourceKey(r.provider, r.externalId, r.doi) ?? `unidentified:${byKey.size}`;
     const existing = byKey.get(key);
-    if (!existing || r.relevance > existing.relevance) byKey.set(key, r);
+    if (!existing) { byKey.set(key, r); continue; }
+    const best = r.relevance > existing.relevance ? r : existing;
+    byKey.set(key, {
+      ...best,
+      provenance: mergeProvenance(existing.provenance, r.provenance),
+      openAccess: best.openAccess ?? existing.openAccess ?? r.openAccess,
+    });
   }
   return [...byKey.values()];
 }
 
-function normalizeTitleForDedup(t: string): string {
-  return t
-    .toLowerCase()
-    .replace(/[^a-z0-9\s]/g, "")
-    .replace(/\s+/g, " ")
-    .trim();
+function observe(record: Normalized): Normalized {
+  const retrievedAt = Date.now();
+  return {
+    ...record,
+    openAccess: record.openAccess ? { ...record.openAccess, provider: record.provider, retrievedAt } : undefined,
+    doi: validDoi(record.doi),
+    url: safeWebUrl(record.url),
+    provenance: [{
+      provider: record.provider,
+      externalId: record.externalId.slice(0, 2048),
+      retrievedAt,
+      title: record.title.slice(0, 2000),
+      authors: record.authors.slice(0, 100).map(a => a.slice(0, 300)),
+      year: record.year,
+      doi: record.doi?.slice(0, 2048),
+      journal: record.journal?.slice(0, 2000),
+      abstract: record.abstract?.slice(0, 8000),
+    }],
+  };
 }
 
-/**
- * DOI syntax: 10.xxxx/yyy — anything after the prefix is opaque.
- * Strip common URL wrappers so users can paste raw or full DOI URLs.
- */
-function normalizeDoi(input: string): string {
-  return input
-    .trim()
-    .replace(/^https?:\/\/(dx\.)?doi\.org\//i, "")
-    .replace(/^doi:/i, "");
+function openAlexLocation(location?: {
+  is_oa?: boolean; landing_page_url?: string | null; pdf_url?: string | null;
+  license?: string | null; version?: string | null;
+} | null): OpenAccess | undefined {
+  if (!location?.is_oa) return undefined;
+  const url = safeWebUrl(location.pdf_url) ?? safeWebUrl(location.landing_page_url);
+  return url ? { url, license: location.license?.slice(0, 200) || undefined,
+    version: location.version?.slice(0, 200) || undefined } : undefined;
 }
 
 function isValidDoi(doi: string): boolean {
-  return /^10\.[0-9]{4,9}\/[-._;()/:A-Z0-9]+$/i.test(doi);
+  return validDoi(doi) !== undefined;
 }
-

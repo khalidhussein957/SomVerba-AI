@@ -171,3 +171,21 @@ export function parseReviewJson(raw: string): {
     dimensions,
   };
 }
+
+export function parseProposalJson(raw: string): {
+  objectives: string[]; questions: string[]; methodology: string; assumptions: string[]; nextSteps: string[];
+} {
+  const value: unknown = JSON.parse(stripFences(raw));
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid proposal response");
+  const p = value as Record<string, unknown>;
+  const list = (key: string, min: number) => {
+    const items = p[key];
+    if (!Array.isArray(items) || items.length < min || items.length > 10 ||
+      items.some(x => typeof x !== "string" || !x.trim() || x.length > 1000)) throw new Error(`Invalid proposal ${key}`);
+    return (items as string[]).map(x => x.replace(/\s+/g, " ").trim());
+  };
+  const objectives = list("objectives", 1), questions = list("questions", 1);
+  if (objectives.length !== questions.length) throw new Error("Each objective needs a matching research question");
+  if (typeof p.methodology !== "string" || !p.methodology.trim() || p.methodology.length > 8000) throw new Error("Invalid proposal methodology");
+  return { objectives, questions, methodology: p.methodology.trim(), assumptions: list("assumptions", 0), nextSteps: list("nextSteps", 1) };
+}

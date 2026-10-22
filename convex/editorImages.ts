@@ -126,11 +126,11 @@ export const saveEditorImage = action({
     size: v.number(),
   },
   returns: v.object({ url: v.string() }),
-  handler: async (ctx, { documentId, storageId, contentType, size }) => {
+  handler: async (ctx, { documentId, storageId, contentType }) => {
     // Auth + doc-editor + blob-ownership gate BEFORE any of the
     // delete-on-reject paths below, so a caller can't delete someone
     // else's blob by passing its storageId.
-    await ctx.runMutation(internal.editorImages.assertCanAttachUpload, {
+    const size: number = await ctx.runMutation(internal.editorImages.assertCanAttachUpload, {
       documentId,
       storageId,
     });
@@ -189,13 +189,15 @@ export const saveEditorImage = action({
 
 export const assertCanAttachUpload = internalMutation({
   args: { documentId: v.id("documents"), storageId: v.id("_storage") },
-  returns: v.null(),
+  returns: v.number(),
   handler: async (ctx, { documentId, storageId }) => {
     await loadDocumentWithRole(ctx, documentId, "editor");
     if (await isStorageReferenced(ctx, storageId)) {
       throw new ConvexError("This upload is already registered.");
     }
-    return null;
+    const meta = await ctx.db.system.get(storageId);
+    if (meta === null) throw new ConvexError("Uploaded image is missing from storage.");
+    return meta.size;
   },
 });
 

@@ -1,3 +1,5 @@
+import { proposalDraftValue, savedProposalDraft, validateProposalDraft } from "./proposalDraft";
+import { assertNoEvidenceGaps, defenceValidator, defenceChapters, chaptersFor, invalidateChapters, validateResearchData, resultsStart } from "./defenceWorkflow";
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { ConvexError, v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
@@ -48,6 +50,8 @@ const status = v.union(
 );
 
 const projectShape = v.object({
+  proposalDraft: v.optional(savedProposalDraft),
+  defence: v.optional(defenceValidator),
   _id: v.id("academicProjects"),
   _creationTime: v.number(),
   workspaceId: v.id("workspaces"),
@@ -140,6 +144,8 @@ export const get = query({
 
 function reshape(project: Doc<"academicProjects">) {
   return {
+    proposalDraft: project.proposalDraft,
+    defence: project.defence,
     _id: project._id,
     _creationTime: project._creationTime,
     workspaceId: project.workspaceId,
@@ -181,12 +187,14 @@ function reshape(project: Doc<"academicProjects">) {
  */
 export const create = mutation({
   args: {
+    defence: v.optional(v.object({ chapters: v.union(v.literal(5), v.literal(7)), rules: v.string() })),
     workspaceId: v.id("workspaces"),
     title: v.string(),
   },
   returns: v.id("academicProjects"),
-  handler: async (ctx, { workspaceId, title }) => {
+  handler: async (ctx, { workspaceId, title, defence }) => {
     const { userId } = await requireWorkspaceRole(ctx, workspaceId, "editor");
+    if (defence && (!title.trim() || !defence.rules.trim() || defence.rules.length > 16000 || title.length > 500)) throw new ConvexError("Provide a title and university rules (up to 16,000 characters)");
     // The companion document counts against the plan's document cap.
     await requireDocumentQuota(ctx, userId);
     const trimmed = title.trim() || "Untitled project";
@@ -205,6 +213,10 @@ export const create = mutation({
     });
     const now = Date.now();
     const projectId = await ctx.db.insert("academicProjects", {
+      defence: defence ? { chapters: defence.chapters, studyType: "empirical", planConfirmed: false, revision: 0 } : undefined,
+      universityGuidelines: defence?.rules.trim(),
+      documentType: defence ? "Defence book" : undefined,
+      role: defence ? "Student" : undefined,
       workspaceId,
       userId,
       documentId,
@@ -212,6 +224,12 @@ export const create = mutation({
       status: "draft",
       updatedAt: now,
     });
+    if (defence) {
+      for (const [order, chapter] of defenceChapters(defence.chapters).entries()) {
+        await ctx.db.insert("outlineSections", { projectId, workspaceId, order,
+          title: chapter, status: "outline", updatedAt: now });
+      }
+    }
     await ctx.db.patch(documentId, { projectId });
     return projectId;
   },
@@ -254,6 +272,10 @@ export const update = mutation({
   returns: v.null(),
   handler: async (ctx, { projectId, patch }) => {
     const { project } = await requireProjectAccess(ctx, projectId, "editor");
+    if (project.defence) {
+      if (patch.status === "complete") throw new ConvexError("Complete the chapter approvals before preparing the book");
+      await invalidateChapters(ctx, project);
+    }
     // Build the DB patch, resolving null / "" → undefined.
     const dbPatch: Record<string, unknown> = { updatedAt: Date.now() };
     for (const [key, raw] of Object.entries(patch)) {
@@ -280,6 +302,7 @@ export const update = mutation({
         updatedAt: Date.now(),
       });
     }
+    if (project.defence) dbPatch.defence = { ...project.defence, planConfirmed: false, data: undefined, revision: project.defence.revision + 1 };
     await ctx.db.patch(project._id, dbPatch);
     return null;
   },
@@ -444,6 +467,8 @@ export const duplicate = mutation({
     void _ignoreUpdated;
     const newProjectId = await ctx.db.insert("academicProjects", {
       ...rest,
+      proposalDraft: undefined,
+      defence: project.defence ? { ...project.defence, data: undefined, planConfirmed: false, revision: 0 } : undefined,
       title: `${title} (copy)`,
       documentId: newDocumentId,
       status: "draft",
@@ -551,5 +576,84 @@ export const progress = query({
       sourceCount: sources.length,
       requiredSourceCount: project.requiredSourceCount,
     };
+  },
+});
+
+
+export const confirmDefencePlan = mutation({
+  args: { projectId: v.id("academicProjects"), expectedRevision: v.number(),
+    studyType: v.union(v.literal("empirical"), v.literal("literature")),
+    objectives: v.array(v.string()), questions: v.array(v.string()), methodology: v.string(),
+    chapterTitles: v.array(v.string()), },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const { project } = await requireProjectAccess(ctx, args.projectId, "editor");
+    if (!project.defence || project.status === "archived") throw new ConvexError("An active defence project is required");
+    if (project.defence.revision !== args.expectedRevision) throw new ConvexError("The book changed. Review the current plan and evidence before confirming again");
+    if (!project.universityGuidelines?.trim()) throw new ConvexError("Add the university rules before confirming the plan");
+    const validList = (list: string[], max: number) => list.length > 0 && list.length <= max && list.every(x => x.trim().length > 0 && x.length <= 1000);
+    if (!validList(args.objectives, 10) || !validList(args.questions, 10) || !args.methodology.trim() || args.methodology.length > 8000 ||
+        args.chapterTitles.length !== project.defence.chapters || !validList(args.chapterTitles, 7)) throw new ConvexError("Provide objectives, questions, methodology, and a title for every chapter");
+    if (args.objectives.length !== args.questions.length || [...args.objectives, ...args.questions].some(x => /[\r\n]/.test(x))) {
+      throw new ConvexError("Provide one single-line research question for each single-line objective");
+    }
+    const chapters = await chaptersFor(ctx, project);
+    await invalidateChapters(ctx, project);
+    for (const chapter of chapters) await ctx.db.patch(chapter._id, { title: args.chapterTitles[chapter.order].trim() });
+    await ctx.db.patch(project._id, {
+      researchObjectives: args.objectives.map(x => x.trim()), researchQuestions: args.questions.map(x => x.trim()),
+      methodology: args.methodology.trim(), requiredSections: args.chapterTitles.map(x => x.trim()),
+      defence: { ...project.defence, studyType: args.studyType, planConfirmed: true,
+        data: undefined,
+        revision: project.defence.revision + 1 }, updatedAt: Date.now(),
+    });
+    return null;
+  },
+});
+
+export const recordDefenceData = mutation({
+  args: { projectId: v.id("academicProjects"), sourceId: v.id("researchSources"), analysis: v.string(), attested: v.boolean(), expectedRevision: v.number() },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const { project, userId } = await requireProjectAccess(ctx, args.projectId, "editor");
+    if (!project.defence?.planConfirmed || project.status === "archived") throw new ConvexError("Confirm the research plan first");
+    if (project.defence.revision !== args.expectedRevision) throw new ConvexError("The book changed. Review the current plan and evidence before confirming again");
+    if (!args.attested || !args.analysis.trim() || args.analysis.length > 12000) throw new ConvexError("Confirm the evidence is genuine and provide analysis notes (up to 12,000 characters)");
+    const defence = { ...project.defence, revision: project.defence.revision + 1,
+      data: { sourceId: args.sourceId, analysis: args.analysis.trim(), confirmedBy: userId, confirmedAt: Date.now() } };
+    await validateResearchData(ctx, { ...project, defence });
+    await invalidateChapters(ctx, project, resultsStart(defence.chapters));
+    await ctx.db.patch(project._id, { defence });
+    return null;
+  },
+});
+
+export const prepareDefenceBook = mutation({
+  args: { projectId: v.id("academicProjects") }, returns: v.string(),
+  handler: async (ctx, { projectId }) => {
+    const { project } = await requireProjectAccess(ctx, projectId, "editor");
+    if (!project.defence?.planConfirmed || project.status === "archived") throw new ConvexError("Confirm an active research plan first");
+    await validateResearchData(ctx, project);
+    const chapters = await chaptersFor(ctx, project);
+    if (chapters.some(s => s.approvedAt === undefined || !s.generatedText?.trim())) throw new ConvexError("Review and approve every chapter before preparing the book");
+    for (const chapter of chapters) assertNoEvidenceGaps(chapter.generatedText!);
+    await ctx.db.patch(projectId, { status: "complete", updatedAt: Date.now() });
+    return [project.title, ...chapters.map(s => `Chapter ${s.order + 1}: ${s.title}\n\n${s.generatedText}`)].join("\n\n");
+  },
+});
+
+/** Saving work in progress never confirms a plan or changes chapter approvals. */
+export const saveProposalDraft = mutation({
+  args: { projectId: v.id("academicProjects"), expectedVersion: v.number(), value: proposalDraftValue },
+  returns: v.number(),
+  handler: async (ctx, { projectId, expectedVersion, value }) => {
+    const { project } = await requireProjectAccess(ctx, projectId, "editor");
+    if (!project.defence || project.status === "archived") throw new ConvexError("An active defence project is required");
+    if ((project.proposalDraft?.version ?? 0) !== expectedVersion) throw new ConvexError("Another session saved this proposal draft. Your local edits are preserved; review the saved draft before replacing it");
+    validateProposalDraft(value);
+    if (value.chapterTitles.length !== project.defence.chapters) throw new ConvexError("Include every chapter title");
+    const version = expectedVersion + 1;
+    await ctx.db.patch(projectId, { proposalDraft: { version, value } });
+    return version;
   },
 });

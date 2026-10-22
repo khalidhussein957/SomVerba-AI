@@ -9,6 +9,7 @@ import {
   type CitationRecord,
 } from "./citationFormatters";
 import { query } from "./_generated/server";
+import { sourceKey } from "./researchMetadata";
 import { rank } from "./ai/tools";
 import {
   requireWorkspaceRole,
@@ -56,7 +57,7 @@ export const renderAll = query({
       .take(500);
     // Only render one row per DOI (a paper split across multiple
     // chunks would otherwise appear once per chunk in the bib).
-    const canonical = dedupeByDoiOrTitle(sources);
+    const canonical = dedupeByIdentifier(sources);
     return canonical.map((s) => renderForRow(s, style));
   },
 });
@@ -96,7 +97,7 @@ export const renderForDocument = query({
         q.eq("workspaceId", doc.workspaceId!),
       )
       .take(500);
-    const canonical = dedupeByDoiOrTitle(sources);
+    const canonical = dedupeByIdentifier(sources);
     // Walk the document text once, recording the first-appearance
     // position of each source's citation key + natural marker.
     const text = extractPlainText(doc.contentJson);
@@ -168,7 +169,7 @@ export const suggest = query({
       .withIndex("by_workspace", (q) => q.eq("workspaceId", doc.workspaceId!))
       .take(500);
     return rank(
-      dedupeByDoiOrTitle(sources),
+      dedupeByIdentifier(sources),
       (s) => `${s.title} ${s.authors?.join(", ") ?? ""}\n${s.content}`,
       [...terms].join(" "),
       // One shared word is noise; ask for two once the sentence has two.
@@ -229,7 +230,7 @@ export const audit = query({
           .take(500)
       : [];
     const text = extractPlainText(doc.contentJson);
-    return auditText(text, dedupeByDoiOrTitle(sources));
+    return auditText(text, dedupeByIdentifier(sources));
   },
 });
 
@@ -256,18 +257,14 @@ function renderForRow(source: Doc<"researchSources">, style: CitationStyle) {
   };
 }
 
-function dedupeByDoiOrTitle(
+function dedupeByIdentifier(
   sources: Doc<"researchSources">[],
 ): Doc<"researchSources">[] {
-  // Chunks now live in fileChunks, so researchSources rows are
-  // already canonical (one row per citable source). Deduping here
-  // handles the edge case of the same paper saved twice from
-  // different search providers without a shared DOI.
+  // Only shared stable identifiers justify collapsing references.
+  // Same-title editions and unidentified sources remain independently citable.
   const byKey = new Map<string, Doc<"researchSources">>();
   for (const s of sources) {
-    const key = s.doi
-      ? `doi:${s.doi.toLowerCase()}`
-      : `title:${(s.title ?? "").toLowerCase()}`;
+    const key = sourceKey(s.origin, s.externalId, s.doi) ?? `source:${s._id}`;
     if (!byKey.has(key)) byKey.set(key, s);
   }
   return [...byKey.values()];

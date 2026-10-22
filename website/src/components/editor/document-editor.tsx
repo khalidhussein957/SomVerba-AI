@@ -36,6 +36,7 @@ import { useDebouncedCallback } from "@/lib/debounce";
 import { useNow } from "@/hooks/use-now";
 import { useStreamingRewrite } from "@/lib/use-streaming-rewrite";
 import { convertDocx } from "@/lib/import-docx";
+import { restoreEditorContent } from "@/lib/restore-editor-content";
 import { useUIStore } from "@/stores/ui";
 import { CompactToolbar } from "./compact-toolbar";
 import { MarginNotes } from "./margin-notes";
@@ -1401,7 +1402,7 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
 
   const confirmRestore = async () => {
     const versionId = pendingRestoreId;
-    if (!versionId) return;
+    if (!versionId || !editor || !sync.extension) return;
     setPendingRestoreId(null);
     setRestoringVersionId(versionId);
     try {
@@ -1420,19 +1421,9 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
       // version explicitly guarantees we're rendering exactly what
       // the user restored to.
       const version = await fetchVersion({ versionId });
-      if (version !== null && editor) {
-        setTitle(version.title);
-        try {
-          editor.commands.setContent(JSON.parse(version.contentJson), {
-            emitUpdate: false,
-          });
-        } catch {
-          editor.commands.setContent(
-            { type: "doc", content: [{ type: "paragraph" }] },
-            { emitUpdate: false },
-          );
-        }
-      }
+      if (version === null) throw new Error("Version is no longer available.");
+      setTitle(version.title);
+      await restoreEditorContent(editor, JSON.parse(version.contentJson));
       // Clear stale state: pending AI rewrite (whose from/to now
       // point at nonsense positions in the restored doc), cached
       // grammar text, and any expanded preview.

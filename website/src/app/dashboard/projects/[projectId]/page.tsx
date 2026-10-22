@@ -25,6 +25,7 @@ import { ConfigTab } from "./_tabs/config";
 import { DocumentsTab } from "./_tabs/documents";
 import { OutlineTab } from "./_tabs/outline";
 import { EvidenceTab } from "./_tabs/evidence";
+import { DefenceGuide } from "./_tabs/defence-guide";
 import { ReviewTab } from "./_tabs/review";
 
 type Tab = "overview" | "documents" | "config" | "outline" | "evidence" | "review";
@@ -130,7 +131,7 @@ export default function ProjectDetailPage({
       </div>
 
       <nav className="flex flex-wrap gap-1 border-b border-border pb-2">
-        {tabs.map((t) => (
+        {tabs.filter(t => !project.defence || !["outline", "review"].includes(t.id)).map((t) => (
           <button
             key={t.id}
             type="button"
@@ -143,13 +144,13 @@ export default function ProjectDetailPage({
             )}
           >
             <t.icon className="size-3.5" />
-            {t.label}
+            {project.defence && t.id === "overview" ? "Defence guide" : t.label}
           </button>
         ))}
       </nav>
 
       {tab === "overview" && (
-        <OverviewPanel project={project} progress={progress} />
+        project.defence ? <DefenceGuide projectId={projectId} /> : <OverviewPanel project={project} progress={progress} />
       )}
       {tab === "documents" && (
         <DocumentsTab projectId={projectId} mainDocumentId={project.documentId} />

@@ -199,7 +199,7 @@ describe("researchSources.saveSearchResult", () => {
     ).rejects.toThrow(/editor role/);
   });
 
-  test("dedupe by DOI keeps one row; refreshes content when new is longer", async () => {
+  test("dedupe by DOI keeps one row and preserves saved content", async () => {
     const t = setupTest();
     const alice = await t.run(async (ctx) =>
       ctx.db.insert("users", { email: "alice-dedupe@example.com" }),
@@ -234,9 +234,7 @@ describe("researchSources.saveSearchResult", () => {
       { workspaceId: wsId },
     );
     expect(rows).toHaveLength(1);
-    expect(rows[0].content).toBe(
-      "much longer abstract with more detail",
-    );
+    expect(rows[0].content).toBe("short");
   });
 });
 

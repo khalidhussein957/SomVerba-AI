@@ -366,13 +366,15 @@ export const cleanupDerivedRows = internalMutation({
  */
 export const markProcessing = internalMutation({
   args: { fileId: v.id("files") },
-  returns: v.null(),
+  returns: v.boolean(),
   handler: async (ctx, { fileId }) => {
+    const file = await ctx.db.get(fileId);
+    if (file === null || file.processingStatus !== "pending") return false;
     await ctx.db.patch(fileId, {
       processingStatus: "processing",
       updatedAt: Date.now(),
     });
-    return null;
+    return true;
   },
 });
 
@@ -384,6 +386,7 @@ export const markProcessed = internalMutation({
   },
   returns: v.null(),
   handler: async (ctx, { fileId, extractedChars, sourceCount }) => {
+    if ((await ctx.db.get(fileId)) === null) return null;
     await ctx.db.patch(fileId, {
       processingStatus: "done",
       extractedChars,
@@ -399,6 +402,7 @@ export const markFailed = internalMutation({
   args: { fileId: v.id("files"), errorMessage: v.string() },
   returns: v.null(),
   handler: async (ctx, { fileId, errorMessage }) => {
+    if ((await ctx.db.get(fileId)) === null) return null;
     await ctx.db.patch(fileId, {
       processingStatus: "failed",
       errorMessage: errorMessage.slice(0, 500),
@@ -454,12 +458,16 @@ export const insertExtractedSources = internalMutation({
   },
   returns: v.number(),
   handler: async (ctx, args) => {
+    // Deletion may have finished while the action was extracting text.
+    const file = await ctx.db.get(args.fileId);
+    if (file === null || file.processingStatus !== "processing") return 0;
     const now = Date.now();
     // Metadata row: title = filename, content = first-chunk preview
     // so the source list shows a snippet without loading the whole
     // extraction into the workspace list.
     const preview = args.chunks[0]?.slice(0, 500) ?? "";
     const sourceId = await ctx.db.insert("researchSources", {
+      identityVersion: 1,
       workspaceId: args.workspaceId,
       userId: args.userId,
       title: args.title,

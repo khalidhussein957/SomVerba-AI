@@ -1,6 +1,8 @@
 import { ConvexError, v } from "convex/values";
 import { mutation } from "./_generated/server";
 import { requireWorkspaceRole } from "./workspaces";
+import { sourceKey, validDoi } from "./researchMetadata";
+import { findSource, prepareSourceScope } from "./sourceIdentity";
 
 /**
  * RIS + BibTeX import. Accepts a raw text blob and parses it in one
@@ -70,19 +72,7 @@ export const importRefs = mutation({
     const trimmed = Math.max(0, rawEntries.length - MAX_ENTRIES);
     const entries = rawEntries.slice(0, MAX_ENTRIES);
 
-    // DOI dedup — a repeat import shouldn't double the library. We
-    // build a set of already-present DOIs in the workspace ONCE
-    // instead of per-entry so the mutation stays O(existing +
-    // incoming) rather than O(existing * incoming).
-    const existing = await ctx.db
-      .query("researchSources")
-      .withIndex("by_workspace", (q) => q.eq("workspaceId", workspaceId))
-      .collect();
-    const existingDois = new Set(
-      existing
-        .map((r) => (r.doi ?? "").trim().toLowerCase())
-        .filter((d) => d.length > 0),
-    );
+    await prepareSourceScope(ctx, workspaceId);
 
     let inserted = 0;
     let skipped = 0;
@@ -93,8 +83,8 @@ export const importRefs = mutation({
         skipped++;
         continue;
       }
-      const doiKey = entry.doi?.trim().toLowerCase();
-      if (doiKey && existingDois.has(doiKey)) {
+      const doiKey = validDoi(entry.doi);
+      if (doiKey && await findSource(ctx, { workspaceId, doi: doiKey })) {
         duplicates++;
         continue;
       }
@@ -106,7 +96,9 @@ export const importRefs = mutation({
         url: entry.url,
         authors: entry.authors,
         year: entry.year,
-        doi: entry.doi,
+        doi: doiKey,
+        sourceKey: sourceKey("manual", undefined, doiKey),
+        identityVersion: 1,
         journal: entry.journal,
         publisher: entry.publisher,
         volume: entry.volume,
@@ -115,7 +107,6 @@ export const importRefs = mutation({
         origin: "manual",
         updatedAt: now,
       });
-      if (doiKey) existingDois.add(doiKey);
       inserted++;
     }
     return { inserted, skipped, duplicates, trimmed, format };

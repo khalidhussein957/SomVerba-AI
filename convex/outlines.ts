@@ -1,3 +1,4 @@
+import { assertNoEvidenceGaps, approvalFields, assertChapterReady, invalidateChapters } from "./defenceWorkflow";
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { ConvexError, v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
@@ -36,6 +37,7 @@ const sectionStatus = v.union(
 );
 
 const sectionShape = v.object({
+  ...approvalFields,
   _id: v.id("outlineSections"),
   _creationTime: v.number(),
   projectId: v.id("academicProjects"),
@@ -96,6 +98,8 @@ export const get = query({
 
 function reshape(section: Doc<"outlineSections">) {
   return {
+    approvedBy: section.approvedBy,
+    approvedAt: section.approvedAt,
     _id: section._id,
     _creationTime: section._creationTime,
     projectId: section.projectId,
@@ -129,6 +133,7 @@ export const create = mutation({
       args.projectId,
       "editor",
     );
+    if (project.defence) throw new ConvexError("Use the defence guide to manage this fixed chapter structure");
     if (args.parentId !== undefined) {
       const parent = await ctx.db.get(args.parentId);
       if (parent === null || parent.projectId !== args.projectId) {
@@ -152,6 +157,7 @@ export const create = mutation({
 
 export const update = mutation({
   args: {
+    expectedRevision: v.optional(v.number()),
     sectionId: v.id("outlineSections"),
     patch: v.object({
       title: v.optional(v.string()),
@@ -162,10 +168,17 @@ export const update = mutation({
     }),
   },
   returns: v.null(),
-  handler: async (ctx, { sectionId, patch }) => {
+  handler: async (ctx, { sectionId, patch, expectedRevision }) => {
     const section = await ctx.db.get(sectionId);
     if (section === null) throw new ConvexError("Section not found");
-    await requireProjectAccess(ctx, section.projectId, "editor");
+    const { project } = await requireProjectAccess(ctx, section.projectId, "editor");
+    if (project.defence) {
+      if (project.defence.revision !== expectedRevision) throw new ConvexError("The book changed. Reload the latest chapter before saving");
+      if (patch.status === "reviewed" || patch.title !== undefined) throw new ConvexError("Use the defence guide to change chapter titles or approve chapters");
+      await assertChapterReady(ctx, project, section);
+      if ((patch.generatedText?.length ?? 0) > 100000) throw new ConvexError("Chapter text is too long");
+      await invalidateChapters(ctx, project, section.order);
+    }
     const dbPatch: Record<string, unknown> = { updatedAt: Date.now() };
     for (const [key, raw] of Object.entries(patch)) {
       if (raw === undefined) continue;
@@ -189,7 +202,8 @@ export const remove = mutation({
   handler: async (ctx, { sectionId }) => {
     const section = await ctx.db.get(sectionId);
     if (section === null) throw new ConvexError("Section not found");
-    await requireProjectAccess(ctx, section.projectId, "editor");
+    const { project } = await requireProjectAccess(ctx, section.projectId, "editor");
+    if (project.defence) throw new ConvexError("Defence chapters cannot be removed");
     // Cascade: children of this section become orphans if we don't
     // handle them. Simplest: reparent children to this section's
     // parent (promoting them one level).
@@ -227,7 +241,8 @@ export const reorder = mutation({
   },
   returns: v.null(),
   handler: async (ctx, { projectId, parentId, orderedIds }) => {
-    await requireProjectAccess(ctx, projectId, "editor");
+    const { project } = await requireProjectAccess(ctx, projectId, "editor");
+    if (project.defence) throw new ConvexError("Defence chapters have a fixed order");
     // Fetch and verify each section belongs to this project + parent.
     for (let i = 0; i < orderedIds.length; i++) {
       const section = await ctx.db.get(orderedIds[i]);
@@ -267,6 +282,7 @@ export const replaceAll = internalMutation({
   handler: async (ctx, { projectId, userId, sections }) => {
     const project = await ctx.db.get(projectId);
     if (project === null) throw new ConvexError("Project not found");
+    if (project.defence) throw new ConvexError("Use the defence guide instead of replacing its chapters");
     // Defense-in-depth: verify the invoking user still has editor
     // access even though the caller (AI action) already checked.
     await requireWorkspaceRoleFor(ctx, project.workspaceId, userId, "editor");
@@ -322,3 +338,22 @@ async function nextOrder(
     .first();
   return last === null ? 0 : last.order + 1;
 }
+
+
+export const approveChapter = mutation({
+  args: { sectionId: v.id("outlineSections"), expectedRevision: v.number(), confirmed: v.boolean() },
+  returns: v.null(),
+  handler: async (ctx, { sectionId, expectedRevision, confirmed }) => {
+    const section = await ctx.db.get(sectionId);
+    if (!section) throw new ConvexError("Chapter not found");
+    const { project, userId } = await requireProjectAccess(ctx, section.projectId, "editor");
+    if (!project.defence || !confirmed) throw new ConvexError("Confirm that you reviewed this chapter");
+    if (project.defence.revision !== expectedRevision) throw new ConvexError("The book changed. Review the latest draft before approving");
+    await assertChapterReady(ctx, project, section);
+    if (!section.generatedText?.trim()) throw new ConvexError("Write the chapter before approving it");
+    assertNoEvidenceGaps(section.generatedText);
+    await ctx.db.patch(sectionId, { approvedBy: userId, approvedAt: Date.now(), status: "reviewed" });
+    await ctx.db.patch(project._id, { defence: { ...project.defence, revision: expectedRevision + 1 }, updatedAt: Date.now() });
+    return null;
+  },
+});
