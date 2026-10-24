@@ -100,6 +100,7 @@ export const chatStream = httpAction(async (ctx, request) => {
       }),
     async (text, usage) => {
       await ctx.runMutation(internal.chat.appendAssistantMessage, {
+        requestId: run.requestId,
         conversationId,
         userId,
         content: text,

@@ -25,3 +25,7 @@ export type Project = { id: string; title: string; rules: string; chapters: 5 | 
 export type StepBatch = z.infer<typeof stepsInput>;
 export type DocumentSnapshot = { version: number; content: Record<string, unknown> };
 export type DocumentChanges = { version: number; steps: Record<string, unknown>[]; clientIds: string[] };
+export type DefenceState = { revision: number; confirmed_plan: ProposalDraftValue | null;
+  evidence: { reportId: string; analysis: string } | null; completed: boolean;
+  chapters: { position: number; title: string; content: string; approved_at: string | null; approved_by: string | null }[];
+  reports: { id: string; name: string; sha256: string; created_at: string }[] };

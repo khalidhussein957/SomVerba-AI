@@ -382,7 +382,7 @@ export function streamAiRun(
       // fails (reserve -> consume); before that, a failure refunds.
       let delivered = false;
       const pushChunk = (chunk: string) => {
-        push({ chunk });
+        push({ chunk, requestId: run.requestId });
         delivered = true;
       };
       let completed = false;

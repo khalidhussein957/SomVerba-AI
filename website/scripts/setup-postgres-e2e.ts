@@ -1,6 +1,7 @@
+import { migrateSchema } from "../src/server/postgres/schema";
 import { Pool } from "pg";
 import { getMigrations } from "better-auth/db/migration";
-import { readFile } from "node:fs/promises";
+
 import { createPostgresAuth } from "../src/server/postgres/auth";
 export default async function setup() {
   // Fixed disposable local target; never use application environment credentials.
@@ -10,7 +11,7 @@ export default async function setup() {
     sendOtp: async value => { codes.set(value.email, value.otp); } });
   try {
     await (await getMigrations(auth.options)).runMigrations();
-    await db.query(await readFile(new URL("../postgres/001-initial.sql", import.meta.url), "utf8"));
+    await migrateSchema(db);
     for (let index = 0; index < 3; index++) {
       const email = `postgres-e2e-${index}@example.test`;
       const existing = (await db.query("SELECT id FROM sv_auth_user WHERE email=$1", [email])).rows[0];

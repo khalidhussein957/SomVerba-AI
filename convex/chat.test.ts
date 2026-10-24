@@ -21,6 +21,24 @@ function setupTest() {
 }
 
 describe("chat conversations", () => {
+  test("stream request IDs round trip without merging identical or legacy replies", async () => {
+    const t = setupTest();
+    const userId = await t.run(ctx => ctx.db.insert("users", { email: "request-ids@example.test" }));
+    const user = t.withIdentity({ subject: userId, issuer: "test" });
+    const conversationId = await user.mutation(api.chat.createConversation, {});
+    for (const requestId of [undefined, "first-run", "second-run"]) {
+      await t.mutation(internal.chat.appendAssistantMessage, {
+        conversationId, userId, content: "Same answer", model: "test", inputTokens: 1, outputTokens: 1,
+        ...(requestId ? { requestId } : {}),
+      });
+    }
+    const { page } = await user.query(api.chat.listMessages, { conversationId, paginationOpts: firstPage });
+    expect(page).toHaveLength(3);
+    expect(new Set(page.map(message => message._id)).size).toBe(3);
+    expect(page.map(message => message.requestId)).toEqual(expect.arrayContaining([undefined, "first-run", "second-run"]));
+    expect(page.every(message => message.content === "Same answer")).toBe(true);
+  });
+
   test("create + list + rename + delete", async () => {
     const t = setupTest();
     const alice = await t.run(async (ctx) =>

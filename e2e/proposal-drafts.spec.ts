@@ -1,5 +1,5 @@
 import { controlOfflineNetwork } from "./network";
-import { signInOrUp, convexAs } from "./auth";
+import { signUp, signInOrUp, convexAs } from "./auth";
 
 import { expect, test, type Page } from "@playwright/test";
 import { ConvexHttpClient } from "convex/browser";
@@ -11,13 +11,7 @@ const methodField = (page: Page) => page.getByRole("textbox", { name: /^Methodol
 const status = (page: Page) => page.getByRole("status").filter({ hasText: /Draft|draft/ });
 
 async function createBook(page: Page, chapters: 5 | 7 = 5) {
-  await page.goto("/auth/sign-up");
-  await page.getByLabel("Full name").fill("Proposal Browser Tester");
-  await page.getByLabel("Email address").fill(`proposal-${crypto.randomUUID()}@example.test`);
-  await page.getByRole("textbox", { name: "Phone number" }).fill(String(Math.floor(1e8 + Math.random() * 9e8)));
-  await page.getByLabel("Password", { exact: true }).fill("E2e-Password-1!");
-  await page.getByRole("button", { name: "Create account" }).click();
-  await page.waitForURL(/\/dashboard/);
+  await signUp(page, `proposal-${crypto.randomUUID()}@example.test`, "Proposal Browser Tester");
   await page.goto("/dashboard/projects");
   await page.getByLabel("University rules and supervisor requirements").fill("Use the selected chapter structure. Review objectives, questions and methodology before confirming.");
   await page.getByRole("combobox", { name: /^Chapter structure/ }).selectOption(String(chapters));
@@ -41,6 +35,38 @@ async function pauseDebounce(page: Page) {
   await page.clock.install({ time });
   await page.clock.pauseAt(time + 1000);
 }
+
+test("proposal signup retries transient auth timeouts without losing the form", async ({ page }) => {
+  let failures = 0;
+  await page.route("**/api/auth", route => {
+    const body = route.request().postDataJSON();
+    if (body.args?.params?.flow === "signUp" && failures < 2) {
+      failures++;
+      return route.fulfill({ status: 400, contentType: "application/json", body: JSON.stringify({ error: "Function execution timed out (maximum duration: 1s)" }) });
+    }
+    return route.continue();
+  });
+  const book = await createBook(page);
+  expect(failures).toBe(2);
+  expect(await book.saved()).toBeTruthy();
+  await expect(contextField(page)).toBeVisible();
+});
+
+test("signup stops after three server failures instead of waiting for navigation", async ({ page }) => {
+  let attempts = 0;
+  await page.route("**/api/auth", route => {
+    const body = route.request().postDataJSON();
+    if (body.args?.params?.flow === "signUp") {
+      attempts++;
+      return route.fulfill({ status: 400, contentType: "application/json", body: JSON.stringify({ error: "Function execution timed out (maximum duration: 1s)" }) });
+    }
+    return route.continue();
+  });
+  await expect(signUp(page, `failed-signup-${crypto.randomUUID()}@example.test`)).rejects.toThrow();
+  expect(attempts).toBe(3);
+  await expect(page).toHaveURL(/\/auth\/sign-up/);
+  await expect(page.getByRole("button", { name: "Create account" })).toBeEnabled();
+});
 
 for (const chapters of [5, 7] as const) {
   test(`${chapters}-chapter draft recovers unsent edits on refresh, then resumes the server copy`, async ({ page, browser }) => {
@@ -307,6 +333,9 @@ test("generated suggestions and every edited plan field survive server-only resu
 });
 
 test("opening another recovery copy preserves current work and honors cancellation", async ({ page, context }) => {
+  // Two complete forms, three confirmation dialogs and two reloads can exceed
+  // 90s on mobile WebKit. Keep individual assertion timeouts unchanged.
+  test.setTimeout(120_000);
   const book = await createBook(page);
   await contextField(page).fill("Saved baseline");
   await expect(status(page)).toHaveText("Draft saved to project.");

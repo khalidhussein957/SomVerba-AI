@@ -983,6 +983,7 @@ export default defineSchema({
     .index("by_user_and_updated", ["userId", "updatedAt"]),
 
   chatMessages: defineTable({
+    requestId: v.optional(v.string()),
     conversationId: v.id("conversations"),
     userId: v.id("users"), // author (user's own userId for role=user; owner for role=assistant)
     role: v.union(v.literal("user"), v.literal("assistant")),

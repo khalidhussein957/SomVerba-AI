@@ -32,8 +32,8 @@ export default function AiAssistantPage() {
   const conversations = listStatus === "LoadingFirstPage" ? undefined : results;
   const create = useMutation(api.chat.createConversation);
   const del = useMutation(api.chat.deleteConversation);
-  const streamingChat = useStreamingChat();
   const [activeId, setActiveId] = useState<Id<"conversations"> | null>(null);
+  const streamingChat = useStreamingChat(activeId);
   const pending = streamingChat.status.kind === "streaming";
 
   const onNew = async () => {
@@ -155,6 +155,7 @@ export default function AiAssistantPage() {
                 return result.sent === true;
               }}
               pending={pending}
+              streamingRequestId={streamingChat.requestId}
               activity={
                 (streamingChat.tool && TOOL_ACTIVITY[streamingChat.tool]) ||
                 "Thinking"
@@ -202,6 +203,7 @@ function ChatPane({
   onSend,
   pending,
   streamingPartial,
+  streamingRequestId,
   activity,
 }: {
   conversationId: Id<"conversations">;
@@ -209,6 +211,7 @@ function ChatPane({
   onSend: (userMessage: string) => Promise<boolean>;
   pending: boolean;
   streamingPartial: string | null;
+  streamingRequestId?: string;
   activity: string;
 }) {
   // Newest first from the server; reversed so the thread reads top-down.
@@ -243,7 +246,7 @@ function ChatPane({
 
   return (
     <>
-      <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto p-5">
+      <div ref={scrollRef} data-streaming-request-id={streamingRequestId} className="min-h-0 flex-1 overflow-y-auto p-5">
         {messages === undefined ? (
           <div className="flex items-center gap-2 text-sm text-muted-foreground">
             <Loader2 className="size-4 animate-spin" /> Loading…
@@ -297,7 +300,7 @@ function ChatPane({
                 </div>
               </li>
             ))}
-            {pending && (
+            {pending && !messages.some(m => m.role === "assistant" && m.requestId !== undefined && m.requestId === streamingRequestId) && (
               <li className="flex gap-3">
                 <div className="grid size-8 shrink-0 place-items-center rounded-full bg-accent text-accent-foreground">
                   <Bot className="size-4" />

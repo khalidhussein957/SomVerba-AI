@@ -14,7 +14,7 @@ const project = (row: Row): Project => ({ id: row.id, title: row.title, rules: r
   chapters: row.chapters, revision: row.revision, archived: row.archived, role: row.role,
   draft: row.draft ? { version: row.draft_version, value: row.draft } : null });
 
-async function access(db: Pool | PoolClient, userId: string, id: string, write = false) {
+export async function access(db: Pool | PoolClient, userId: string, id: string, write = false) {
   const { rows } = await db.query<Row>(`SELECT p.*, m.role FROM sv_projects p
     JOIN sv_memberships m ON m.workspace_id = p.workspace_id AND m.user_id = $2
     WHERE p.id = $1 ${write ? "FOR UPDATE OF p FOR SHARE OF m" : ""}`, [id, userId]);

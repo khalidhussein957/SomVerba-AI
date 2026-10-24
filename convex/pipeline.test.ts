@@ -796,6 +796,7 @@ describe("streamAiRun stops the provider stream", () => {
     });
     const { run, fail } = fakeRun();
     const text = await streamAiRun(run, () => handle).text();
+    expect(text).toContain('"chunk":"Hi","requestId":"req"');
     expect(text).toContain('"error"');
     expect(ret).toHaveBeenCalled();
     expect(fail).toHaveBeenCalledTimes(1);

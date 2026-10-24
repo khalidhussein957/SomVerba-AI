@@ -7,7 +7,8 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "db:migrate": "bun --env-file=.env.local scripts/migrate-postgres.ts"
+    "db:migrate": "bun --env-file=.env.local scripts/migrate-postgres.ts",
+    "db:import-convex": "bun --env-file=.env.local scripts/import-convex-snapshot.ts"
   },
   "dependencies": {
     "@auth/core": "^0.41.1",

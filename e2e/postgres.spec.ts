@@ -31,6 +31,63 @@ test("authentication rejects unauthenticated API reads and sign-out clears acces
   await expect(page.getByLabel("Password", { exact: true })).toBeVisible();
   expect((await page.request.get("/api/postgres/projects")).status()).toBe(401);
 });
+for (const chapters of [5, 7]) test(`${chapters}-chapter PostgreSQL book preserves approved work and exports after real evidence`, async ({ page }) => {
+  test.setTimeout(180000);
+  await create(page, chapters);
+  await page.getByLabel("Objective 1", { exact: true }).fill("Understand student preparation");
+  await page.getByLabel("Question 1", { exact: true }).fill("How do students prepare?");
+  await page.getByLabel("Methodology", { exact: true }).fill("Analyse genuine student interview reports");
+  await expect(page.getByTestId("draft-status")).toHaveText("Draft saved to project.");
+  await page.getByLabel("I reviewed the current plan content", { exact: true }).check();
+  await page.getByRole("button", { name: "Confirm saved research plan", exact: true }).click();
+  await expect(page.getByRole("textbox", { name: "Chapter 1 text", exact: true })).toBeVisible();
+  await expect(page.getByLabel("I reviewed the current plan content", { exact: true })).not.toBeChecked();
+  await page.getByLabel("Research report", { exact: true }).setInputFiles({ name: "interview-report.txt", mimeType: "text/plain", buffer: Buffer.from("Anonymised interview themes: students requested chapter feedback.") });
+  await expect(page.getByRole("option", { name: "interview-report.txt" })).toHaveCount(1);
+  await page.getByRole("combobox", { name: "Evidence report", exact: true }).selectOption({ label: "interview-report.txt" });
+  await page.getByRole("textbox", { name: "Analysis notes", exact: true }).fill("The interviews show a need for feedback before progressing.");
+  await page.getByLabel("I confirm this evidence is genuine and accurately described", { exact: true }).check();
+  await page.getByRole("button", { name: "Record research evidence", exact: true }).click();
+  const projectId = new URL(page.url()).searchParams.get("project")!;
+  await expect.poll(async () => (await (await page.request.get(`/api/postgres/projects/${projectId}/defence`)).json()).evidence?.analysis).toContain("interviews");
+  await expect(page.getByLabel("I confirm this evidence is genuine and accurately described", { exact: true })).not.toBeChecked();
+  for (let position = 1; position <= chapters; position++) {
+    await page.getByRole("textbox", { name: `Chapter ${position} text`, exact: true }).fill(`Reviewed content for chapter ${position}.`);
+    await page.getByRole("button", { name: `Save chapter ${position}`, exact: true }).click();
+    await expect(page.getByRole("button", { name: `Save chapter ${position}`, exact: true })).toBeDisabled();
+    await expect.poll(async () => (await (await page.request.get(`/api/postgres/projects/${projectId}/defence`)).json()).chapters[position - 1].content).toContain(`chapter ${position}`);
+    await page.getByLabel(`I reviewed saved chapter ${position}`, { exact: true }).check();
+    await page.getByRole("button", { name: `Approve chapter ${position}`, exact: true }).click();
+    await expect.poll(async () => (await (await page.request.get(`/api/postgres/projects/${projectId}/defence`)).json()).chapters[position - 1].approved_at).toBeTruthy();
+    await expect(page.getByRole("button", { name: `Save chapter ${position}`, exact: true })).toBeDisabled();
+  }
+  await page.reload();
+  await expect(page.getByRole("textbox", { name: `Chapter ${chapters} text`, exact: true })).toHaveValue(`Reviewed content for chapter ${chapters}.`);
+  await expect(page.getByRole("textbox", { name: "Analysis notes", exact: true })).toHaveValue("The interviews show a need for feedback before progressing.");
+  await expect(page.getByRole("combobox", { name: "Evidence report", exact: true }).locator("option:checked")).toHaveText("interview-report.txt");
+  await expect(page.getByLabel("Recorded research evidence")).toContainText("The interviews show a need for feedback before progressing.");
+  await expect(page.getByLabel("I confirm this evidence is genuine and accurately described", { exact: true })).not.toBeChecked();
+  // Polling must not replace an analysis the student is still editing.
+  await page.getByRole("textbox", { name: "Analysis notes", exact: true }).fill("An unfinished analysis edit");
+  await page.waitForResponse(r => r.url().endsWith(`/projects/${projectId}/defence`) && r.request().method() === "GET");
+  await expect(page.getByRole("textbox", { name: "Analysis notes", exact: true })).toHaveValue("An unfinished analysis edit");
+  await expect(page.getByLabel("Recorded research evidence")).toContainText("The interviews show a need for feedback before progressing.");
+  const project = await (await page.request.get(`/api/postgres/projects/${projectId}`)).json();
+  const state = await (await page.request.get(`/api/postgres/projects/${projectId}/defence`)).json();
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Prepare and download approved book", exact: true }).click();
+  const file = await download;
+  expect(file.suggestedFilename()).toBe("defence-book.txt");
+  const stream = await file.createReadStream();
+  const chunks: Buffer[] = [];
+  for await (const chunk of stream!) chunks.push(Buffer.from(chunk));
+  expect(Buffer.concat(chunks).toString("utf8")).toBe([project.title, ...state.chapters.map((chapter: { title: string }, i: number) =>
+    `Chapter ${i + 1}: ${chapter.title}\n\nReviewed content for chapter ${i + 1}.`)].join("\n\n"));
+  await expect(page.getByText("Every chapter is approved. Your book is ready.")).toBeVisible();
+  await page.getByRole("textbox", { name: "Chapter 1 text", exact: true }).fill("An updated introduction.");
+  await page.getByRole("button", { name: "Save chapter 1", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Prepare and download approved book", exact: true })).toBeDisabled();
+});
 for (const chapters of [5, 7]) test(`${chapters}-chapter draft survives refresh and navigation without browser recovery`, async ({ page }) => {
   const url = await create(page, chapters);
   await page.getByLabel("Research context").fill("Persist my student context");
@@ -52,6 +109,179 @@ for (const chapters of [5, 7]) test(`${chapters}-chapter draft survives refresh 
   await page.goto(url);
   await expect(page.getByLabel("Methodology")).toHaveValue("Interviews and grounded coding");
 });
+test("chapter recovery survives navigation, refresh and a failed save without crossing tabs", async ({ page, context }) => {
+  const url = await create(page);
+  await page.getByLabel("Objective 1", { exact: true }).fill("Objective");
+  await page.getByLabel("Question 1", { exact: true }).fill("Question?");
+  await page.getByLabel("Methodology", { exact: true }).fill("Interviews");
+  await expect(page.getByTestId("draft-status")).toHaveText("Draft saved to project.");
+  await page.getByLabel("I reviewed the current plan content", { exact: true }).check();
+  await page.getByRole("button", { name: "Confirm saved research plan", exact: true }).click();
+  const chapter = page.getByRole("textbox", { name: "Chapter 1 text", exact: true });
+  await chapter.fill("Unsaved chapter – résumé");
+  await page.getByRole("button", { name: "All projects", exact: true }).click();
+  await page.goto(url);
+  await expect(chapter).toHaveValue("Unsaved chapter – résumé");
+  page.on("dialog", dialog => dialog.accept());
+  await page.reload();
+  await expect(chapter).toHaveValue("Unsaved chapter – résumé");
+  const other = await context.newPage();
+  await other.goto(url);
+  await expect(other.getByRole("textbox", { name: "Chapter 1 text", exact: true })).toHaveValue("");
+  await other.close();
+  await page.route("**/chapter", route => route.abort());
+  await page.getByRole("button", { name: "Save chapter 1", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Save chapter 1", exact: true })).toBeEnabled();
+  await page.reload();
+  await expect(chapter).toHaveValue("Unsaved chapter – résumé");
+  await page.unroute("**/chapter");
+  await page.getByRole("button", { name: "Save chapter 1", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Save chapter 1", exact: true })).toBeDisabled();
+  await expect.poll(() => page.evaluate(() => Object.keys(sessionStorage).filter(k => k.startsWith("defence-chapter:")))).toEqual([]);
+  await page.reload();
+  await expect(chapter).toHaveValue("Unsaved chapter – résumé");
+  await expect(page.getByRole("button", { name: "Save chapter 1", exact: true })).toBeDisabled();
+
+  // Storage failures must be visible and navigation must allow cancellation.
+  await page.evaluate(() => {
+    const original = Storage.prototype.setItem;
+    Storage.prototype.setItem = function(key, value) {
+      if (key.startsWith("defence-chapter:")) throw new DOMException("Quota exceeded", "QuotaExceededError");
+      original.call(this, key, value);
+    };
+  });
+  await chapter.fill("Keep this quota-blocked edit");
+  await expect(page.getByText("Chapter recovery storage is unavailable. Save or copy your chapter before leaving this page.")).toBeVisible();
+  page.removeAllListeners("dialog");
+  page.once("dialog", dialog => dialog.dismiss());
+  await page.getByRole("button", { name: "All projects", exact: true }).click();
+  await expect(chapter).toHaveValue("Keep this quota-blocked edit");
+  await page.getByRole("button", { name: "Save chapter 1", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Save chapter 1", exact: true })).toBeDisabled();
+});
+
+async function confirmedBook(page: Page) {
+  const url = await create(page);
+  await page.getByLabel("Objective 1", { exact: true }).fill("Objective");
+  await page.getByLabel("Question 1", { exact: true }).fill("Question?");
+  await page.getByLabel("Methodology", { exact: true }).fill("Interviews");
+  await expect(page.getByTestId("draft-status")).toHaveText("Draft saved to project.");
+  await page.getByLabel("I reviewed the current plan content", { exact: true }).check();
+  await page.getByRole("button", { name: "Confirm saved research plan", exact: true }).click();
+  await expect(page.getByRole("textbox", { name: "Chapter 1 text", exact: true })).toBeVisible();
+  const id = new URL(url).searchParams.get("project")!;
+  const title = (await (await page.request.get(`/api/postgres/projects/${id}`)).json()).title as string;
+  await page.getByLabel("Research report", { exact: true }).setInputFiles({ name: "Review.txt", mimeType: "text/plain", buffer: Buffer.from("Genuine observations – résumé\n<script>literal text</script>") });
+  await expect(page.getByRole("option", { name: "Review.txt" })).toHaveCount(1);
+  return { url, id, title };
+}
+
+for (const kind of ["chapter", "evidence"] as const) test(`late ${kind} save cannot delete newer recovery after navigation`, async ({ page }) => {
+  const p = await confirmedBook(page);
+  const field = page.getByRole("textbox", { name: kind === "chapter" ? "Chapter 1 text" : "Analysis notes", exact: true });
+  if (kind === "evidence") await page.getByRole("combobox", { name: "Evidence report", exact: true }).selectOption({ label: "Review.txt" });
+  await field.fill("First version");
+  if (kind === "evidence") await page.getByLabel("I confirm this evidence is genuine and accurately described", { exact: true }).check();
+  let release!: () => void, committed!: () => void;
+  const hold = new Promise<void>(r => { release = r; });
+  const saved = new Promise<void>(r => { committed = r; });
+  await page.route(`**/${kind}`, async route => {
+    const response = await route.fetch(); committed(); await hold; await route.fulfill({ response });
+  });
+  await page.getByRole("button", { name: kind === "chapter" ? "Save chapter 1" : "Record research evidence", exact: true }).click();
+  await saved;
+  await page.getByRole("button", { name: "All projects", exact: true }).click();
+  await page.getByRole("button", { name: p.title, exact: true }).click();
+  await field.fill("Newer unsaved version");
+  const response = page.waitForResponse(r => r.url().endsWith(`/${kind}`) && r.request().method() === "POST");
+  release(); await response;
+  // Wait through invalidation and a subsequent poll before checking old-save cleanup.
+  for (let i = 0; i < 2; i++) await page.waitForResponse(r => r.url().endsWith(`/${p.id}/defence`) && r.request().method() === "GET");
+  expect(await page.evaluate(prefix => Object.entries(sessionStorage).some(([key, value]) => key.startsWith(prefix) && value.includes("Newer unsaved version")), `defence-${kind}:`)).toBe(true);
+  page.on("dialog", d => d.accept());
+  await page.reload();
+  await expect(field).toHaveValue("Newer unsaved version");
+});
+
+test("evidence edits recover from navigation and failed saves, with quota protection", async ({ page }) => {
+  const p = await confirmedBook(page);
+  const field = page.getByRole("textbox", { name: "Analysis notes", exact: true });
+  await page.getByRole("combobox", { name: "Evidence report", exact: true }).selectOption({ label: "Review.txt" });
+  await field.fill("Unfinished research analysis");
+  await page.getByRole("button", { name: "All projects", exact: true }).click();
+  await page.getByRole("button", { name: p.title, exact: true }).click();
+  await expect(field).toHaveValue("Unfinished research analysis");
+  await expect(page.getByRole("combobox", { name: "Evidence report", exact: true }).locator("option:checked")).toHaveText("Review.txt");
+  await page.route("**/evidence", route => route.abort());
+  await page.getByLabel("I confirm this evidence is genuine and accurately described", { exact: true }).check();
+  const failed = page.waitForEvent("requestfailed", r => r.url().endsWith("/evidence"));
+  await page.getByRole("button", { name: "Record research evidence", exact: true }).click(); await failed;
+  page.on("dialog", d => d.accept());
+  await page.reload();
+  await expect(field).toHaveValue("Unfinished research analysis");
+  await expect(page.getByLabel("I confirm this evidence is genuine and accurately described", { exact: true })).not.toBeChecked();
+  await page.unroute("**/evidence");
+  await page.getByLabel("I confirm this evidence is genuine and accurately described", { exact: true }).check();
+  await page.getByRole("button", { name: "Record research evidence", exact: true }).click();
+  await expect.poll(() => page.evaluate(() => Object.keys(sessionStorage).filter(k => k.startsWith("defence-evidence:")))).toEqual([]);
+  await page.reload();
+  await expect(field).toHaveValue("Unfinished research analysis");
+  await page.evaluate(() => {
+    const original = Storage.prototype.setItem;
+    Storage.prototype.setItem = function(key, value) {
+      if (key.startsWith("defence-evidence:")) throw new DOMException("Quota", "QuotaExceededError");
+      original.call(this, key, value);
+    };
+  });
+  await field.fill("Quota-blocked analysis");
+  await expect(page.getByText("Evidence recovery storage is unavailable. Record or copy your analysis before leaving this page.")).toBeVisible();
+  page.removeAllListeners("dialog"); page.once("dialog", d => d.dismiss());
+  await page.getByRole("button", { name: "All projects", exact: true }).click();
+  await expect(field).toHaveValue("Quota-blocked analysis");
+});
+
+for (const kind of ["chapter", "evidence"] as const) test(`${kind} save clears older recovery after storage quota failure`, async ({ page }) => {
+  const p = await confirmedBook(page);
+  const prefix = `defence-${kind}:`;
+  const field = page.getByRole("textbox", { name: kind === "chapter" ? "Chapter 1 text" : "Analysis notes", exact: true });
+  if (kind === "evidence") await page.getByRole("combobox", { name: "Evidence report", exact: true }).selectOption({ label: "Review.txt" });
+  await field.fill("Older locally stored draft");
+  expect(await page.evaluate(prefix => Object.entries(sessionStorage).some(([key, value]) => key.startsWith(prefix) && value.includes("Older locally stored draft")), prefix)).toBe(true);
+  await page.evaluate(prefix => {
+    const original = Storage.prototype.setItem;
+    Storage.prototype.setItem = function(key, value) {
+      if (key.startsWith(prefix)) throw new DOMException("Quota", "QuotaExceededError");
+      original.call(this, key, value);
+    };
+  }, prefix);
+  await field.fill("Newer successfully saved draft");
+  await expect(page.getByText(kind === "chapter"
+    ? "Chapter recovery storage is unavailable. Save or copy your chapter before leaving this page."
+    : "Evidence recovery storage is unavailable. Record or copy your analysis before leaving this page.")).toBeVisible();
+  if (kind === "evidence") await page.getByLabel("I confirm this evidence is genuine and accurately described", { exact: true }).check();
+  await page.getByRole("button", { name: kind === "chapter" ? "Save chapter 1" : "Record research evidence", exact: true }).click();
+  await expect.poll(async () => {
+    const state = await (await page.request.get(`/api/postgres/projects/${p.id}/defence`)).json();
+    return kind === "chapter" ? state.chapters[0].content : state.evidence?.analysis;
+  }).toBe("Newer successfully saved draft");
+  await expect.poll(() => page.evaluate(prefix => Object.keys(sessionStorage).filter(key => key.startsWith(prefix)), prefix)).toEqual([]);
+  await page.reload();
+  await expect(field).toHaveValue("Newer successfully saved draft");
+  await expect(page.getByText(/The book changed while you were editing/)).toHaveCount(0);
+});
+
+test("research reports can be viewed and downloaded as literal UTF-8 text", async ({ page }) => {
+  await confirmedBook(page);
+  await page.getByRole("button", { name: "View report: Review.txt", exact: true }).click();
+  const content = "Genuine observations – résumé\n<script>literal text</script>";
+  await expect(page.getByLabel("Research report contents", { exact: true })).toHaveText(content);
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Download research report", exact: true }).click();
+  const stream = await (await download).createReadStream(); const chunks: Buffer[] = [];
+  for await (const chunk of stream!) chunks.push(Buffer.from(chunk));
+  expect(Buffer.concat(chunks).toString("utf8")).toBe(content);
+});
+
 test("two tabs synchronize and changed content requires renewed review", async ({ page, context }) => {
   const url = await create(page);
   const other = await context.newPage(); await other.goto(url);
@@ -363,15 +593,21 @@ test("editor recovery survives a lost acknowledgement without duplicating text",
   const url = await create(page);
   const id = new URL(url).searchParams.get("project");
   await expect(page.locator(".sv-postgres-editor")).toBeVisible();
+  let dropped!: () => void;
+  const acknowledgementDropped = new Promise<void>(resolve => { dropped = resolve; });
   await page.route("**/steps**", async route => {
-    if (route.request().method() === "POST") await route.fetch();
+    const write = route.request().method() === "POST";
+    if (write) await route.fetch();
     await route.abort();
+    if (write) dropped();
   });
   await page.locator(".sv-postgres-editor").fill("Exactly once");
   await expect.poll(async () => {
     const response = await page.request.get(`/api/postgres/projects/${id}/document`);
     return JSON.stringify((await response.json()).content);
   }).toContain("Exactly once");
+  // The DB commit can be visible before the route has finished dropping its response.
+  await acknowledgementDropped;
   await page.unrouteAll({ behavior: "wait" });
   await page.reload();
   await expect(page.getByTestId("editor-status")).toHaveText("Shared notes saved.");

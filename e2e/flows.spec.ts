@@ -270,66 +270,133 @@ test("presence: each editor sees the other person", async ({ browser }) => {
   await ctxA.close();
 });
 
-test("cursors: each editor sees the other's caret", async ({ browser }) => {
-  const ctxA = await browser.newContext();
-  const ctxB = await browser.newContext();
-  const pageA = await ctxA.newPage();
-  const pageB = await ctxB.newPage();
-  const consoleErrors: string[] = [];
-  for (const [who, p] of [["A", pageA], ["B", pageB]] as const) {
-    p.on("console", (m) => {
-      if (m.type() === "error") consoleErrors.push(`${who}: ${m.text()}`);
+for (const delayedPrefetch of [false, true]) {
+  test(`cursors: each editor sees the other's caret${delayedPrefetch ? " while a document prefetch is pending" : ""}`, async ({ browser }) => {
+    const ctxA = await browser.newContext();
+    const ctxB = await browser.newContext();
+    const pageA = await ctxA.newPage();
+    const pageB = await ctxB.newPage();
+    const nameA = `Ada ${digits()}`;
+    const nameB = `Bo ${digits()}`;
+    const emailB = `guest-${digits()}@example.test`;
+    await signUp(pageA, `host-${digits()}@example.test`, nameA);
+    await signUp(pageB, emailB, nameB);
+    // Auth retries have dedicated tests. Capture every error from editor
+    // creation onward, including invitation, prefetch and shared navigation.
+    const consoleErrors: string[] = [];
+    for (const [who, p] of [["A", pageA], ["B", pageB]] as const) {
+      p.on("console", (m) => {
+        if (m.type() === "error") consoleErrors.push(`${who}: ${m.text()}`);
+      });
+      p.on("pageerror", (e) => consoleErrors.push(`${who}: ${e.message}`));
+    }
+    const editorA = await newDocument(pageA, "Shared cursor draft.");
+    const docUrl = pageA.url();
+    const documentId = docUrl.split("/").pop() as Id<"documents">;
+
+    let releasePrefetch = () => {};
+    let prefetchStarted = false;
+    const documentPath = new URL(docUrl).pathname;
+    if (delayedPrefetch) {
+      const gate = new Promise<void>(resolve => { releasePrefetch = resolve; });
+      await pageB.route(url => url.pathname === documentPath && url.searchParams.has("_rsc"), async route => {
+        if (!prefetchStarted && route.request().headers()["next-router-prefetch"] === "1") {
+          prefetchStarted = true;
+          await gate;
+        }
+        await route.continue();
+      });
+    }
+
+    const asA = await convexAs(pageA);
+    // The joining editor must load the existing snapshot, not try to seed
+    // version 1 again from the newer, already-saved document content.
+    await expect.poll(async () =>
+      (await asA.query(api.documents.get, { id: documentId }))?.contentJson,
+    ).toContain("Shared cursor draft.");
+    const doc = await asA.query(api.documents.get, { id: documentId });
+    const { invitationId } = await asA.mutation(api.workspaces.inviteByEmail, {
+      workspaceId: doc!.workspaceId!,
+      email: emailB,
+      role: "editor",
     });
-    p.on("pageerror", (e) => consoleErrors.push(`${who}: ${e.message}`));
-  }
-  const nameA = `Ada ${digits()}`;
-  const nameB = `Bo ${digits()}`;
-  const emailB = `guest-${digits()}@example.test`;
-  await signUp(pageA, `host-${digits()}@example.test`, nameA);
-  await signUp(pageB, emailB, nameB);
-  const editorA = await newDocument(pageA, "Shared cursor draft.");
-  const docUrl = pageA.url();
-  const documentId = docUrl.split("/").pop() as Id<"documents">;
+    await (await convexAs(pageB)).mutation(api.workspaceInvitations.accept, {
+      invitationId: invitationId!,
+    });
 
-  const asA = await convexAs(pageA);
-  const doc = await asA.query(api.documents.get, { id: documentId });
-  const { invitationId } = await asA.mutation(api.workspaces.inviteByEmail, {
-    workspaceId: doc!.workspaceId!,
-    email: emailB,
-    role: "editor",
+    // Keep the current document alive: a hard goto can cancel its in-flight
+    // Next.js prefetch and WebKit reports that cancellation as a page error.
+    const sharedDocument = pageB.locator(`a[href="${documentPath}"]`);
+    await expect(sharedDocument).toBeVisible();
+    if (delayedPrefetch) {
+      await expect.poll(() => prefetchStarted).toBe(true);
+      await sharedDocument.evaluate(link => {
+        Object.assign(window, { sharedDocumentClicked: false });
+        link.addEventListener("click", () => {
+          Object.assign(window, { sharedDocumentClicked: true });
+        }, { once: true });
+      });
+    }
+    try {
+      await Promise.all([
+        sharedDocument.click(),
+        ...(delayedPrefetch ? [expect.poll(() => pageB.evaluate(() =>
+          (window as unknown as { sharedDocumentClicked?: boolean }).sharedDocumentClicked,
+        )).toBe(true).then(releasePrefetch)] : []),
+      ]);
+      await expect(pageB).toHaveURL(docUrl);
+      if (delayedPrefetch) {
+        // A full navigation would discard the marker and hide the race again.
+        expect(await pageB.evaluate(() =>
+          (window as unknown as { sharedDocumentClicked?: boolean }).sharedDocumentClicked,
+        )).toBe(true);
+      }
+    } finally {
+      releasePrefetch();
+    }
+    const editorB = pageB.locator(".sv-editor-root");
+    await expect(editorB).toContainText("Shared cursor draft.");
+    await editorB.click();
+    await pageB.keyboard.press("Control+End");
+    await editorA.click();
+    await pageA.keyboard.press("Control+Home");
+
+    // The caret label is a widget inside the editor carrying the name.
+    const label = (editor: typeof editorA, name: string) =>
+      editor.getByText(name, { exact: true });
+    await expect(label(editorA, nameB)).toBeVisible();
+    await expect(label(editorB, nameA)).toBeVisible();
+    await expect(label(editorA, nameA)).toHaveCount(0);
+    await expect(label(editorB, nameB)).toHaveCount(0);
+
+    // Select the word through the native browser selection API. Cross-window
+    // keyboard focus can drop Ctrl+Shift+ArrowRight on Firefox/WebKit.
+    await pageB.bringToFront();
+    await editorB.focus();
+    await editorB.evaluate(element => {
+      const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+      let text = walker.nextNode();
+      while (text && !text.textContent?.startsWith("Shared")) text = walker.nextNode();
+      if (!text) throw new Error("Shared text is missing from the editor");
+      const range = document.createRange();
+      range.setStart(text, 0);
+      range.setEnd(text, "Shared".length);
+      const selection = window.getSelection()!;
+      selection.removeAllRanges();
+      selection.addRange(range);
+      document.dispatchEvent(new Event("selectionchange"));
+    });
+    await expect.poll(() => pageB.evaluate(() => window.getSelection()?.toString()))
+      .toMatch(/^Shared\s*$/);
+    const highlight = editorA.locator('span[style*="background-color"]');
+    await expect(highlight).toHaveCount(1);
+    await expect(highlight).toHaveText(/^Shared\s*$/);
+
+    expect(consoleErrors).toEqual([]);
+    await ctxA.close();
+    await ctxB.close();
   });
-  await (await convexAs(pageB)).mutation(api.workspaceInvitations.accept, {
-    invitationId: invitationId!,
-  });
-
-  await pageB.goto(docUrl);
-  const editorB = pageB.locator(".sv-editor-root");
-  await expect(editorB).toContainText("Shared cursor draft.");
-  await editorB.click();
-  await pageB.keyboard.press("Control+End");
-  await editorA.click();
-  await pageA.keyboard.press("Control+Home");
-
-  // The caret label is a widget inside the editor carrying the name.
-  const label = (editor: typeof editorA, name: string) =>
-    editor.getByText(name, { exact: true });
-  await expect(label(editorA, nameB)).toBeVisible();
-  await expect(label(editorB, nameA)).toBeVisible();
-  await expect(label(editorA, nameA)).toHaveCount(0);
-  await expect(label(editorB, nameB)).toHaveCount(0);
-
-  // B selects the first word: A sees it highlighted (an inline
-  // decoration; the browser normalizes its hsl() colour to rgb()).
-  await pageB.keyboard.press("Control+Home");
-  await pageB.keyboard.press("Control+Shift+ArrowRight");
-  const highlight = editorA.locator('span[style*="background-color"]');
-  await expect(highlight).toHaveCount(1);
-  await expect(highlight).toHaveText(/^Shared\s*$/);
-
-  expect(consoleErrors).toEqual([]);
-  await ctxA.close();
-  await ctxB.close();
-});
+}
 
 test("citations: Suggest offers a matching saved source and cites it", async ({
   page,
@@ -508,6 +575,119 @@ test("assistant: a refused message shows the error and keeps the text", async ({
     page.getByText(`Improved: ${text}`, { exact: true }),
   ).toBeVisible();
   await expect(box).toHaveValue("");
+});
+
+test("assistant: saved replies replace the streaming bubble before the stream closes", async ({ page }) => {
+  await signUp(page, `stream-race-${crypto.randomUUID()}@example.test`);
+  await page.goto("/dashboard/ai-assistant");
+  await page.getByRole("button", { name: "New conversation" }).first().click();
+  // Persist the real reply, then keep its SSE connection open after its chunks.
+  await page.evaluate(() => {
+    const original = window.fetch.bind(window);
+    window.fetch = async (...args) => {
+      const response = await original(...args);
+      if (!String(args[0]).endsWith("/ai/chat/stream") || !response.ok) return response;
+      const frames = (await response.text()).split("\n\n").filter(Boolean);
+      const chunks = frames.filter(frame => !JSON.parse(frame.slice(5)).done).join("\n\n") + "\n\n";
+      const done = frames.filter(frame => JSON.parse(frame.slice(5)).done).join("\n\n") + "\n\n";
+      const encoder = new TextEncoder();
+      return new Response(new ReadableStream({ start(controller) {
+        controller.enqueue(encoder.encode(chunks));
+        Object.assign(window, { finishChatStream: () => { controller.enqueue(encoder.encode(done)); controller.close(); } });
+      } }), { headers: { "Content-Type": "text/event-stream" } });
+    };
+  });
+  const box = page.getByPlaceholder("Ask me anything about your writing…");
+  const text = "A deliberately repeated question";
+  for (const count of [1, 2]) {
+    const previousId = await page.evaluate(() => document.querySelector("[data-streaming-request-id]")?.getAttribute("data-streaming-request-id"));
+    await box.fill(text);
+    await page.getByRole("button", { name: "Send", exact: true }).click();
+    await expect(page.locator("[data-streaming-request-id]")).toHaveAttribute("data-streaming-request-id", /.+/);
+    if (previousId) await expect(page.locator("[data-streaming-request-id]")).not.toHaveAttribute("data-streaming-request-id", previousId);
+    await expect(box).toBeDisabled();
+    await expect(page.getByText(`Improved: ${text}`, { exact: true })).toHaveCount(count);
+    await page.evaluate(() => (window as unknown as { finishChatStream: () => void }).finishChatStream());
+    await expect(box).toBeEnabled();
+    await expect(page.getByText(`Improved: ${text}`, { exact: true })).toHaveCount(count);
+  }
+});
+
+test("assistant: partial replies stay in their conversation and become saved replies", async ({ page }) => {
+  const question = "Explain this partial reply transition";
+  const answer = `Improved: ${question}`;
+  let holding = false;
+  let released = false;
+  const queued: (() => void)[] = [];
+  // Delay the subscription update, not persistence, so the partial bubble
+  // is definitely visible before the saved assistant message arrives.
+  await page.routeWebSocket("**/api/**/sync", socket => {
+    const server = socket.connectToServer();
+    server.onMessage(message => {
+      if (!released && String(message).includes(answer)) holding = true;
+      if (holding) queued.push(() => socket.send(message));
+      else socket.send(message);
+    });
+  });
+  await signUp(page, `partial-switch-${crypto.randomUUID()}@example.test`);
+  const client = await convexAs(page);
+  await client.mutation(api.chat.createConversation, { title: "Conversation A" });
+  await client.mutation(api.chat.createConversation, { title: "Conversation B" });
+  await page.goto("/dashboard/ai-assistant");
+  const box = page.getByPlaceholder("Ask me anything about your writing…");
+  for (const title of ["Conversation B", "Conversation A"]) {
+    await page.getByRole("button", { name: new RegExp(title) }).click();
+    await box.fill(`Existing history in ${title}`);
+    await page.getByRole("button", { name: "Send", exact: true }).click();
+    await expect(page.getByText(`Improved: Existing history in ${title}`, { exact: true })).toBeVisible();
+    await expect(box).toBeEnabled();
+  }
+  await page.getByRole("button", { name: /Conversation A/ }).click();
+  await page.evaluate(() => {
+    const original = window.fetch.bind(window);
+    let intercepted = false;
+    window.fetch = async (...args) => {
+      const response = await original(...args);
+      if (intercepted || !String(args[0]).endsWith("/ai/chat/stream") || !response.ok) return response;
+      intercepted = true;
+      const frames = (await response.text()).split("\n\n").filter(Boolean).map(frame => JSON.parse(frame.slice(5)));
+      const chunk = frames.find(frame => typeof frame.chunk === "string");
+      const done = frames.find(frame => frame.done);
+      const encoder = new TextEncoder();
+      return new Response(new ReadableStream({ start(controller) {
+        controller.enqueue(encoder.encode(`data: ${JSON.stringify({ chunk: "Improved: Explain", requestId: chunk.requestId })}\n\n`));
+        Object.assign(window, { finishPartialStream: () => {
+          controller.enqueue(encoder.encode(`data: ${JSON.stringify(done)}\n\n`));
+          controller.close();
+        } });
+      } }), { headers: { "Content-Type": "text/event-stream" } });
+    };
+  });
+  await box.fill(question);
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(page.getByText("Improved: Explain", { exact: true })).toBeVisible();
+  await expect(box).toBeDisabled();
+  released = true;
+  holding = false;
+  queued.splice(0).forEach(send => send());
+  await expect(page.getByText(answer, { exact: true })).toHaveCount(1);
+  await expect(page.getByText("Improved: Explain", { exact: true })).toHaveCount(0);
+  await expect(box).toBeDisabled();
+  // A second conversation can send while A's completion frame is still held.
+  await page.getByRole("button", { name: /Conversation B/ }).click();
+  await expect(page.getByText("Improved: Existing history in Conversation B", { exact: true })).toBeVisible();
+  await expect(page.getByText("Improved: Explain", { exact: true })).toHaveCount(0);
+  await expect(page.getByText(answer, { exact: true })).toHaveCount(0);
+  await expect(box).toBeEnabled();
+  await box.fill("An independent reply");
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(page.getByText("Improved: An independent reply", { exact: true })).toHaveCount(1);
+  await expect(box).toBeEnabled();
+  await page.getByRole("button", { name: /Conversation A/ }).click();
+  await expect(box).toBeDisabled();
+  await page.evaluate(() => (window as unknown as { finishPartialStream: () => void }).finishPartialStream());
+  await expect(box).toBeEnabled();
+  await expect(page.getByText(answer, { exact: true })).toHaveCount(1);
 });
 
 test("assistant: a mid-stream failure shows the error, box stays empty", async ({

@@ -1,6 +1,13 @@
 import { defineConfig } from "vitest/config";
+import { fileURLToPath } from "node:url";
 
 export default defineConfig({
+  resolve: {
+    alias: {
+      "@": fileURLToPath(new URL("./website/src", import.meta.url)),
+      "@convex": fileURLToPath(new URL("./convex", import.meta.url)),
+    },
+  },
   test: {
     environment: "edge-runtime",
     include: ["e2e/**/*.test.ts", "convex/**/*.test.ts", "website/src/**/*.test.ts"],

@@ -37,6 +37,8 @@ import { useNow } from "@/hooks/use-now";
 import { useStreamingRewrite } from "@/lib/use-streaming-rewrite";
 import { convertDocx } from "@/lib/import-docx";
 import { restoreEditorContent } from "@/lib/restore-editor-content";
+import { parseDocJson } from "@/lib/initialize-editor-snapshot";
+import { useInitializeEditorSnapshot } from "@/lib/use-initialize-editor-snapshot";
 import { useUIStore } from "@/stores/ui";
 import { CompactToolbar } from "./compact-toolbar";
 import { MarginNotes } from "./margin-notes";
@@ -68,7 +70,6 @@ import TextAlign from "@tiptap/extension-text-align";
 import { TextStyle } from "@tiptap/extension-text-style";
 import {
   EditorContent,
-  type JSONContent,
   useEditor,
   useEditorState,
 } from "@tiptap/react";
@@ -182,15 +183,6 @@ function htmlToMarkdown(html: string): string {
     }
   };
   return walk(doc.body).trim() + "\n";
-}
-
-/** Stored doc JSON, or one empty paragraph if it doesn't parse. */
-function parseDocJson(json: string): JSONContent {
-  try {
-    return JSON.parse(json) as JSONContent;
-  } catch {
-    return { type: "doc", content: [{ type: "paragraph" }] };
-  }
 }
 
 // Shared extension list — used by the live editor and by generateHTML
@@ -773,14 +765,7 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
   // A document opened for the first time since sync existed has no
   // synced copy yet: the first editor seeds it from `contentJson`.
   // (Viewers can't; they see `contentJson` read-only until then.)
-  const syncCreate = "create" in sync ? sync.create : null;
-  const seedJson = canEdit ? doc?.contentJson : undefined;
-  useEffect(() => {
-    if (!syncCreate || seedJson === undefined) return;
-    void syncCreate(parseDocJson(seedJson)).catch((err) =>
-      console.error("Could not start document sync", err),
-    );
-  }, [syncCreate, seedJson]);
+  useInitializeEditorSnapshot(sync, canEdit, doc?.contentJson);
 
   // Load document once; kick off an initial suggestion pass only if
   // the panel is showing grammar (no point burning quota to fill a

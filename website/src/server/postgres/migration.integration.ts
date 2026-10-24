@@ -1,7 +1,13 @@
+import { migrateSchema } from "./schema";
+import { defenceService } from "./defence";
+import { inspectSnapshot, stageSnapshot, importProposalProject } from "./import-snapshot";
+import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import { createDatabasePool } from "./db";
 import { Pool } from "pg";
-import { readFile } from "node:fs/promises";
+
 import { getMigrations } from "better-auth/db/migration";
 import { EditorState } from "@tiptap/pm/state";
 import { Step } from "@tiptap/pm/transform";
@@ -24,6 +30,7 @@ const origin = "http://localhost:3200";
 const auth = createPostgresAuth(db, { url: origin, secret: "integration-only-secret-at-least-thirty-two-characters",
   sendOtp: async value => { codes.set(`${value.email}:${value.type}`, value.otp); } });
 const service = projectService(db);
+const defence = defenceService(db);
 const password = "Testing-password-123!";
 test("pool handles terminated idle connections and reconnects without exposing credentials", async () => {
   const pool = createDatabasePool(url.toString());
@@ -55,7 +62,7 @@ let owner: Awaited<ReturnType<typeof account>>, editor: typeof owner, viewer: ty
 beforeAll(async () => {
   await admin.query(`CREATE DATABASE "${name}"`);
   await (await getMigrations(auth.options)).runMigrations();
-  await db.query(await readFile(new URL("../../../postgres/001-initial.sql", import.meta.url), "utf8"));
+  await migrateSchema(db);
   owner = await account("owner"); editor = await account("editor"); viewer = await account("viewer"); outsider = await account("outsider");
 });
 afterAll(async () => { await db.end(); await admin.query(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`); await admin.end(); });
@@ -199,4 +206,157 @@ test("editor recovery restores pending steps without interpreting invalid conten
   const value = { clientId: crypto.randomUUID(), version: 0, content: schema.topNodeType.createAndFill()!.toJSON(), steps: [] };
   expect(readEditorRecovery(JSON.stringify(value))).toEqual(value);
   expect(readEditorRecovery(JSON.stringify({ ...value, steps: [{ stepType: "unknown" }] }))).toBeNull();
+});
+
+test("schema migrations are repeatable and detect an altered migration ledger", async () => {
+  await migrateSchema(db);
+  const before = (await db.query("SELECT * FROM sv_schema_migrations ORDER BY name")).rows;
+  expect(before).toHaveLength(3);
+  await migrateSchema(db);
+  expect((await db.query("SELECT * FROM sv_schema_migrations ORDER BY name")).rows).toEqual(before);
+  await db.query("UPDATE sv_schema_migrations SET sha256='changed' WHERE name=$1", [before[0].name]);
+  try { await expect(migrateSchema(db)).rejects.toThrow("Applied migration changed"); }
+  finally { await db.query("UPDATE sv_schema_migrations SET sha256=$2 WHERE name=$1", [before[0].name, before[0].sha256]); }
+});
+
+test.each([5, 7] as const)("%i chapter book enforces real evidence, ordered approvals and invalidation", async count => {
+  const p = await service.create(owner.id, { title: "Defence", rules: "Rules", chapters: count });
+  const value = { ...draft, chapterTitles: Array.from({ length: count }, (_, i) => `Chapter ${i + 1}`) };
+  await service.saveDraft(owner.id, p.id, { expectedVersion: 0, value });
+  await defence.confirm(owner.id, p.id, { expectedRevision: 0, expectedDraftVersion: 1, reviewed: true });
+  const revision = async () => (await defence.get(owner.id, p.id)).revision;
+  await expect(defence.saveChapter(owner.id, p.id, { expectedRevision: await revision(), position: 1, content: "Too early" })).rejects.toThrow("preceding");
+  const report = await defence.uploadReport(owner.id, p.id, { name: "Real analysis.txt", content: "Observations from collected data" });
+  for (let position = 0; position < count; position++) {
+    if (position === (count === 5 ? 3 : 4)) {
+      await expect(defence.saveChapter(owner.id, p.id, { expectedRevision: await revision(), position, content: "Results" })).rejects.toThrow("real research evidence");
+      await defence.recordEvidence(owner.id, p.id, { expectedRevision: await revision(), reportId: report.id, analysis: "Observed themes", attested: true });
+    }
+    await defence.saveChapter(owner.id, p.id, { expectedRevision: await revision(), position, content: `Written chapter ${position}` });
+    await defence.approve(owner.id, p.id, { expectedRevision: await revision(), position, reviewed: true });
+  }
+  expect((await defence.prepare(owner.id, p.id, { expectedRevision: await revision() })).text).toBe(
+    ["Defence", ...Array.from({ length: count }, (_, i) => `Chapter ${i + 1}: Chapter ${i + 1}\n\nWritten chapter ${i}`)].join("\n\n"));
+  expect((await defence.get(owner.id, p.id)).completed).toBe(true);
+  await defence.saveChapter(owner.id, p.id, { expectedRevision: await revision(), position: 0, content: "Changed introduction" });
+  const changed = await defence.get(owner.id, p.id);
+  expect(changed.completed).toBe(false);
+  expect(changed.chapters.every(c => c.approved_at === null)).toBe(true);
+  await expect(defence.prepare(owner.id, p.id, { expectedRevision: await revision() })).rejects.toThrow();
+});
+
+test("defence rejects stale confirmations, unauthorized writes, evidence gaps and other-project reports", async () => {
+  const p = await project();
+  await service.saveDraft(owner.id, p.id, { expectedVersion: 0, value: draft });
+  const confirmation = { expectedRevision: 0, expectedDraftVersion: 1, reviewed: true };
+  await expect(defence.confirm(viewer.id, p.id, confirmation)).rejects.toMatchObject({ status: 403 });
+  await expect(defence.get(outsider.id, p.id)).rejects.toMatchObject({ status: 404 });
+  await expect(defence.confirm(owner.id, p.id, { ...confirmation, expectedDraftVersion: 0 })).rejects.toMatchObject({ status: 409 });
+  await defence.confirm(owner.id, p.id, confirmation);
+  await expect(defence.confirm(owner.id, p.id, confirmation)).rejects.toMatchObject({ status: 409 });
+  await defence.saveChapter(owner.id, p.id, { expectedRevision: 1, position: 0, content: "[EVIDENCE NEEDED]" });
+  await expect(defence.approve(owner.id, p.id, { expectedRevision: 2, position: 0, reviewed: true })).rejects.toThrow("EVIDENCE NEEDED");
+  const other = await project();
+  const report = await defence.uploadReport(owner.id, other.id, { name: "Other.txt", content: "Private evidence" });
+  await expect(defence.recordEvidence(owner.id, p.id, { expectedRevision: 2, reportId: report.id, analysis: "Notes", attested: true })).rejects.toMatchObject({ status: 404 });
+  await db.query("UPDATE sv_projects SET archived=true WHERE id=$1", [p.id]);
+  await expect(defence.saveChapter(owner.id, p.id, { expectedRevision: 2, position: 0, content: "Blocked" })).rejects.toMatchObject({ status: 409 });
+});
+
+test("concurrent chapter saves permit one writer and preserve the winning content", async () => {
+  const p = await project();
+  await service.saveDraft(owner.id, p.id, { expectedVersion: 0, value: draft });
+  await defence.confirm(owner.id, p.id, { expectedRevision: 0, expectedDraftVersion: 1, reviewed: true });
+  const attempts = await Promise.allSettled(["First", "Second"].map(content => defence.saveChapter(owner.id, p.id, { expectedRevision: 1, position: 0, content })));
+  expect(attempts.filter(a => a.status === "fulfilled")).toHaveLength(1);
+  expect((await defence.get(owner.id, p.id)).revision).toBe(2);
+});
+
+test("research report reads preserve content and enforce project membership", async () => {
+  const p = await project();
+  const content = "Research – résumé\n<script>not executable</script>";
+  const report = await defence.uploadReport(owner.id, p.id, { name: "Report.txt", content });
+  for (const user of [owner, editor, viewer]) expect(await defence.report(user.id, p.id, report.id)).toMatchObject({ name: "Report.txt", content, sha256: report.sha256 });
+  await expect(defence.report(outsider.id, p.id, report.id)).rejects.toMatchObject({ status: 404 });
+  const other = await project();
+  await expect(defence.report(owner.id, other.id, report.id)).rejects.toMatchObject({ status: 404 });
+  await expect(defence.report(owner.id, p.id, "missing")).rejects.toMatchObject({ status: 404 });
+  await db.query("DELETE FROM sv_memberships WHERE user_id=$1 AND workspace_id=(SELECT workspace_id FROM sv_projects WHERE id=$2)", [viewer.id, p.id]);
+  await expect(defence.report(viewer.id, p.id, report.id)).rejects.toMatchObject({ status: 404 });
+});
+
+test("snapshot staging preserves bytes, verifies replay, and imports drafts with explicit identities", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "somverba-import-"));
+  const source = `test:${crypto.randomUUID()}`;
+  const legacy = { _id: "legacy-project", _creationTime: 1, workspaceId: "workspace", title: "Imported title", universityGuidelines: "Rules", status: "draft",
+    defence: { chapters: 5, revision: 0, planConfirmed: false }, proposalDraft: { version: 9, value: draft }, unknownField: "Preserved" };
+  const tables: Record<string, unknown[]> = {
+    users: [{ _id: "legacy-owner", _creationTime: 1, email: owner.email, emailVerificationTime: 1 }],
+    workspaces: [{ _id: "workspace", _creationTime: 1, ownerUserId: "legacy-owner" }],
+    workspaceMembers: [{ _id: "member", _creationTime: 1, workspaceId: "workspace", userId: "legacy-owner", role: "admin" }],
+    academicProjects: [legacy], outlineSections: [],
+  };
+  try {
+    for (const [name, docs] of Object.entries(tables)) {
+      await mkdir(join(directory, name));
+      await writeFile(join(directory, name, "documents.jsonl"), docs.map(d => JSON.stringify(d)).join("\n"));
+    }
+    await mkdir(join(directory, "_storage"));
+    const bytes = Buffer.from([0, 255, 4, 50]);
+    await writeFile(join(directory, "_storage", "report.bin"), bytes);
+    const manifest = await inspectSnapshot(directory, source);
+    await expect(stageSnapshot(db, directory, source, "wrong")).rejects.toThrow("changed since review");
+    await stageSnapshot(db, directory, source, manifest.digest);
+    expect((await db.query("SELECT content FROM sv_import_files WHERE run_id=$1 AND path='_storage/report.bin'", [manifest.digest])).rows[0].content).toEqual(bytes);
+    await stageSnapshot(db, directory, source, manifest.digest);
+    await expect(importProposalProject(db, manifest.digest, legacy._id, {})).rejects.toThrow("explicitly mapped");
+    await expect(importProposalProject(db, manifest.digest, legacy._id, { "legacy-owner": outsider.id })).rejects.toThrow("explicitly mapped");
+    const result = await importProposalProject(db, manifest.digest, legacy._id, { "legacy-owner": owner.id });
+    expect((await service.get(owner.id, result.id)).draft).toEqual({ version: 9, value: draft });
+    await expect(service.get(outsider.id, result.id)).rejects.toMatchObject({ status: 404 });
+    await service.saveDraft(owner.id, result.id, { expectedVersion: 9, value: { ...draft, context: "Edited after import" } });
+    expect(await importProposalProject(db, manifest.digest, legacy._id, { "legacy-owner": owner.id })).toEqual({ id: result.id, replay: true });
+    expect((await service.get(owner.id, result.id)).draft?.value.context).toBe("Edited after import");
+    await writeFile(join(directory, "academicProjects", "documents.jsonl"), JSON.stringify({ ...legacy, defence: { ...legacy.defence, planConfirmed: true } }));
+    const confirmed = await inspectSnapshot(directory, `${source}-confirmed`);
+    await stageSnapshot(db, directory, confirmed.source, confirmed.digest);
+    const before = (await db.query("SELECT count(*)::int AS n FROM sv_projects")).rows[0].n;
+    await expect(importProposalProject(db, confirmed.digest, legacy._id, { "legacy-owner": owner.id })).rejects.toThrow("chapter and evidence mapping");
+    expect((await db.query("SELECT count(*)::int AS n FROM sv_projects")).rows[0].n).toBe(before);
+    await writeFile(join(directory, "academicProjects", "documents.jsonl"), JSON.stringify(legacy));
+    // Root document snapshots may lag collaborative steps. Import the latest
+    // component state, not just the older documents.contentJson field.
+    const documentId = "legacy-document";
+    const base = schema.node("doc", null, [schema.node("paragraph", null, schema.text("hello"))]);
+    const delta = EditorState.create({ schema, doc: base }).tr.insertText(" world", 6).steps[0].toJSON();
+    const docProject = { ...legacy, _id: "notes-project", documentId };
+    await writeFile(join(directory, "academicProjects", "documents.jsonl"), JSON.stringify(docProject));
+    for (const [path, values] of Object.entries({
+      documents: [{ _id: documentId, _creationTime: 1, workspaceId: "workspace", projectId: docProject._id, contentJson: JSON.stringify(base.toJSON()) }],
+      "_components/prosemirrorSync/snapshots": [{ _id: "snapshot", _creationTime: 1, id: documentId, version: 0, content: JSON.stringify(base.toJSON()) }],
+      "_components/prosemirrorSync/deltas": [{ _id: "delta", _creationTime: 2, id: documentId, version: 1, steps: [JSON.stringify(delta)] }],
+    })) {
+      await mkdir(join(directory, path), { recursive: true });
+      await writeFile(join(directory, path, "documents.jsonl"), values.map(v => JSON.stringify(v)).join("\n"));
+    }
+    const notesManifest = await inspectSnapshot(directory, source);
+    await stageSnapshot(db, directory, source, notesManifest.digest);
+    const notesProject = await importProposalProject(db, notesManifest.digest, docProject._id, { "legacy-owner": owner.id });
+    expect(schema.nodeFromJSON((await service.snapshot(owner.id, notesProject.id)).content).textContent).toBe("hello world");
+    await writeFile(join(directory, "_components/prosemirrorSync/deltas/documents.jsonl"), JSON.stringify({
+      _id: "delta", _creationTime: 2, id: documentId, version: 3, steps: [JSON.stringify(delta)],
+    }));
+    const gap = await inspectSnapshot(directory, `${source}-gap`);
+    await stageSnapshot(db, directory, gap.source, gap.digest);
+    await expect(importProposalProject(db, gap.digest, docProject._id, { "legacy-owner": owner.id })).rejects.toThrow("Missing collaborative steps");
+    await writeFile(join(directory, "_components/prosemirrorSync/snapshots/documents.jsonl"), "");
+    const missingBase = await inspectSnapshot(directory, `${source}-missing-base`);
+    await stageSnapshot(db, directory, missingBase.source, missingBase.digest);
+    await expect(importProposalProject(db, missingBase.digest, docProject._id, { "legacy-owner": owner.id })).rejects.toThrow("Missing collaborative base snapshot");
+    // Restore source files for the original manifest corruption check below.
+    for (const path of ["documents", "_components"]) await rm(join(directory, path), { recursive: true });
+    await writeFile(join(directory, "academicProjects", "documents.jsonl"), JSON.stringify(legacy));
+    await db.query("UPDATE sv_import_files SET content=$2 WHERE run_id=$1 AND path='_storage/report.bin'", [manifest.digest, Buffer.from("corrupt")]);
+    await expect(stageSnapshot(db, directory, source, manifest.digest)).rejects.toThrow("verification failed");
+  } finally { await rm(directory, { recursive: true, force: true }); }
 });

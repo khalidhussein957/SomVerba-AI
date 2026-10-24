@@ -5,11 +5,16 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { PostgresQueryProvider, request, usePostgresProject, useSavePostgresDraft } from "@/lib/postgres/client";
 import type { Project } from "@/lib/postgres/contracts";
 import { useDraftAutosave } from "@/lib/use-draft-autosave";
+import { proposalValueKey } from "@/lib/proposal-storage";
 import { PostgresEditor } from "./editor";
+import { DefenceBook } from "./defence-book";
 import type { ProposalDraftValue } from "@convex/proposalDraft";
 
 type Session = { user: { id: string; name: string; email: string } };
 type AuthOptions = { google: boolean; github: boolean };
+function canLeaveChapter() {
+  return !document.querySelector('[data-chapter-recovery-failed="true"]') || window.confirm("Defence recovery is unavailable. Leave this page and lose any unsaved chapter or evidence edits?");
+}
 export function MigrationWorkspace(options: AuthOptions) {
   return <PostgresQueryProvider><Workspace {...options} /></PostgresQueryProvider>;
 }
@@ -24,9 +29,9 @@ function Workspace(options: AuthOptions) {
   } });
   return <main className="mx-auto w-full max-w-5xl space-y-6 p-6 [&_input]:rounded [&_input]:border [&_input]:p-2 [&_textarea]:w-full [&_textarea]:rounded [&_textarea]:border [&_textarea]:p-2 [&_button]:rounded [&_button]:border [&_button]:px-3 [&_button]:py-2 [&_button:disabled]:opacity-50">
     <h1 className="text-2xl font-semibold">SomVerba migration workspace</h1>
-    <p>Preview for sign-in, proposal drafts and shared notes. Existing projects remain in the main app. AI generation, chapter approvals, evidence and export are not available in this preview.</p>
+    <p>PostgreSQL preview for proposals, chapter approvals, research reports and shared notes. Existing projects and remaining features are still available in the main app.</p>
     {session.isPending ? <p role="status">Loading session…</p> : session.error && !session.data ? <p role="alert">{session.error.message}</p> : !session.data ? <AuthPanel {...options} /> : <>
-      <div className="flex items-center justify-between"><p>Signed in as {session.data.user.name}</p><button onClick={() => signOut.mutate()} disabled={signOut.isPending}>Sign out</button></div>
+      <div className="flex items-center justify-between"><p>Signed in as {session.data.user.name}</p><button onClick={() => { if (canLeaveChapter()) signOut.mutate(); }} disabled={signOut.isPending}>Sign out</button></div>
       {signOut.error && <p role="alert">{signOut.error.message}</p>}
       <Projects userId={session.data.user.id} />
     </>}
@@ -73,7 +78,7 @@ function Projects({ userId }: { userId: string }) {
   const [title, setTitle] = useState(""); const [rules, setRules] = useState(""); const [chapters, setChapters] = useState<5 | 7>(5);
   const list = useQuery({ queryKey: ["postgres", userId, "projects"], queryFn: () => request<Project[]>("projects") });
   const create = useMutation({ mutationFn: () => request<Project>("projects", { title, rules, chapters }), onSuccess: project => { void cache.invalidateQueries({ queryKey: ["postgres", userId, "projects"] }); open(project.id); } });
-  function open(id: string) { window.history.replaceState(null, "", `/postgres?project=${encodeURIComponent(id)}`); }
+  function open(id: string) { if (canLeaveChapter()) window.history.replaceState(null, "", `/postgres?project=${encodeURIComponent(id)}`); }
   if (selected) return <><button onClick={() => open("")}>All projects</button><ProjectView key={selected} id={selected} userId={userId} /></>;
   return <section className="space-y-4">
     <form className="grid gap-3" onSubmit={e => { e.preventDefault(); create.mutate(); }}>
@@ -99,16 +104,21 @@ function ProjectView({ id, userId }: { id: string; userId: string }) {
       {share.error && <p role="alert">{share.error.message}</p>}{share.isSuccess && <p role="status">Shared with collaborator.</p>}
     </form>}
     <Proposal key={id} userId={userId} project={query.data} />
+    <DefenceBook userId={userId} project={query.data} />
     <h2 className="text-xl">Shared notes</h2><PostgresEditor userId={userId} project={query.data} />
   </section>;
 }
 function Proposal({ userId, project }: { userId: string; project: Project }) {
+  const cache = useQueryClient();
+  const confirmPlan = useMutation({ mutationFn: () => request(`projects/${project.id}/confirm-plan`, {
+    expectedRevision: project.revision, expectedDraftVersion: project.draft?.version, reviewed: true,
+  }), onSuccess: () => cache.invalidateQueries({ queryKey: ["postgres", userId] }) });
   const save = useSavePostgresDraft(userId, project.id);
   const fallback: ProposalDraftValue = { baseRevision: project.revision, context: "", studyType: "empirical", pairs: [{ objective: "", question: "" }], methodology: "", chapterTitles: Array.from({ length: project.chapters }, (_, i) => `Chapter ${i + 1}`) };
   const draft = useDraftAutosave(project.id, userId, project.draft ?? undefined, fallback, save.mutateAsync);
   const disabled = draft.switching || project.role === "viewer" || project.archived;
   const [reviewed, setReviewed] = useState<string>();
-  const reviewKey = JSON.stringify(draft.value);
+  const reviewKey = JSON.stringify([project.revision, draft.value]);
   const [previousReviewKey, setPreviousReviewKey] = useState(reviewKey);
   if (previousReviewKey !== reviewKey) {
     setPreviousReviewKey(reviewKey);
@@ -127,7 +137,10 @@ function Proposal({ userId, project }: { userId: string; project: Project }) {
       <label>Methodology<textarea maxLength={8000} value={draft.value.methodology} onChange={e => edit({ methodology: e.target.value })} /></label>
       {draft.value.chapterTitles.map((title, i) => <label className="block" key={i}>Chapter {i + 1}<input maxLength={1000} value={title} onChange={e => edit({ chapterTitles: draft.value.chapterTitles.map((t, n) => n === i ? e.target.value : t) })} /></label>)}
       <label><input type="checkbox" checked={reviewed === reviewKey} onChange={e => setReviewed(e.target.checked ? reviewKey : undefined)} /> I reviewed the current plan content</label>
+      <button disabled={confirmPlan.isPending || reviewed !== reviewKey || !project.draft || proposalValueKey(project.draft.value) !== proposalValueKey(draft.value)}
+        onClick={() => confirmPlan.mutate()}>Confirm saved research plan</button>
     </fieldset>
+    {confirmPlan.error && <p role="alert">{confirmPlan.error.message}</p>}
     {draft.value.suggestion && <details><summary>Saved suggestions</summary><pre className="whitespace-pre-wrap">{JSON.stringify(draft.value.suggestion.proposal, null, 2)}</pre></details>}
     <button disabled={disabled} onClick={draft.retrySave}>Retry save</button>
     <button disabled={disabled} onClick={() => { if (confirm("Load the server draft? Browser recovery copies will remain available.")) void draft.loadSaved(); }}>Load saved draft</button>

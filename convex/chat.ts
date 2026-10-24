@@ -23,6 +23,7 @@ import {
  */
 
 const messageShape = v.object({
+  requestId: v.optional(v.string()),
   _id: v.id("chatMessages"),
   _creationTime: v.number(),
   role: v.union(v.literal("user"), v.literal("assistant")),
@@ -104,6 +105,7 @@ export const listMessages = query({
         role: r.role,
         content: r.content,
         model: r.model,
+        requestId: r.requestId,
       })),
     };
   },
@@ -194,6 +196,7 @@ export const appendUserMessage = internalMutation({
  */
 export const appendAssistantMessage = internalMutation({
   args: {
+    requestId: v.optional(v.string()),
     conversationId: v.id("conversations"),
     userId: v.id("users"),
     content: v.string(),
@@ -204,7 +207,7 @@ export const appendAssistantMessage = internalMutation({
   returns: v.id("chatMessages"),
   handler: async (
     ctx,
-    { conversationId, userId, content, model, inputTokens, outputTokens },
+    { conversationId, userId, content, model, inputTokens, outputTokens, requestId },
   ) => {
     const conv = await ctx.db.get(conversationId);
     if (conv === null) throw new ConvexError("Conversation not found");
@@ -213,6 +216,7 @@ export const appendAssistantMessage = internalMutation({
       conversationId: conv._id,
       userId: conv.userId,
       role: "assistant",
+      requestId,
       content,
       model,
       inputTokens,

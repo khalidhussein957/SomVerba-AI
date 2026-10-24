@@ -285,6 +285,16 @@ test("bounded migration preserves IDs and evidence, is resumable and idempotent"
     expect((await ctx.db.query("claimEvidence").collect())[0].sourceId).toBe(ids[0]);
     expect(await ctx.db.query("researchSources").collect()).toHaveLength(105);
   });
+  // Migration must restore the public write paths, not just update stored fields.
+  expect(await user.mutation(api.researchSources.saveSearchResult, {
+    ...record, workspaceId, doi: "https://doi.org/10.1234/ITEM104",
+  })).toBe(ids[104]);
+  expect(await user.mutation(api.citationImport.importRefs, {
+    workspaceId, text: "TY  - JOUR\nTI  - Existing migrated source\nDO  - doi: 10.1234/ITEM0\nER  -",
+  })).toMatchObject({ inserted: 0, duplicates: 1 });
+  await t.run(async ctx => {
+    expect(await ctx.db.query("researchSources").collect()).toHaveLength(105);
+  });
 });
 
 
