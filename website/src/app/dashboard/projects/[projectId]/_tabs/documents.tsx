@@ -1,8 +1,8 @@
 "use client";
 
-import { api } from "@convex/_generated/api";
-import type { Id } from "@convex/_generated/dataModel";
-import { useMutation, useQuery } from "convex/react";
+import { api } from "@/lib/postgres/project-api";
+import type { Id } from "@/lib/postgres/ids";
+import { useMutation, useQuery } from "@/lib/postgres/project-api";
 import { FileText, Loader2, Plus } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";

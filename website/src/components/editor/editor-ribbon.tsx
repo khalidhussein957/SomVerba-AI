@@ -1,10 +1,10 @@
 "use client";
 
 import { Popover } from "@base-ui/react/popover";
-import { api } from "@convex/_generated/api";
-import type { Id } from "@convex/_generated/dataModel";
+import { api } from "@/lib/postgres/editor-api";
+import type { Id } from "@/lib/postgres/ids";
 import { useEditorState, type Editor } from "@tiptap/react";
-import { useMutation, useQuery } from "convex/react";
+import { useMutation, useQuery } from "@/lib/postgres/editor-api";
 import {
   AlignCenter,
   AlignJustify,
@@ -2810,4 +2810,3 @@ export function insertLinkPrompt(editor: Editor) {
     toast.error("That doesn't look like a valid URL.");
   }
 }
-

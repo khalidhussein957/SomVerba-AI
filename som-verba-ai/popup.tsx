@@ -6,13 +6,14 @@ import { streamChat } from "./lib/chat-stream"
 import { WEB_URL } from "./lib/config"
 import {
   fetchUserForToken,
+  exchangeCode,
   openChat,
   revokeExtensionToken,
   runRewrite,
   type ChatMessage,
   type ExtensionUser,
   type RewriteIntent
-} from "./lib/convex"
+} from "./lib/api"
 import {
   clearStoredToken,
   getStoredToken,
@@ -245,10 +246,11 @@ function ConnectGate({
     if (!trimmed) return
     setPending(true)
     try {
-      const user = await fetchUserForToken(trimmed)
+      const {token} = await exchangeCode(trimmed)
+      const user = await fetchUserForToken(token)
       if (!user) throw new Error("This code is invalid or expired.")
-      await setStoredToken(trimmed)
-      onConnected(trimmed)
+      await setStoredToken(token)
+      onConnected(token)
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not connect.")
       setPending(false)
@@ -391,7 +393,7 @@ function HomeView({ user, token }: { user: ExtensionUser; token: string }) {
         lower.includes("api key is not set")
       ) {
         setError(
-          "The AI backend is missing its API key. Ask an admin to set the provider key on Convex."
+          "The AI backend is missing its API key. Ask an admin to configure the backend provider key."
         )
       } else {
         setError(`AI action failed: ${raw.slice(0, 200)}`)

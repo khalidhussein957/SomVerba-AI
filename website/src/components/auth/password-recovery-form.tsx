@@ -1,7 +1,7 @@
 "use client";
 
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useAuthActions } from "@convex-dev/auth/react";
+import { useAppAuth } from "@/lib/postgres/session";
 import { ArrowLeft, CheckCircle2, Eye, EyeOff, LoaderCircle } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -21,7 +21,7 @@ import { toastFirstError } from "@/lib/form";
 
 export function ForgotPasswordForm() {
   const router = useRouter();
-  const { signIn } = useAuthActions();
+  const { signIn } = useAppAuth();
   const [isLoading, setIsLoading] = useState(false);
   const form = useForm<ForgotPasswordValues>({
     resolver: zodResolver(forgotPasswordSchema),
@@ -77,7 +77,7 @@ export function ResetPasswordForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const emailFromUrl = searchParams.get("email") ?? "";
-  const { signIn } = useAuthActions();
+  const { signIn } = useAppAuth();
   const [isComplete, setIsComplete] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
@@ -151,9 +151,9 @@ export function ResetPasswordForm() {
               <Input
                 inputMode="numeric"
                 autoComplete="one-time-code"
-                placeholder="8-digit code from your email"
+                placeholder="6-digit code from your email"
                 className={authInputClass}
-                maxLength={8}
+                maxLength={6}
                 pattern="[0-9]*"
                 {...reg}
                 onChange={(e) => {

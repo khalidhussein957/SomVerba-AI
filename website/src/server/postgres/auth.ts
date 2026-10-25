@@ -2,6 +2,7 @@ import { betterAuth } from "better-auth";
 import { emailOTP } from "better-auth/plugins";
 import type { Pool } from "pg";
 import { database } from "./db";
+import { z } from 'zod';
 
 type Delivery = { email: string; otp: string; type: string };
 export function createPostgresAuth(db: Pool, config: {
@@ -15,7 +16,8 @@ export function createPostgresAuth(db: Pool, config: {
     trustedOrigins: [new URL(config.url).origin],
     advanced: { cookiePrefix: "somverba-postgres" },
     user: { modelName: "sv_auth_user", additionalFields: {
-      phone: { type: "string", required: false, unique: true, input: false },
+      phone: { type: "string", required: false, unique: true, input: true,
+        validator: {input:z.string().regex(/^\+[1-9][0-9]{5,14}$/).optional()} },
     } },
     session: { modelName: "sv_auth_session", cookieCache: { enabled: false } },
     account: { modelName: "sv_auth_account" },
@@ -23,6 +25,7 @@ export function createPostgresAuth(db: Pool, config: {
     rateLimit: { enabled: true, storage: "database", modelName: "sv_auth_rate_limit" },
     emailAndPassword: { enabled: true, minPasswordLength: 10, requireEmailVerification: true,
       revokeSessionsOnPasswordReset: true },
+    emailVerification: { autoSignInAfterVerification:true },
     socialProviders: { ...(config.google ? { google: config.google } : {}),
       ...(config.github ? { github: config.github } : {}) },
     plugins: [emailOTP({ sendVerificationOTP: config.sendOtp, sendVerificationOnSignUp: true,

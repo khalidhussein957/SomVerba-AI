@@ -1,13 +1,13 @@
 "use client";
 
-import { api } from "@convex/_generated/api";
+import { request } from "@/lib/postgres/client";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useAuthActions } from "@convex-dev/auth/react";
-import { useConvex } from "convex/react";
+import { useAppAuth } from "@/lib/postgres/session";
+
 import { Eye, EyeOff, LoaderCircle } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import {
   Controller,
   useForm,
@@ -40,6 +40,7 @@ import {
 import { errorMessage } from "@/lib/utils";
 
 const DEFAULT_REDIRECT = "/dashboard";
+const subscribeToHydration=()=>()=>{};
 
 type AuthMode = "sign-in" | "sign-up";
 type FormValues = SignInValues | SignUpValues;
@@ -127,8 +128,7 @@ function PasswordField({
 
 export function AuthForm({ mode }: AuthFormProps) {
   // SSR controls must not accept edits before React Hook Form attaches them.
-  const [hydrated, setHydrated] = useState(false);
-  useEffect(() => setHydrated(true), []);
+  const hydrated=useSyncExternalStore(subscribeToHydration,()=>true,()=>false);
   const router = useRouter();
   const searchParams = useSearchParams();
   // Memoize the parsed plan so we don't re-parse on every render.
@@ -151,8 +151,8 @@ export function AuthForm({ mode }: AuthFormProps) {
     safeRedirect(searchParams.get("redirect")) === DEFAULT_REDIRECT
       ? defaultRedirect
       : safeRedirect(searchParams.get("redirect"));
-  const { signIn } = useAuthActions();
-  const convex = useConvex();
+  const { signIn } = useAppAuth();
+
   const isSignUp = mode === "sign-up";
   const [isLoading, setIsLoading] = useState(false);
   const [oauthLoading, setOauthLoading] = useState<"google" | "github" | null>(
@@ -194,13 +194,13 @@ export function AuthForm({ mode }: AuthFormProps) {
         }
         const phone = `${country.dial}${values.phoneNumber}`;
         // Uniqueness is enforced server-side at sign-up (see
-        // convex/auth.ts); the error is mapped in the catch below.
+        // server/postgres/auth.ts); the error is mapped in the catch below.
         params.phone = phone;
       }
 
       const result = await signIn("password", params);
 
-      // If Convex Auth couldn't immediately sign the user in, they need
+      // If authentication requires email verification, they need
       // to complete a verification step (the Password provider sends an
       // OTP email whenever the account isn't verified yet — same code
       // path for a fresh signup AND for a signin with an unverified
@@ -227,9 +227,9 @@ export function AuthForm({ mode }: AuthFormProps) {
 
       // If the user is an admin, land them on /admin instead of the
       // generic dashboard so they don't have to fish for the link.
-      // Query runs against the freshly authenticated Convex client.
+      // Query runs against the freshly authenticated session.
       try {
-        const isAdmin = await convex.query(api.admin.isCurrentUserAdmin);
+        const {isAdmin} = await request<{isAdmin:boolean}>("admin/access");
         router.replace(isAdmin ? "/admin" : redirectTo);
       } catch {
         router.replace(redirectTo);

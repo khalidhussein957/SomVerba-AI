@@ -5,7 +5,7 @@ const loginPasswordSchema = z
   .min(8, "Password must be at least 8 characters")
   .max(72, "Password must be 72 characters or fewer");
 
-const passwordSchema = loginPasswordSchema
+const passwordSchema = loginPasswordSchema.min(10, "Password must be at least 10 characters")
   .regex(/[a-z]/, "Password must include a lowercase letter")
   .regex(/[A-Z]/, "Password must include an uppercase letter")
   .regex(/[0-9]/, "Password must include a number")
@@ -51,8 +51,8 @@ export const resetPasswordSchema = z
     code: z
       .string()
       .trim()
-      .length(8, "Enter the 8-digit code from your email")
-      .regex(/^\d{8}$/, "Code must be 8 digits"),
+      .length(6, "Enter the 6-digit code from your email")
+      .regex(/^\d{6}$/, "Code must be 6 digits"),
     password: passwordSchema,
     confirmPassword: z.string(),
   })

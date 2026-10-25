@@ -1,7 +1,8 @@
 "use client";
 
-import { api } from "@convex/_generated/api";
-import { useMutation, useQuery } from "convex/react";
+import { api } from "@/lib/postgres/workspace-api";
+import {usePostgresSession,useAdminAccess} from "@/lib/postgres/session";
+import {useOperationQuery as useQuery,useOperationMutation as useMutation} from "@/lib/postgres/operations";
 import { FileText, Loader2, Plus } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -15,8 +16,8 @@ import { errorMessage } from "@/lib/utils";
 export default function DashboardPage() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const user = useQuery(api.users.currentUser);
-  const isAdmin = useQuery(api.admin.isCurrentUserAdmin);
+  const user = usePostgresSession().data?.user;
+  const isAdmin = useAdminAccess().data?.isAdmin;
   const documents = useQuery(api.documents.list);
   const createDoc = useMutation(api.documents.create);
   const activeWorkspaceId = useUIStore((s) => s.activeWorkspaceId);

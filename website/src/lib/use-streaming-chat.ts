@@ -1,14 +1,14 @@
 "use client";
 
-import type { Id } from "@convex/_generated/dataModel";
-import { useAuthToken } from "@convex-dev/auth/react";
+
+import { usePostgresSession } from "./postgres/session";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { convexSiteUrl, readSse } from "./sse";
+import { readSse } from "./sse";
 import { errorMessage } from "@/lib/utils";
 
 /**
  * Client hook for the streaming chat endpoint at
- * <deployment>.convex.site/ai/chat/stream.
+ * /api/postgres/ai/stream.
  *
  * Same SSE wire protocol as `useStreamingRewrite`. Returns a `run`
  * function that opens the stream and updates `partial` as chunks
@@ -39,8 +39,8 @@ type StreamState = {
 };
 const idle: StreamState = { status: { kind: "idle" }, partial: "", tool: null };
 
-export function useStreamingChat(conversationId: Id<"conversations"> | null) {
-  const token = useAuthToken();
+export function useStreamingChat(conversationId: string | null) {
+  const token = usePostgresSession().data?.user.id;
   const [streams, setStreams] = useState<Record<string, StreamState>>({});
   const controllers = useRef(new Map<string, AbortController>());
 
@@ -50,14 +50,14 @@ export function useStreamingChat(conversationId: Id<"conversations"> | null) {
       for (const controller of active.values()) controller.abort();
       active.clear();
     };
-  }, []);
+  }, [token]);
 
   const run = useCallback(
     async (args: {
-      conversationId: Id<"conversations">;
+      conversationId: string;
       userMessage: string;
     }): Promise<ChatStreamStatus> => {
-      const id = args.conversationId;
+      const id = `${token}:${args.conversationId}`;
       controllers.current.get(id)?.abort();
       const controller = new AbortController();
       controllers.current.set(id, controller);
@@ -75,22 +75,17 @@ export function useStreamingChat(conversationId: Id<"conversations"> | null) {
       if (!token) {
         return end({ kind: "error", message: "Not signed in." });
       }
-      const siteOrigin = convexSiteUrl();
-      if (!siteOrigin) {
-        return end({ kind: "error", message: "Convex URL not configured." });
-      }
-
       update({ status: { kind: "streaming" }, partial: "", requestId: undefined, tool: null });
 
       let response: Response;
       try {
-        response = await fetch(`${siteOrigin}/ai/chat/stream`, {
+        response = await fetch("/api/postgres/ai/stream", {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
-            Authorization: `Bearer ${token}`,
+
           },
-          body: JSON.stringify(args),
+          body: JSON.stringify({requestId:crypto.randomUUID(),feature:"chat",conversationId:args.conversationId,text:args.userMessage}),
           signal: controller.signal,
         });
       } catch (err) {
@@ -166,5 +161,5 @@ export function useStreamingChat(conversationId: Id<"conversations"> | null) {
     [token],
   );
 
-  return { run, ...(conversationId ? streams[conversationId] ?? idle : idle) };
+  return { run, ...(conversationId ? streams[`${token}:${conversationId}`] ?? idle : idle) };
 }

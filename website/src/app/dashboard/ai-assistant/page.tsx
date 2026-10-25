@@ -1,8 +1,8 @@
 "use client";
 
-import { api } from "@convex/_generated/api";
-import type { Id } from "@convex/_generated/dataModel";
-import { useMutation, usePaginatedQuery } from "convex/react";
+
+
+import {useConversations,useMessages,useCreateConversation,useDeleteConversation} from "@/lib/postgres/ai-hooks";
 import {
   Bot,
   Loader2,
@@ -27,12 +27,13 @@ export default function AiAssistantPage() {
   const {
     results,
     status: listStatus,
+    error: listError,
     loadMore,
-  } = usePaginatedQuery(api.chat.listConversations, {}, { initialNumItems: 30 });
+  } = useConversations();
   const conversations = listStatus === "LoadingFirstPage" ? undefined : results;
-  const create = useMutation(api.chat.createConversation);
-  const del = useMutation(api.chat.deleteConversation);
-  const [activeId, setActiveId] = useState<Id<"conversations"> | null>(null);
+  const create = useCreateConversation();
+  const del = useDeleteConversation();
+  const [activeId, setActiveId] = useState<string | null>(null);
   const streamingChat = useStreamingChat(activeId);
   const pending = streamingChat.status.kind === "streaming";
 
@@ -45,7 +46,7 @@ export default function AiAssistantPage() {
     }
   };
 
-  const onDelete = async (id: Id<"conversations">) => {
+  const onDelete = async (id: string) => {
     if (!window.confirm("Delete this conversation?")) return;
     try {
       await del({ conversationId: id });
@@ -57,6 +58,7 @@ export default function AiAssistantPage() {
 
   return (
     <div className="flex h-[calc(100svh-6rem)] flex-col gap-6">
+      {listError&&<p role="alert">{listError.message}</p>}
       <header>
         <p className="text-xs font-semibold uppercase tracking-[0.24em] text-primary">
           AI Assistant
@@ -173,7 +175,7 @@ export default function AiAssistantPage() {
   );
 }
 
-// Shown while the assistant looks something up (see convex/ai/tools.ts).
+// Shown while the assistant looks something up (see server/postgres/ai-tools.ts).
 const TOOL_ACTIVITY: Record<string, string> = {
   search_documents: "Searching your documents",
   search_sources: "Searching your sources",
@@ -206,7 +208,7 @@ function ChatPane({
   streamingRequestId,
   activity,
 }: {
-  conversationId: Id<"conversations">;
+  conversationId: string;
   /** Resolves false when the server never took the message (caller toasted). */
   onSend: (userMessage: string) => Promise<boolean>;
   pending: boolean;
@@ -215,11 +217,7 @@ function ChatPane({
   activity: string;
 }) {
   // Newest first from the server; reversed so the thread reads top-down.
-  const { results, status, loadMore } = usePaginatedQuery(
-    api.chat.listMessages,
-    { conversationId },
-    { initialNumItems: 50 },
-  );
+  const { results, status, loadMore, error } = useMessages(conversationId);
   const messages =
     status === "LoadingFirstPage" ? undefined : results.toReversed();
   const newestId = results[0]?._id;
@@ -246,6 +244,7 @@ function ChatPane({
 
   return (
     <>
+      {error&&<p role="alert">{error.message}</p>}
       <div ref={scrollRef} data-streaming-request-id={streamingRequestId} className="min-h-0 flex-1 overflow-y-auto p-5">
         {messages === undefined ? (
           <div className="flex items-center gap-2 text-sm text-muted-foreground">

@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import type { ProposalDraftValue } from "@convex/proposalDraft";
+import type { ProposalDraftValue } from "../../../shared/proposal-draft";
 import { proposalValueKey, proposalStorageKey, readProposalRecovery, resumeProposal, openProposalRecovery, listProposalRecoveries, writeProposalRecovery, type DraftRecovery } from "@/lib/proposal-storage";
 import { errorMessage } from "@/lib/utils";
 

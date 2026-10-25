@@ -1,8 +1,8 @@
 "use client";
 
-import { api } from "@convex/_generated/api";
-import type { Id } from "@convex/_generated/dataModel";
-import { useMutation, useQuery } from "convex/react";
+import { api } from "@/lib/postgres/workspace-api";
+import type { Id } from "../../../../../../shared/ids";
+import {useOperationMutation as useMutation,useOperationQuery as useQuery} from "@/lib/postgres/operations";
 import {
   Building2,
   Loader2,
@@ -566,4 +566,3 @@ function MemberRow({
     </li>
   );
 }
-

@@ -3,8 +3,8 @@ import {test,expect,vi,afterEach} from "vitest";
 const h=vi.hoisted(()=>({cells:[] as unknown[],index:0,revision:0,confirm:vi.fn(),
   value:{baseRevision:0,context:"",studyType:"empirical" as "empirical"|"literature",pairs:[{objective:"Original objective",question:"Question?"}],methodology:"Original method",chapterTitles:["1","2","3","4","5"]}}));
 vi.mock("react",()=>({useState:(initial:unknown)=>{const i=h.index++;if(!(i in h.cells))h.cells[i]=initial;return [h.cells[i],(v:unknown)=>{h.cells[i]=v;}];}}));
-vi.mock("convex/react",()=>({useQuery:()=>({_id:"user"}),useMutation:()=>h.confirm}));
-vi.mock("@convex/_generated/api",()=>({api:{users:{currentUser:{}},academicProjects:{confirmDefencePlan:{}}}}));
+vi.mock("@/lib/postgres/project-api",()=>({useQuery:()=>({_id:"user"}),useMutation:()=>h.confirm,api:{users:{currentUser:{}},academicProjects:{confirmDefencePlan:{}}}}));
+
 vi.mock("@/components/ui/button",()=>({Button:"button"}));
 vi.mock("@/lib/utils",()=>({errorMessage:()=>"error"}));
 vi.mock("@/lib/proposal-form",async()=>await import("./proposal-form"));

@@ -1,7 +1,7 @@
 "use client";
 
-import { api } from "@convex/_generated/api";
-import { useQuery } from "convex/react";
+import { api } from "@/lib/postgres/editor-api";
+import { useQuery } from "@/lib/postgres/editor-api";
 import { AlertTriangle, BookMarked, Copy, Loader2 } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
@@ -84,7 +84,7 @@ function CitationsList({
   workspaceId,
   style,
 }: {
-  workspaceId: import("@convex/_generated/dataModel").Id<"workspaces">;
+  workspaceId: import("@/lib/postgres/ids").Id<"workspaces">;
   style: Style;
 }) {
   const rendered = useQuery(api.citations.renderAll, { workspaceId, style });
@@ -181,10 +181,10 @@ function CopyableField({ label, value }: { label: string; value: string }) {
 function AuditSection({
   workspaceId,
 }: {
-  workspaceId: import("@convex/_generated/dataModel").Id<"workspaces">;
+  workspaceId: import("@/lib/postgres/ids").Id<"workspaces">;
 }) {
   const [documentId, setDocumentId] = useState<
-    import("@convex/_generated/dataModel").Id<"documents"> | ""
+    import("@/lib/postgres/ids").Id<"documents"> | ""
   >("");
   const documents = useQuery(api.documents.list);
   const workspaceDocs = documents?.filter((d) => d.workspaceId === workspaceId);
@@ -206,7 +206,7 @@ function AuditSection({
         onChange={(e) =>
           setDocumentId(
             e.target.value as
-              | import("@convex/_generated/dataModel").Id<"documents">
+              | import("@/lib/postgres/ids").Id<"documents">
               | "",
           )
         }

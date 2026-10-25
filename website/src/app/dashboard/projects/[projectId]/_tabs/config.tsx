@@ -1,8 +1,8 @@
 "use client";
 
-import { api } from "@convex/_generated/api";
-import type { Id } from "@convex/_generated/dataModel";
-import { useMutation } from "convex/react";
+import { api } from "@/lib/postgres/project-api";
+import type { Id } from "@/lib/postgres/ids";
+import { useMutation } from "@/lib/postgres/project-api";
 import { Loader2, Save } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";

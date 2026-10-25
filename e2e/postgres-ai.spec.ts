@@ -1,0 +1,32 @@
+import {openSubscription} from './app-navigation';
+import {test,expect,type Page} from '@playwright/test';
+
+async function login(page:Page){
+ const subnet=crypto.randomUUID().slice(0,8).match(/.{4}/g)!.join(':');
+ await page.context().setExtraHTTPHeaders({'x-forwarded-for':`2001:db8:${subnet}::1`});
+ await page.goto('/auth/sign-in');await page.getByLabel('Email address',{exact:true}).fill('postgres-e2e-0@example.test');
+ await page.getByLabel('Password',{exact:true}).fill('Postgres-e2e-password-123!');await page.getByRole('button',{name:'Sign in',exact:true}).click();await expect(page).toHaveURL(/\/dashboard/);
+}
+
+test('assistant conversations survive refresh and unavailable AI can be retried without losing unsent text',async({page})=>{
+ await login(page);const title=`Persistent conversation ${crypto.randomUUID()}`;
+ const created=await page.request.post('/api/postgres/ai/conversations',{headers:{Origin:new URL(page.url()).origin},data:{requestId:crypto.randomUUID(),title}});expect(created.ok()).toBe(true);
+ await page.goto('/dashboard/ai-assistant');await page.getByRole('button',{name:new RegExp(title)}).click();
+ // Simulate an upstream setup error at the HTTP seam; server-side refund and
+ // provider fallback behavior have separate real PostgreSQL integration tests.
+ let attempts=0;await page.route('**/api/postgres/ai/stream',async route=>{attempts++;await route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({error:'AI provider is not configured. Please try again later.'})});});
+ const composer=page.getByPlaceholder('Ask me anything about your writing…');await composer.fill('Keep my unsent question');await page.getByRole('button',{name:'Send',exact:true}).click();
+ await expect(page.getByText('AI provider is not configured. Please try again later.',{exact:true})).toBeVisible();await expect(composer).toHaveValue('Keep my unsent question');
+ await page.getByRole('button',{name:'Send',exact:true}).click();await expect.poll(()=>attempts).toBe(2);await expect(composer).toHaveValue('Keep my unsent question');
+ await page.reload();await page.getByRole('button',{name:new RegExp(title)}).click();await expect(composer).toBeVisible();
+ const row=page.locator('li').filter({has:page.getByRole('button',{name:new RegExp(title)})});page.once('dialog',dialog=>dialog.accept());await row.getByRole('button',{name:'Delete conversation'}).click();await expect(page.getByRole('button',{name:new RegExp(title)})).toHaveCount(0);
+});
+
+test('subscription and credits load from PostgreSQL while ordinary users cannot access administration',async({page})=>{
+ const errors:string[]=[];page.on('pageerror',error=>errors.push(error.message));await login(page);await openSubscription(page);
+ await expect(page.getByRole('heading',{name:'Subscription',exact:true})).toBeVisible();await expect(page.getByRole('heading',{name:'AI credits',exact:true})).toBeVisible();
+ await expect(page.getByRole('heading',{name:'Invoices',exact:true})).toBeVisible();await expect(page.getByRole('button',{name:'Checkout not configured'}).first()).toBeVisible();
+ const access=await page.request.get('/api/postgres/admin/access');expect(await access.json()).toEqual({isAdmin:false});
+ const stats=await page.request.get('/api/postgres/admin/stats');expect(stats.status()).toBe(403);
+ const adminPage=await page.context().newPage();adminPage.on('pageerror',error=>errors.push(error.message));try{await adminPage.goto('/admin');await expect(adminPage.getByRole('heading',{name:'Admin only',exact:true})).toBeVisible();expect(errors).toEqual([]);}finally{await adminPage.close();}
+});

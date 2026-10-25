@@ -1,5 +1,5 @@
 /**
- * Client-side plan-gate helper. The server (`convex/ai/quota.ts`)
+ * Client-side plan-gate helper. The server (`server/postgres/ai.ts`)
  * remains the authoritative check — this exists so the UI can grey
  * out or hide actions the caller can't run, avoiding a thrown error
  * on click.

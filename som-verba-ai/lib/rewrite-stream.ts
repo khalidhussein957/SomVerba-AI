@@ -1,5 +1,5 @@
 import { readSse } from "./chat-stream"
-import { CONVEX_URL } from "./config"
+import { API_URL } from "./config"
 
 export type StreamIntent =
   | "improve"
@@ -16,16 +16,13 @@ export type StreamState =
   | { kind: "error"; message: string }
 
 /**
- * SSE stream client for the `/ai/rewrite/stream` Convex httpAction.
+ * SSE stream client for the PostgreSQL AI rewrite endpoint.
  * Emits partial tokens as they arrive so the floater can update its
  * preview live. Cancels cleanly via the returned `cancel()` handle.
  *
- * The Convex site host is derived from CONVEX_URL: the httpAction
- * server sits on `<deployment>.convex.site` (not `.convex.cloud`),
- * so we swap the subdomain here.
  */
 
-const SITE_URL = CONVEX_URL.replace(".convex.cloud", ".convex.site")
+
 
 export function streamRewrite(args: {
   token: string
@@ -39,16 +36,17 @@ export function streamRewrite(args: {
   const run = async () => {
     args.onDelta({ kind: "loading", text: "" })
     try {
-      const res = await fetch(`${SITE_URL}/ai/rewrite/stream`, {
+      const res = await fetch(`${API_URL}/rewrite/stream`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
+          Authorization: `Bearer ${args.token}`,
         },
         body: JSON.stringify({
           text: args.text,
           intent: args.intent,
           hint: args.hint,
-          extensionToken: args.token,
+          requestId: crypto.randomUUID(),
         }),
         signal: controller.signal,
       })

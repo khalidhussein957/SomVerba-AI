@@ -1,0 +1,10 @@
+ALTER TABLE sv_projects ADD COLUMN config jsonb NOT NULL DEFAULT '{}';
+ALTER TABLE sv_projects ADD COLUMN guided boolean NOT NULL DEFAULT true;
+ALTER TABLE sv_projects ADD COLUMN created_by text REFERENCES sv_auth_user(id);
+ALTER TABLE sv_projects ADD COLUMN created_at timestamptz NOT NULL DEFAULT now();
+ALTER TABLE sv_projects DROP CONSTRAINT sv_projects_rules_check;
+ALTER TABLE sv_projects ADD CONSTRAINT sv_projects_rules_check CHECK(length(rules) BETWEEN 1 AND 16000);
+CREATE TABLE sv_project_sections(id text PRIMARY KEY,project_id text NOT NULL REFERENCES sv_projects(id) ON DELETE CASCADE,parent_id text REFERENCES sv_project_sections(id) ON DELETE SET NULL,position integer NOT NULL,title text NOT NULL,objective text,target_words integer,content text NOT NULL DEFAULT '',status text NOT NULL DEFAULT 'outline' CHECK(status IN ('outline','drafting','drafted','reviewed')),updated_at timestamptz NOT NULL DEFAULT now(),created_at timestamptz NOT NULL DEFAULT now());
+CREATE INDEX sv_project_sections_order ON sv_project_sections(project_id,position);
+CREATE TABLE sv_project_evidence(id text PRIMARY KEY,project_id text NOT NULL REFERENCES sv_projects(id) ON DELETE CASCADE,section_id text REFERENCES sv_project_sections(id) ON DELETE CASCADE,source_id text NOT NULL REFERENCES sv_sources(id) ON DELETE CASCADE,value jsonb NOT NULL,created_at timestamptz NOT NULL DEFAULT now());
+CREATE TABLE sv_project_reviews(id text PRIMARY KEY,project_id text NOT NULL REFERENCES sv_projects(id) ON DELETE CASCADE,value jsonb NOT NULL,created_at timestamptz NOT NULL DEFAULT now());

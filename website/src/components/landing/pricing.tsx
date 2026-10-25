@@ -1,11 +1,11 @@
 "use client";
 
-import { api } from "@convex/_generated/api";
-import { useQuery } from "convex/react";
+import {request} from "@/lib/postgres/client";
+import { useQuery } from "@tanstack/react-query";
 import { PricingSection, type PricingPlan } from "@/components/ui/pricing";
 
 /**
- * Landing pricing section. Fetches plans from Convex so pricing +
+ * Landing pricing section. Fetches plans from PostgreSQL so pricing +
  * quotas stay in sync with the `plans` table (single source of
  * truth); maps them into the shape the shared `PricingSection`
  * component expects.
@@ -113,7 +113,7 @@ function toPricingPlan(plan: PublicPlan): PricingPlan {
 }
 
 function PricingFallback() {
-  // Used before Convex resolves (or if the deployment isn't reachable).
+  // Used before the plans query resolves (or if the deployment isn't reachable).
   // Keeps the marketing page rendering something instead of a blank
   // slot; the visible amounts still come from the seed defaults so
   // the landing page never looks empty.
@@ -177,7 +177,7 @@ function PricingFallback() {
 }
 
 export function LandingPricing() {
-  const plans = useQuery(api.billing.publicPlans);
+  const {data:plans} = useQuery({queryKey:["public-plans"],queryFn:()=>request<PublicPlan[]>("billing/plans"),retry:false});
   if (plans === undefined) return <PricingFallback />;
 
   const marketingPlans = plans

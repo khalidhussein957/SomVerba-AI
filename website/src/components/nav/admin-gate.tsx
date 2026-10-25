@@ -1,12 +1,13 @@
 "use client";
 
-import { api } from "@convex/_generated/api";
-import { useQuery } from "convex/react";
+import { useAdminAccess } from "@/lib/postgres/session";
+
 import { Loader2, ShieldCheck } from "lucide-react";
 import type { ReactNode } from "react";
 
 export function AdminGate({ children }: { children: ReactNode }) {
-  const isAdmin = useQuery(api.admin.isCurrentUserAdmin);
+  const access=useAdminAccess();
+  const isAdmin=access.error?false:access.data?.isAdmin;
 
   if (isAdmin === undefined) {
     return (
@@ -23,7 +24,7 @@ export function AdminGate({ children }: { children: ReactNode }) {
         <h1 className="mt-6 text-2xl font-semibold">Admin only</h1>
         <p className="mt-3 text-sm text-muted-foreground">
           Your account isn&apos;t on the admin list. Ask an existing admin to
-          add your email to <code>ADMIN_EMAILS</code> on the Convex deployment.
+          add your email to <code>NEON_ADMIN_EMAILS</code> in the server environment.
         </p>
       </div>
     );

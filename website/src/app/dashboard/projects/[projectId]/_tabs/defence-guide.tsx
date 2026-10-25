@@ -1,9 +1,9 @@
 "use client";
 
 import { useState } from "react";
-import { useAction, useMutation, useQuery, usePaginatedQuery } from "convex/react";
-import { api } from "@convex/_generated/api";
-import type { Id } from "@convex/_generated/dataModel";
+import { useAction, useMutation, useQuery, usePaginatedQuery } from "@/lib/postgres/project-api";
+import { api } from "@/lib/postgres/project-api";
+import type { Id } from "@/lib/postgres/ids";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
 import { errorMessage } from "@/lib/utils";

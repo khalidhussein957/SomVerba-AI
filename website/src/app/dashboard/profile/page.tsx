@@ -1,7 +1,7 @@
 "use client";
 
-import { api } from "@convex/_generated/api";
-import { useMutation, useQuery } from "convex/react";
+import type {AccountProfile} from "@/server/postgres/account";
+import {useAccountQuery,useAccountMutation} from "@/lib/postgres/account-client";
 import {
   CalendarDays,
   CreditCard,
@@ -31,7 +31,7 @@ import { cn, errorMessage } from "@/lib/utils";
  * the surface where it can be changed (subscription, settings, etc.).
  */
 export default function ProfilePage() {
-  const profile = useQuery(api.users.myProfile);
+  const profile = useAccountQuery<AccountProfile>().data;
 
   if (profile === undefined) {
     return (
@@ -246,7 +246,7 @@ function ProfileForm({
 }: {
   initial: { name: string | null; phone: string | null };
 }) {
-  const update = useMutation(api.users.updateProfile);
+  const update = useAccountMutation().mutateAsync;
   const [name, setName] = useState(initial.name ?? "");
   const [phone, setPhone] = useState(initial.phone ?? "");
   const [saving, setSaving] = useState(false);

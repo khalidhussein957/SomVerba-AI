@@ -1,9 +1,9 @@
 "use client";
 
-import { api } from "@convex/_generated/api";
-import type { Id } from "@convex/_generated/dataModel";
+import { api } from "@/lib/postgres/editor-api";
+import type { Id } from "@/lib/postgres/ids";
 import type { Editor } from "@tiptap/react";
-import { useQuery } from "convex/react";
+import { useQuery } from "@/lib/postgres/editor-api";
 import { useEffect, useMemo, useState } from "react";
 import { cn } from "@/lib/utils";
 import { onEditorDom } from "./editor-dom";

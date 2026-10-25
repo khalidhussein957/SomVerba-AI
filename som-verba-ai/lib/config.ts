@@ -14,9 +14,6 @@ export const WEB_URL = requireEnv(
   process.env.PLASMO_PUBLIC_WEB_URL
 )
 
-export const CONVEX_URL = requireEnv(
-  "PLASMO_PUBLIC_CONVEX_URL",
-  process.env.PLASMO_PUBLIC_CONVEX_URL
-)
+export const API_URL = `${WEB_URL.replace(/\/$/, "")}/api/postgres/extension`
 
 export const TOKEN_STORAGE_KEY = "somverba_extension_token"

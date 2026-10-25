@@ -1,4 +1,72 @@
+import {recordPageErrors} from './page-errors';
 import { test, expect, type Page } from "@playwright/test";
+
+test('main dashboard uses PostgreSQL authentication and preserves navigation without a Convex backend',async({page,browserName})=>{
+  const errors=recordPageErrors(page,browserName);
+  const subnet=crypto.randomUUID().slice(0,8).match(/.{4}/g)!.join(':');
+  await page.context().setExtraHTTPHeaders({'x-forwarded-for':`2001:db8:${subnet}::1`});
+  await page.goto('/dashboard');await expect(page).toHaveURL(/\/auth\/sign-in/);
+  await page.getByLabel('Email address',{exact:true}).fill('postgres-e2e-0@example.test');
+  await page.getByLabel('Password',{exact:true}).fill('Postgres-e2e-password-123!');
+  await page.getByRole('button',{name:'Sign in',exact:true}).click();
+  await expect(page.getByRole('heading',{name:'Hello, Student 0.',exact:true})).toBeVisible();
+  for(const [path,heading] of [['/dashboard/inbox','Inbox'],['/dashboard/settings','Your account'],['/dashboard/organization','Universities, schools & institutions']]){
+    const destination=await page.context().newPage();const destinationErrors=recordPageErrors(destination,browserName);try{await destination.goto(path);await expect(destination.getByRole('heading',{name:heading,exact:true})).toBeVisible();expect(destinationErrors.unexpected()).toEqual([]);}finally{await destination.close();}
+  }
+  await page.getByRole('button',{name:'New document',exact:true}).click();
+  await expect(page).toHaveURL(/\/dashboard\/documents\//);
+  const editor=page.locator('.sv-postgres-editor');await expect(editor).toHaveAttribute('contenteditable','true');
+  await editor.fill('Main editor persists through PostgreSQL.');
+  await expect(page.getByTestId('editor-status')).toHaveText('Shared notes saved.');
+  await errors.reload();await expect(editor).toContainText('Main editor persists through PostgreSQL.');
+  await expect.poll(errors.unexpected).toEqual([]);
+});
+
+test('PostgreSQL teams share documents and research, then revoke inherited access',async({page,browser})=>{
+  await login(page);await page.goto('/postgres/teams');
+  const name=`Team ${crypto.randomUUID()}`;
+  await page.getByLabel('Team name',{exact:true}).fill(name);
+  await page.getByRole('button',{name:'Create team',exact:true}).click();
+  const selected=page.getByRole('region',{name:'Selected workspace'});
+  await expect(selected.getByRole('heading',{name,exact:true})).toBeVisible();
+  await selected.getByLabel('Invite email').fill('postgres-e2e-1@example.test');
+  await selected.getByLabel('Invitation role').selectOption('viewer');
+  await selected.getByRole('button',{name:'Invite member',exact:true}).click();
+  await expect(selected.getByRole('status')).toHaveText('Workspace updated.');
+  await selected.getByLabel('Source title',{exact:true}).fill('Workspace research reference');
+  await selected.getByLabel('DOI (optional)',{exact:true}).fill('10.1234/team-reference');
+  await selected.getByRole('button',{name:'Add reference',exact:true}).click();
+  await expect(selected.getByText('Source saved.',{exact:true})).toBeVisible();
+  const otherContext=await browser.newContext();
+  try {
+    const other=await otherContext.newPage();await login(other,1);await other.goto('/postgres/teams');
+    const invitation=other.getByRole('region',{name:'Workspace invitations'}).locator('div').filter({hasText:name});
+    await invitation.getByRole('button',{name:'Accept invitation',exact:true}).click();
+    await other.getByRole('button',{name:`${name} (viewer)`,exact:true}).click();
+    const remote=other.getByRole('region',{name:'Selected workspace'});
+    await expect(remote.getByText('Workspace research reference',{exact:true})).toBeVisible();
+    await expect(remote.getByRole('button',{name:'Add reference',exact:true})).toHaveCount(0);
+    await selected.getByLabel('Document title',{exact:true}).fill('Team shared document');
+    await selected.getByRole('button',{name:'Create workspace document',exact:true}).click();
+    await expect(page.locator('.sv-postgres-editor')).toHaveAttribute('contenteditable','true');
+    await page.locator('.sv-postgres-editor').fill('Team notes persist.');
+    await expect(page.getByTestId('editor-status')).toHaveText('Shared notes saved.');
+    const documentUrl=page.url();
+    await other.goto(documentUrl);
+    // Presence labels are view decorations, not saved document content.
+    await expect.poll(()=>other.locator('.sv-postgres-editor').evaluate(element=>{
+      const content=element.cloneNode(true) as HTMLElement;
+      content.querySelectorAll('.ProseMirror-widget').forEach(widget=>widget.remove());
+      return content.textContent;
+    })).toBe('Team notes persist.');
+    await expect(other.locator('.sv-postgres-editor')).toHaveAttribute('contenteditable','false');
+    await page.goto('/postgres/teams');await page.getByRole('button',{name:`${name} (admin)`,exact:true}).click();
+    page.once('dialog',dialog=>dialog.accept());
+    await selected.locator('li').filter({hasText:'postgres-e2e-1@example.test'}).getByRole('button',{name:'Remove member',exact:true}).click();
+    await expect(other.getByRole('alert').filter({hasText:'Document not found'})).toBeVisible();
+    await other.goto('/postgres/teams');await expect(other.getByRole('button',{name:`${name} (viewer)`,exact:true})).toHaveCount(0);
+  } finally {await otherContext.close();}
+});
 
 async function login(page: Page, index = 0) {
   // Better Auth groups IPv6 clients by /64, so vary the subnet, not its host.
@@ -23,6 +91,65 @@ async function create(page: Page, chapters = 5) {
   await expect(page.locator(".sv-postgres-editor")).toHaveAttribute("contenteditable", "true");
   return page.url();
 }
+
+test("dashboard PostgreSQL documents authenticate, collaborate, and resume independently", async ({ page,browser }) => {
+  const subnet = crypto.randomUUID().slice(0,8).match(/.{4}/g)!.join(":");
+  await page.context().setExtraHTTPHeaders({"x-forwarded-for":`2001:db8:${subnet}::1`});
+  await page.goto("/dashboard/postgres-documents");
+  expect((await page.request.get("/api/postgres/documents")).status()).toBe(401);
+  await page.getByLabel("Email",{exact:true}).fill("postgres-e2e-0@example.test");
+  await page.getByLabel("Password",{exact:true}).fill("Postgres-e2e-password-123!");
+  await page.getByRole("button",{name:"Continue",exact:true}).click();
+  await expect(page.getByText("Signed in as Student 0")).toBeVisible();
+  await page.getByLabel("Document title",{exact:true}).fill(`Standalone ${crypto.randomUUID()}`);
+  await page.getByRole("button",{name:"Create document",exact:true}).click();
+  const editor = page.locator(".sv-postgres-editor");
+  await expect(editor).toHaveAttribute("contenteditable","true");
+  await editor.fill("Standalone content survives refresh.");
+  await expect(page.getByTestId("editor-status")).toHaveText("Shared notes saved.");
+  const url = page.url();
+  await page.getByLabel("Collaborator email").fill("postgres-e2e-1@example.test");
+  await page.getByRole("button",{name:"Share document",exact:true}).click();
+  await expect(page.getByText("Document shared.",{exact:true})).toBeVisible();
+  const otherContext = await browser.newContext();
+  try {
+    const other = await otherContext.newPage();
+    await login(other,1);
+    await other.goto(url);
+    const remote = other.locator(".sv-postgres-editor");
+    await expect(remote).toHaveAttribute("contenteditable","true");
+    await expect(remote).toContainText("Standalone content survives refresh.");
+    await remote.fill("Collaborator changed this standalone document.");
+    await expect(other.getByTestId("editor-status")).toHaveText("Shared notes saved.");
+    await expect(editor).toContainText("Collaborator changed this standalone document.");
+    await page.reload();
+    await expect(editor).toContainText("Collaborator changed this standalone document.");
+    await expect(editor).toHaveAttribute("contenteditable","true");
+    await page.route("**/steps",route => route.abort());
+    await page.evaluate(() => {
+      const original = Storage.prototype.setItem;
+      Storage.prototype.setItem = function(key,value) {
+        if (key.startsWith("postgres-editor:")) throw new DOMException("Quota exceeded","QuotaExceededError");
+        return original.call(this,key,value);
+      };
+    });
+    await editor.fill("Keep these unsaved standalone edits.");
+    await expect(page.locator('[data-editor-recovery-failed="true"]')).toBeVisible();
+    page.once("dialog",dialog => dialog.dismiss());
+    await page.getByRole("button",{name:"All documents",exact:true}).click();
+    await expect(editor).toContainText("Keep these unsaved standalone edits.");
+    await page.unroute("**/steps");
+    await expect(page.getByTestId("editor-status")).toHaveText("Shared notes saved.");
+    await expect(page.locator('[data-editor-recovery-failed="true"]')).toHaveCount(0);
+    await page.getByRole("button",{name:"All documents",exact:true}).click();
+    await expect(page.getByLabel("Document title",{exact:true})).toBeVisible();
+    await page.goto(url);
+    await expect(editor).toContainText("Keep these unsaved standalone edits.");
+    await page.getByRole("button",{name:"Sign out",exact:true}).click();
+    await expect(page.getByLabel("Password",{exact:true})).toBeVisible();
+    expect((await page.request.get("/api/postgres/documents")).status()).toBe(401);
+  } finally { await otherContext.close(); }
+});
 test("authentication rejects unauthenticated API reads and sign-out clears access", async ({ page }) => {
   expect((await page.request.get("/api/postgres/projects")).status()).toBe(401);
   await login(page);
@@ -635,4 +762,775 @@ test("storage quota warning retains edits until server save succeeds", async ({ 
   await expect(page.getByTestId("draft-status")).toHaveText("Draft saved to project.");
   await page.reload();
   await expect(page.getByLabel("Research context")).toHaveValue("Keep my quota-limited draft");
+});
+
+async function standalone(page: Page) {
+  await login(page);
+  await page.goto('/dashboard/postgres-documents');
+  await page.getByLabel('Document title', {exact:true}).fill(`Regression ${crypto.randomUUID()}`);
+  await page.getByRole('button',{name:'Create document',exact:true}).click();
+  await expect(page.locator('.sv-postgres-editor')).toHaveAttribute('contenteditable','true');
+}
+async function memoryOnly(page: Page) {
+  await page.route('**/steps', route => route.abort());
+  await page.evaluate(() => {
+    const original = Storage.prototype.setItem;
+    Storage.prototype.setItem = function(key,value) {
+      if(key.startsWith('postgres-editor:')) throw new DOMException('Quota exceeded','QuotaExceededError');
+      return original.call(this,key,value);
+    };
+  });
+  await page.locator('.sv-postgres-editor').fill('Memory-only document regression');
+  await expect(page.locator('[data-editor-recovery-failed="true"]')).toBeVisible();
+}
+test('standalone document access changes revoke a connected collaborator while preserving pending recovery',async({page,browser})=>{
+  await standalone(page);
+  const id=new URL(page.url()).searchParams.get('document');
+  const context=await browser.newContext();
+  try {
+    await page.getByLabel('Collaborator email').fill('postgres-e2e-1@example.test');
+    await page.getByRole('button',{name:'Share document',exact:true}).click();
+    const member=page.getByRole('region',{name:'Access for postgres-e2e-1@example.test',exact:true});
+    await expect(member).toBeVisible();
+    const other=await context.newPage();await login(other,1);await other.goto(page.url());
+    const remote=other.locator('.sv-postgres-editor');
+    await expect(remote).toHaveAttribute('contenteditable','true');
+    expect((await other.request.get(`/api/postgres/documents/${id}/members`)).status()).toBe(403);
+    await member.getByRole('combobox').selectOption('viewer');
+    await expect(remote).toHaveAttribute('contenteditable','false');
+    await expect(other.getByRole('button',{name:'Save version',exact:true})).toHaveCount(0);
+    expect((await other.request.post(`/api/postgres/documents/${id}/rename`,{headers:{origin:'http://localhost:3200'},data:{title:'Denied',expectedRevision:0}})).status()).toBe(403);
+    await expect(member.getByRole('combobox')).toBeEnabled();
+    await member.getByRole('combobox').selectOption('editor');
+    await expect(remote).toHaveAttribute('contenteditable','true');
+    await other.route('**/steps',route=>route.request().method()==='POST'?route.abort():route.continue());
+    await remote.fill('Keep my work after access ends');
+    await expect(other.getByRole('button',{name:'Save version',exact:true})).toBeDisabled();
+    page.once('dialog',dialog=>dialog.dismiss());
+    await member.getByRole('button',{name:'Remove collaborator',exact:true}).click();
+    await expect(member).toBeVisible();
+    page.once('dialog',dialog=>dialog.accept());
+    await member.getByRole('button',{name:'Remove collaborator',exact:true}).click();
+    await expect(member).toHaveCount(0);
+    await expect(other.getByRole('alert').filter({hasText:'Document access ended'})).toBeVisible();
+    await expect(remote).toHaveAttribute('contenteditable','false');
+    await expect(remote).toContainText('Keep my work after access ends');
+    expect((await other.request.get(`/api/postgres/documents/${id}/document`)).status()).toBe(404);
+    expect((await other.request.get(`/api/postgres/documents/${id}/versions`)).status()).toBe(404);
+    const download=other.waitForEvent('download');
+    await other.getByRole('button',{name:'Export current notes recovery',exact:true}).click();
+    const stream=await (await download).createReadStream();
+    const chunks:Buffer[]=[];for await(const chunk of stream!)chunks.push(Buffer.from(chunk));
+    const {readEditorRecovery}=await import('../website/src/lib/postgres/editor-recovery');
+    const {postgresEditorSchema}=await import('../website/src/lib/postgres/editor-schema');
+    const {Step}=await import('@tiptap/pm/transform');
+    const recovery=readEditorRecovery(Buffer.concat(chunks).toString('utf8'))!;
+    expect(recovery).not.toBeNull();
+    let content=postgresEditorSchema.nodeFromJSON(recovery.content);
+    for(const step of recovery.steps)content=Step.fromJSON(postgresEditorSchema,step).apply(content).doc!;
+    expect(content.textContent).toBe('Keep my work after access ends');
+    const latest=await (await page.request.get(`/api/postgres/documents/${id}/document`)).json();
+    expect(postgresEditorSchema.nodeFromJSON(latest.content).textContent).toBe('');
+    await other.reload();
+    await expect(other.getByRole('alert').filter({hasText:'Document not found'})).toBeVisible();
+    await expect(remote).toHaveCount(0);
+    const originalRaw=await other.evaluate(()=>localStorage.getItem(Object.keys(localStorage).find(key=>key.startsWith('postgres-editor:'))!));
+    expect(readEditorRecovery(originalRaw)).toEqual(recovery);
+    // Include unreadable bytes, but exclude another account and another document.
+    await other.evaluate(({id})=>{
+      const key=Object.keys(localStorage).find(key=>key.startsWith('postgres-editor:'))!;
+      localStorage.setItem(`${key}:unreadable`,'unreadable original bytes');
+      localStorage.setItem(key.replace(`:${id}:`,':other-document:'),'another document');
+      localStorage.setItem(`postgres-editor:v1:another-user:${id}:copy`,'another account');
+    },{id});
+    await other.reload();
+    const downloads=other.getByRole('button',{name:/Download saved document recovery/});
+    await expect(downloads).toHaveCount(2);
+    const exported:string[]=[];
+    for(let n=0;n<2;n++) {
+      const event=other.waitForEvent('download');await downloads.nth(n).click();
+      const stream=await (await event).createReadStream();
+      const bytes:Buffer[]=[];for await(const chunk of stream!)bytes.push(Buffer.from(chunk));
+      exported.push(Buffer.concat(bytes).toString('utf8'));
+    }
+    expect(exported.sort()).toEqual([originalRaw!,'unreadable original bytes'].sort());
+    expect((await other.request.get(`/api/postgres/documents/${id}/document`)).status()).toBe(404);
+    expect(await other.evaluate(()=>Object.keys(localStorage).filter(key=>key.startsWith('postgres-editor:')).length)).toBe(4);
+  }finally{await context.close();}
+});
+
+for(const lostRole of ['viewer',null] as const) test(`standalone access recovery resumes after a real ${lostRole?'403':'404'} save rejection`,async({page,browser})=>{
+  await standalone(page);
+  const id=new URL(page.url()).searchParams.get('document');
+  const headers={origin:'http://localhost:3200'};
+  expect((await page.request.post(`/api/postgres/documents/${id}/share`,{headers,data:{email:'postgres-e2e-1@example.test',role:'editor'}})).ok()).toBe(true);
+  const members=await (await page.request.get(`/api/postgres/documents/${id}/members`)).json();
+  const member=members.items.find((m:{email:string})=>m.email==='postgres-e2e-1@example.test');
+  const context=await browser.newContext();
+  try {
+    const other=await context.newPage();await login(other,1);await other.goto(page.url());
+    const remote=other.locator('.sv-postgres-editor');
+    await expect(remote).toHaveAttribute('contenteditable','true');
+    const metadata=await (await other.request.get(`/api/postgres/documents/${id}`)).json();
+    // Hold only metadata stale to exercise a write racing the permission poll.
+    await other.route(`**/api/postgres/documents/${id}`,route=>route.fulfill({json:metadata}));
+    expect((await page.request.post(`/api/postgres/documents/${id}/members`,{headers,data:{userId:member.userId,expectedRole:'editor',role:lostRole}})).ok()).toBe(true);
+    const denied=other.waitForResponse(r=>r.url().endsWith('/steps') && r.request().method()==='POST' && r.status()===(lostRole?403:404));
+    await remote.fill('Pending recovered edits');await denied;
+    await expect(remote).toHaveAttribute('contenteditable','false');
+    await other.unroute(`**/api/postgres/documents/${id}`);
+    const resume=other.getByRole('button',{name:'Check access and resume editing',exact:true});
+    await resume.click();
+    await expect(other.getByRole('alert').filter({hasText:lostRole?'Editing access has not been restored.':'Document not found'}).first()).toBeVisible();
+    await expect(resume).toBeEnabled();
+    await expect(remote).toHaveAttribute('contenteditable','false');
+    expect((await (await page.request.get(`/api/postgres/documents/${id}/document`)).json()).version).toBe(0);
+    // Work committed by another editor must survive the resumed batch's rebase.
+    await page.locator('.sv-postgres-editor').fill('Owner work. ');
+    await expect.poll(async()=> (await (await page.request.get(`/api/postgres/documents/${id}/document`)).json()).version).toBe(1);
+    expect((await page.request.post(`/api/postgres/documents/${id}/share`,{headers,data:{email:'postgres-e2e-1@example.test',role:'editor'}})).ok()).toBe(true);
+    await resume.click();
+    await expect(remote).toHaveAttribute('contenteditable','true');
+    await expect(other.getByTestId('editor-status')).toHaveText('Shared notes saved.');
+    await expect(remote).toContainText('Owner work. ');
+    await expect(remote).toContainText('Pending recovered edits');
+    const {postgresEditorSchema}=await import('../website/src/lib/postgres/editor-schema');
+    const latest=await (await page.request.get(`/api/postgres/documents/${id}/document`)).json();
+    const text=postgresEditorSchema.nodeFromJSON(latest.content).textContent;
+    expect(text.split('Pending recovered edits')).toHaveLength(2);
+    expect(text).toContain('Owner work. ');
+    await expect.poll(()=>other.evaluate(()=>Object.keys(localStorage).filter(key=>key.startsWith('postgres-editor:')).length)).toBe(0);
+    await other.reload();
+    await expect(remote).toContainText('Pending recovered edits');
+  }finally{await context.close();}
+});
+
+test('standalone discussions preserve retries, replies, mentions and revoked notification access',async({page,browser})=>{
+  await standalone(page);
+  const id=new URL(page.url()).searchParams.get('document');const headers={origin:'http://localhost:3200'};
+  for(const [email,role] of [['postgres-e2e-1@example.test','editor'],['postgres-e2e-2@example.test','viewer']])
+    expect((await page.request.post(`/api/postgres/documents/${id}/share`,{headers,data:{email,role}})).ok()).toBe(true);
+  const comments=page.getByRole('region',{name:'Document comments',exact:true});
+  const editor=page.locator('.sv-postgres-editor');
+  await editor.fill('The selected argument');
+  await expect.poll(async()=> (await (await page.request.get(`/api/postgres/documents/${id}/document`)).json()).version).toBe(1);
+  await editor.evaluate(element=>{
+    (element as HTMLElement).focus();const range=document.createRange();range.selectNodeContents(element.querySelector('p')!);
+    const selection=window.getSelection()!;selection.removeAllRanges();selection.addRange(range);
+    document.dispatchEvent(new Event('selectionchange'));
+  });
+  await comments.getByLabel('New comment',{exact:true}).fill('Please review this argument');
+  await comments.getByRole('combobox',{name:'Mention in comment',exact:true}).selectOption({label:'Student 2'});
+  let dropped=false;
+  await page.route(`**/documents/${id}/comments`,async route=>{
+    if(route.request().method()==='POST' && !dropped) {dropped=true;await route.fetch();await route.abort();}
+    else await route.continue();
+  });
+  await comments.getByRole('button',{name:'Add comment',exact:true}).click();
+  await expect(comments.getByRole('button',{name:'Retry comment action',exact:true})).toBeVisible();
+  await comments.getByRole('button',{name:'Add comment',exact:true}).click();
+  await expect(comments.getByRole('region',{name:'Selected comment',exact:true})).toContainText('Please review this argument');
+  await expect(editor.locator('[data-comment]')).toContainText('The selected argument');
+  expect((await (await page.request.get(`/api/postgres/documents/${id}/comments`)).json()).items).toHaveLength(1);
+  const contexts=await Promise.all([browser.newContext(),browser.newContext()]);
+  try {
+    const editorPage=await contexts[0].newPage();await login(editorPage,1);await editorPage.goto(page.url());
+    await editorPage.getByRole('button',{name:/Comment by Student 0/}).click();
+    await editorPage.getByLabel('Reply',{exact:true}).fill('Second opinion');
+    await editorPage.getByRole('button',{name:'Send reply',exact:true}).click();
+    await expect(comments.getByRole('region',{name:'Selected comment',exact:true})).toContainText('Second opinion');
+    await comments.getByRole('combobox',{name:'Assigned collaborator',exact:true}).selectOption({label:'Student 1'});
+    await expect(comments.getByRole('combobox',{name:'Assigned collaborator',exact:true})).toBeEnabled();
+    await comments.getByRole('button',{name:'Resolve comment',exact:true}).click();
+    await comments.getByRole('button',{name:'Reopen comment',exact:true}).click();
+    await expect(comments.getByRole('button',{name:'Resolve comment',exact:true})).toBeVisible();
+    const viewerPage=await contexts[1].newPage();await login(viewerPage,2);await viewerPage.goto(page.url());
+    await expect(viewerPage.getByRole('button',{name:'Add comment',exact:true})).toHaveCount(0);
+    const notices=await (await viewerPage.request.get('/api/postgres/notifications')).json();
+    expect(notices.items.filter((n:{document_id:string})=>n.document_id===id)).toHaveLength(1);
+    await viewerPage.getByText('Document notifications',{exact:true}).click();
+    await viewerPage.getByRole('link',{name:/mention: Please review this argument/}).click();
+    await expect(viewerPage.getByRole('region',{name:'Selected comment',exact:true})).toContainText('Second opinion');
+    await viewerPage.getByText('Document notifications',{exact:true}).click();
+    await viewerPage.getByRole('button',{name:'Mark notification read',exact:true}).click();
+    await expect(viewerPage.getByRole('button',{name:'Mark notification read',exact:true})).toHaveCount(0);
+    const members=await (await page.request.get(`/api/postgres/documents/${id}/members`)).json();
+    const viewer=members.items.find((m:{email:string})=>m.email==='postgres-e2e-2@example.test');
+    expect((await page.request.post(`/api/postgres/documents/${id}/members`,{headers,data:{userId:viewer.userId,expectedRole:'viewer',role:null}})).ok()).toBe(true);
+    expect((await (await viewerPage.request.get('/api/postgres/notifications')).json()).items.filter((n:{document_id:string})=>n.document_id===id)).toEqual([]);
+    expect((await viewerPage.request.get(`/api/postgres/documents/${id}/comments`)).status()).toBe(404);
+    page.once('dialog',dialog=>dialog.accept());
+    await comments.getByRole('button',{name:'Delete comment',exact:true}).click();
+    await expect(comments.getByRole('button',{name:/Comment by Student 0/})).toHaveCount(0);
+  }finally{await Promise.all(contexts.map(context=>context.close()));}
+});
+
+test('standalone reply drafts stay with their threads through lost and delayed acknowledgements',async({page})=>{
+  await standalone(page);
+  const id=new URL(page.url()).searchParams.get('document');
+  const endpoint=`/api/postgres/documents/${id}/comments`;
+  const headers={origin:'http://localhost:3200'};
+  const threads=[];
+  for(const quote of ['Thread A','Thread B']) {
+    const response=await page.request.post(endpoint,{headers,data:{kind:'create',requestId:crypto.randomUUID(),body:`Start ${quote}`,quote}});
+    expect(response.ok()).toBe(true);threads.push((await response.json()).id);
+  }
+  const select=(name:string)=>page.getByRole('button',{name:`Comment by Student 0: ${name}`,exact:true}).click();
+  const reply=page.getByRole('textbox',{name:'Reply',exact:true});
+  await select('Thread A');await reply.fill('Draft A');
+  await select('Thread B');await expect(reply).toHaveValue('');await reply.fill('Draft B');
+  await select('Thread A');await expect(reply).toHaveValue('Draft A');
+  let attempts=0;let release!:()=>void;
+  const held=new Promise<void>(resolve=>{release=resolve;});
+  const requestIds:string[]=[];
+  await page.route(`**/documents/${id}/comments`,async route=>{
+    if(route.request().method()==='POST' && route.request().postDataJSON().kind==='reply') {
+      requestIds.push(route.request().postDataJSON().requestId);
+      const response=await route.fetch();attempts++;
+      if(attempts===1){await route.abort();return;}
+      await held;await route.fulfill({response});return;
+    }
+    await route.continue();
+  });
+  await page.getByRole('button',{name:'Send reply',exact:true}).click();
+  await expect(page.getByRole('button',{name:'Retry comment action',exact:true})).toBeVisible();
+  await expect(reply).toBeDisabled();
+  await select('Thread B');await expect(reply).toHaveValue('Draft B');await reply.fill('Updated draft B');
+  await select('Thread A');await page.getByRole('button',{name:'Send reply',exact:true}).click();
+  await expect.poll(()=>attempts).toBe(2);
+  await select('Thread B');release();
+  await expect(reply).toBeEnabled();await expect(reply).toHaveValue('Updated draft B');
+  expect(requestIds[0]).toBe(requestIds[1]);
+  const saved=await (await page.request.get(`${endpoint}/${threads[0]}`)).json();
+  expect(saved.items.map((m:{body:string})=>m.body)).toEqual(['Start Thread A','Draft A']);
+  const untouched=await (await page.request.get(`${endpoint}/${threads[1]}`)).json();
+  expect(untouched.items.map((m:{body:string})=>m.body)).toEqual(['Start Thread B']);
+  await select('Thread A');await expect(reply).toHaveValue('');
+});
+
+for(const kind of ['create','reply'] as const)test(`standalone uncertain ${kind} survives permission rejection and dedicated retry`,async({page,browser})=>{
+  await standalone(page);
+  const id=new URL(page.url()).searchParams.get('document');
+  const endpoint=`/api/postgres/documents/${id}/comments`;const headers={origin:'http://localhost:3200'};
+  const share=async(role:string)=>expect((await page.request.post(`/api/postgres/documents/${id}/share`,{headers,data:{email:'postgres-e2e-1@example.test',role}})).ok()).toBe(true);
+  await share('editor');
+  const initial=await page.request.post(endpoint,{headers,data:{kind:'create',requestId:crypto.randomUUID(),body:'Initial discussion',quote:'Original thread'}});
+  expect(initial.ok()).toBe(true);const initialId=(await initial.json()).id;
+  const context=await browser.newContext();
+  try {
+    const other=await context.newPage();await login(other,1);await other.goto(page.url());
+    if(kind==='reply')await other.getByRole('button',{name:'Comment by Student 0: Original thread',exact:true}).click();
+    const field=other.getByRole('textbox',{name:kind==='create'?'New comment':'Reply',exact:true});
+    await field.fill(`Saved ${kind} once`);
+    const ids:string[]=[];let rejection=0;
+    await other.route(`**/documents/${id}/comments`,async route=>{
+      if(route.request().method()!=='POST'){await route.continue();return;}
+      ids.push(route.request().postDataJSON().requestId);
+      if(ids.length===2)await share('viewer');
+      const response=await route.fetch();
+      if(ids.length===1){expect(response.ok()).toBe(true);await route.abort();return;}
+      if(ids.length===2)rejection=response.status();
+      await route.fulfill({response});
+    });
+    const send=other.getByRole('button',{name:kind==='create'?'Add comment':'Send reply',exact:true});
+    await send.click();
+    const retry=other.getByRole('button',{name:'Retry comment action',exact:true});
+    await expect(retry).toBeVisible();await retry.click();
+    await expect.poll(()=>rejection).toBe(403);
+    await expect(other.getByRole('alert').filter({hasText:'Editor access required'})).toBeVisible();
+    await share('editor');
+    await expect(send).toBeEnabled();
+    await expect(field).toBeDisabled();
+    if(kind==='reply')await retry.click();else await send.click();
+    await expect(field).toBeEnabled();await expect(field).toHaveValue('');
+    expect(ids).toHaveLength(3);expect(new Set(ids).size).toBe(1);
+    const threads=await (await page.request.get(endpoint)).json();
+    expect(threads.items).toHaveLength(kind==='create'?2:1);
+    const threadId=kind==='create'?ids[0]:initialId;
+    const messages=await (await page.request.get(`${endpoint}/${threadId}`)).json();
+    expect(messages.items.filter((m:{body:string})=>m.body===`Saved ${kind} once`)).toHaveLength(1);
+    const notices=await (await page.request.get('/api/postgres/notifications')).json();
+    expect(notices.items.filter((n:{document_id:string})=>n.document_id===id)).toHaveLength(1);
+  }finally{await context.close();}
+});
+
+test('standalone delayed comment acknowledgement does not anchor changed document content',async({page})=>{
+  await standalone(page);
+  const id=new URL(page.url()).searchParams.get('document');const editor=page.locator('.sv-postgres-editor');
+  await editor.fill('Original selected text');
+  await expect(page.getByTestId('editor-status')).toHaveText('Shared notes saved.');
+  await editor.evaluate(element=>{
+    (element as HTMLElement).focus();const range=document.createRange();range.selectNodeContents(element.querySelector('p')!);
+    const selection=window.getSelection()!;selection.removeAllRanges();selection.addRange(range);document.dispatchEvent(new Event('selectionchange'));
+  });
+  await page.getByRole('textbox',{name:'New comment',exact:true}).fill('About the original text');
+  let committed=false;let release!:()=>void;const held=new Promise<void>(resolve=>{release=resolve;});
+  await page.route(`**/documents/${id}/comments`,async route=>{
+    if(route.request().method()!=='POST'){await route.continue();return;}
+    const response=await route.fetch();expect(response.ok()).toBe(true);committed=true;
+    await held;await route.fulfill({response});
+  });
+  try {
+    await page.getByRole('button',{name:'Add comment',exact:true}).click();await expect.poll(()=>committed).toBe(true);
+    await editor.fill('Different replacement text');
+    release();
+    await expect(page.getByRole('region',{name:'Selected comment',exact:true})).toContainText('About the original text');
+    await expect(editor).toHaveText('Different replacement text');await expect(editor.locator('[data-comment]')).toHaveCount(0);
+    await expect(page.getByTestId('editor-status')).toHaveText('Shared notes saved.');
+    const snapshot=await (await page.request.get(`/api/postgres/documents/${id}/document`)).json();
+    expect(JSON.stringify(snapshot.content)).not.toContain('"type":"comment"');
+  }finally{release();}
+});
+
+test('saved status immediately becomes pending while the next edit awaits server acknowledgement',async({page})=>{
+  await standalone(page);
+  const id=new URL(page.url()).searchParams.get('document');
+  const editor=page.locator('.sv-postgres-editor'),status=page.getByTestId('editor-status');
+  await editor.fill('Acknowledged text');await expect(status).toHaveText('Shared notes saved.');
+  let release!:()=>void;const gate=new Promise<void>(resolve=>{release=resolve;});
+  let started=false;
+  await page.route(`**/api/postgres/documents/${id}/steps`,async route=>{
+    if(route.request().method()!=='POST'){await route.continue();return;}
+    started=true;await gate;await route.continue();
+  });
+  try{
+    await editor.fill('New text waiting for acknowledgement');
+    await expect(status).toHaveText('Saving shared notes…');
+    await expect.poll(()=>started).toBe(true);
+    const before=await (await page.request.get(`/api/postgres/documents/${id}/document`)).json();
+    expect(JSON.stringify(before.content)).toContain('Acknowledged text');
+    expect(JSON.stringify(before.content)).not.toContain('New text waiting');
+    await expect(status).toHaveText('Saving shared notes…');
+  }finally{release();}
+  await expect(status).toHaveText('Shared notes saved.');
+  const after=await (await page.request.get(`/api/postgres/documents/${id}/document`)).json();
+  expect(JSON.stringify(after.content)).toContain('New text waiting for acknowledgement');
+});
+
+test('standalone rich toolbar persists tables, tasks and marks for collaborators and viewers',async({page,browser})=>{
+  await standalone(page);
+  const id=new URL(page.url()).searchParams.get('document');const editor=page.locator('.sv-postgres-editor');
+  const toolbar=page.getByRole('group',{name:'Document formatting',exact:true});
+  await editor.fill('Formatted argument');
+  await editor.evaluate(element=>{
+    (element as HTMLElement).focus();const range=document.createRange();range.selectNodeContents(element.querySelector('p')!);
+    const selection=window.getSelection()!;selection.removeAllRanges();selection.addRange(range);document.dispatchEvent(new Event('selectionchange'));
+  });
+  for(const name of ['Bold','Highlight','Superscript'])await toolbar.getByRole('button',{name,exact:true}).click();
+  await expect(editor.locator('strong')).toHaveText('Formatted argument');
+  await expect(editor.locator('mark')).toHaveText('Formatted argument');
+  await expect(editor.locator('sup')).toHaveText('Formatted argument');
+  await toolbar.getByRole('button',{name:'Task list',exact:true}).click();
+  await editor.getByRole('checkbox').check();
+  await expect(editor.getByRole('checkbox')).toBeChecked();
+  // Leave the task before adding a table, preserving the formatted task text.
+  await editor.locator('li p').first().click();await page.keyboard.press('End');
+  await page.keyboard.press('Enter');await page.keyboard.press('Enter');
+  await toolbar.getByRole('button',{name:'Insert table',exact:true}).click();
+  await expect(editor.locator('table')).toHaveCount(1);
+  await editor.locator('th p').first().click();await page.keyboard.type('Evidence');
+  await toolbar.getByRole('button',{name:'Add table row',exact:true}).click();
+  await toolbar.getByRole('button',{name:'Add table column',exact:true}).click();
+  await expect(editor.locator('tr')).toHaveCount(3);
+  await expect(editor.locator('tr').first().locator('th,td')).toHaveCount(3);
+  await expect(page.getByTestId('editor-status')).toHaveText('Shared notes saved.');
+  const content=(await (await page.request.get(`/api/postgres/documents/${id}/document`)).json()).content;
+  expect(JSON.stringify(content)).toContain('"type":"table"');
+  expect(JSON.stringify(content)).toContain('"checked":true');
+  await page.reload();
+  await expect(editor.locator('table')).toHaveCount(1);await expect(editor.getByRole('checkbox')).toBeChecked();
+  await expect(editor.locator('mark')).toHaveText('Formatted argument');
+  expect((await (await page.request.get(`/api/postgres/documents/${id}/document`)).json()).content).toEqual(content);
+  const headers={origin:'http://localhost:3200'};
+  expect((await page.request.post(`/api/postgres/documents/${id}/share`,{headers,data:{email:'postgres-e2e-1@example.test',role:'editor'}})).ok()).toBe(true);
+  const context=await browser.newContext();
+  try {
+    const other=await context.newPage();await login(other,1);await other.goto(page.url());
+    const remote=other.locator('.sv-postgres-editor');
+    await expect(remote.locator('table')).toHaveCount(1);await expect(remote.getByRole('checkbox')).toBeChecked();
+    await remote.getByRole('checkbox').uncheck();
+    await expect(editor.getByRole('checkbox')).not.toBeChecked();
+    expect((await page.request.post(`/api/postgres/documents/${id}/share`,{headers,data:{email:'postgres-e2e-1@example.test',role:'viewer'}})).ok()).toBe(true);
+    await expect(remote).toHaveAttribute('contenteditable','false');
+    await expect(other.getByRole('group',{name:'Document formatting',exact:true}).getByRole('button',{name:'Insert table',exact:true})).toBeDisabled();
+    await remote.getByRole('checkbox').click();await expect(remote.getByRole('checkbox')).not.toBeChecked();
+    await expect(editor.getByRole('checkbox')).not.toBeChecked();
+  }finally{await context.close();}
+});
+
+test('standalone toolbar toggles formatting off and persists heading and table deletions',async({page})=>{
+  await standalone(page);const id=new URL(page.url()).searchParams.get('document');
+  const editor=page.locator('.sv-postgres-editor');const toolbar=page.getByRole('group',{name:'Document formatting',exact:true});
+  await editor.fill('Toolbar coverage');
+  await editor.evaluate(element=>{(element as HTMLElement).focus();const range=document.createRange();range.selectNodeContents(element.querySelector('p')!);const selection=window.getSelection()!;selection.removeAllRanges();selection.addRange(range);document.dispatchEvent(new Event('selectionchange'));});
+  for(const [name,tag] of [['Bold','strong'],['Italic','em'],['Underline','u'],['Strikethrough','s'],['Highlight','mark'],['Subscript','sub'],['Superscript','sup']]){
+    const button=toolbar.getByRole('button',{name,exact:true});await button.click();await expect(editor.locator(tag)).toHaveText('Toolbar coverage');await button.click();await expect(editor.locator(tag)).toHaveCount(0);
+  }
+  await toolbar.getByRole('combobox',{name:'Paragraph style',exact:true}).selectOption('2');await expect(editor.locator('h2')).toHaveText('Toolbar coverage');
+  await expect.poll(async()=> (await (await page.request.get(`/api/postgres/documents/${id}/document`)).json()).content.content[0].type).toBe('heading');
+  await expect(page.getByTestId('editor-status')).toHaveText('Shared notes saved.');
+  let saved=await (await page.request.get(`/api/postgres/documents/${id}/document`)).json();
+  expect(saved.content.content[0]).toMatchObject({type:'heading',attrs:{level:2}});
+  expect(saved.content.content[0].content[0].marks).toBeUndefined();
+  await toolbar.getByRole('combobox',{name:'Paragraph style',exact:true}).selectOption('0');
+  await editor.click();await page.keyboard.press('End');await page.keyboard.press('Enter');
+  await toolbar.getByRole('button',{name:'Insert table',exact:true}).click();
+  await editor.locator('td p').first().click();
+  await toolbar.getByRole('button',{name:'Delete table row',exact:true}).click();await expect(editor.locator('tr')).toHaveCount(1);
+  await editor.locator('th p').first().click();
+  await toolbar.getByRole('button',{name:'Delete table column',exact:true}).click();await expect(editor.locator('th')).toHaveCount(1);
+  await expect.poll(async()=>{
+    const value=await (await page.request.get(`/api/postgres/documents/${id}/document`)).json();
+    const table=value.content.content.find((n:{type:string})=>n.type==='table');
+    return table?[table.content.length,table.content[0].content.length]:null;
+  }).toEqual([1,1]);
+  await expect(page.getByTestId('editor-status')).toHaveText('Shared notes saved.');
+  saved=await (await page.request.get(`/api/postgres/documents/${id}/document`)).json();
+  const table=saved.content.content.find((n:{type:string})=>n.type==='table');expect(table.content).toHaveLength(1);expect(table.content[0].content).toHaveLength(1);
+  await toolbar.getByRole('button',{name:'Delete table',exact:true}).click();await expect(editor.locator('table')).toHaveCount(0);
+  await expect.poll(async()=>JSON.stringify((await (await page.request.get(`/api/postgres/documents/${id}/document`)).json()).content).includes('"type":"table"')).toBe(false);
+  await expect(page.getByTestId('editor-status')).toHaveText('Shared notes saved.');await page.reload();
+  await expect(editor).toContainText('Toolbar coverage');await expect(editor.locator('h2,table,strong,em,u,s,mark,sub,sup')).toHaveCount(0);
+});
+
+test('standalone offline table edits survive reload and reconnect',async({page})=>{
+  await standalone(page);const editor=page.locator('.sv-postgres-editor');
+  await page.route('**/steps',route=>route.request().method()==='POST'?route.abort():route.continue());
+  await page.context().setOffline(true);
+  await page.getByRole('button',{name:'Insert table',exact:true}).click();
+  await editor.locator('td p').first().click();await page.keyboard.type('Offline cell');
+  await expect(editor).toContainText('Offline cell');
+  await expect.poll(()=>page.evaluate(()=>Object.keys(localStorage).some(key=>key.startsWith('postgres-editor:') && JSON.parse(localStorage.getItem(key)!).steps.length>1))).toBe(true);
+  await page.context().setOffline(false);
+  await page.reload();await expect(editor.locator('table')).toHaveCount(1);await expect(editor).toContainText('Offline cell');
+  await page.unroute('**/steps');await expect(page.getByTestId('editor-status')).toHaveText('Shared notes saved.');
+  await page.reload();await expect(editor.locator('table')).toHaveCount(1);await expect(editor).toContainText('Offline cell');
+});
+
+test('standalone remote row deletion preserves unsaved collaborator cell edits',async({page,browser})=>{
+  await standalone(page);const id=new URL(page.url()).searchParams.get('document');const editor=page.locator('.sv-postgres-editor');
+  await page.getByRole('button',{name:'Insert table',exact:true}).click();await expect(page.getByTestId('editor-status')).toHaveText('Shared notes saved.');
+  expect((await page.request.post(`/api/postgres/documents/${id}/share`,{headers:{origin:'http://localhost:3200'},data:{email:'postgres-e2e-1@example.test',role:'editor'}})).ok()).toBe(true);
+  const context=await browser.newContext();
+  try {
+    const other=await context.newPage();await login(other,1);await other.goto(page.url());const remote=other.locator('.sv-postgres-editor');
+    await other.route('**/steps',route=>route.request().method()==='POST'?route.abort():route.continue());
+    await remote.locator('td p').first().click();await other.keyboard.type('UNSAVED CELL');
+    await expect(remote).toContainText('UNSAVED CELL');
+    await editor.locator('td p').first().click();await page.getByRole('button',{name:'Delete table row',exact:true}).click();
+    await expect(editor.locator('tr')).toHaveCount(1);
+    await expect(other.getByRole('alert').filter({hasText:'A remote change would discard unsaved edits'})).toBeVisible();
+    await expect(remote).toContainText('UNSAVED CELL');await expect(remote.locator('tr')).toHaveCount(2);
+    await expect(remote).toHaveAttribute('contenteditable','false');
+  }finally{await context.close();}
+});
+
+test('standalone clipboard rejects unsafe expansion and preserves valid merged cells',async({page})=>{
+  await standalone(page);const id=new URL(page.url()).searchParams.get('document');const editor=page.locator('.sv-postgres-editor');
+  await page.getByRole('button',{name:'Insert table',exact:true}).click();
+  await editor.locator('td p').first().click();await page.keyboard.type('Keep this');
+  await expect.poll(async()=>JSON.stringify((await (await page.request.get(`/api/postgres/documents/${id}/document`)).json()).content).includes('Keep this')).toBe(true);
+  const before=(await (await page.request.get(`/api/postgres/documents/${id}/document`)).json()).content;
+  const paste=async(html:string)=>editor.evaluate((element,html)=>{
+    const clipboardData=new DataTransfer();clipboardData.setData('text/html',html);clipboardData.setData('text/plain','clipboard text');
+    const event=new ClipboardEvent('paste',{bubbles:true,cancelable:true});
+    // Firefox does not retain supplied data in constructed clipboard events.
+    Object.defineProperty(event,'clipboardData',{value:clipboardData});
+    if(event.clipboardData?.getData('text/html')!==html)throw new Error('Clipboard HTML was not supplied');
+    element.dispatchEvent(event);
+  },html);
+  await paste('<table><tr><td colspan="10000000">Unsafe</td></tr><tr><td>Small</td></tr></table>');
+  await expect(editor).toContainText('Keep this');await expect(editor).not.toContainText('Unsafe');
+  await paste('<table><tr><td rowspan="10000000">Unsafe</td></tr></table>');
+  await expect(editor).not.toContainText('Unsafe');
+  expect((await (await page.request.get(`/api/postgres/documents/${id}/document`)).json()).content).toEqual(before);
+  // A caret in the first cell lets the table paste handler preserve a 2x2 merge.
+  await editor.locator('th p').first().click();
+  await paste('<table><tr><td rowspan="2">Merged left</td><td>Top right</td></tr><tr><td>Bottom right</td></tr></table>');
+  await expect(editor.locator('td[rowspan="2"]')).toHaveText('Merged left');
+  await expect(editor).toContainText('Top right');await expect(editor).toContainText('Bottom right');
+  await expect.poll(async()=>JSON.stringify((await (await page.request.get(`/api/postgres/documents/${id}/document`)).json()).content).includes('Merged left')).toBe(true);
+  await page.reload();await expect(editor.locator('td[rowspan="2"]')).toHaveText('Merged left');
+  await expect(editor).toContainText('Top right');await expect(editor).toContainText('Bottom right');
+});
+
+test('standalone session refetch failure retains memory-only edits', async ({page}) => {
+  await standalone(page);
+  await memoryOnly(page);
+  await page.route('**/auth/get-session',route => route.fulfill({status:503,json:{error:'Temporary session outage'}}));
+  await expect.poll(async () => {
+    await page.evaluate(() => {
+      Object.defineProperty(document,'visibilityState',{value:'hidden',configurable:true});
+      window.dispatchEvent(new Event('visibilitychange'));
+      Object.defineProperty(document,'visibilityState',{value:'visible',configurable:true});
+      window.dispatchEvent(new Event('visibilitychange'));
+    });
+    return page.getByRole('alert').filter({hasText:'Temporary session outage'}).isVisible();
+  }).toBe(true);
+  await expect(page.getByRole('alert').filter({hasText:'Temporary session outage'})).toBeVisible();
+  await expect(page.locator('.sv-postgres-editor')).toHaveText('Memory-only document regression');
+  await page.unroute('**/auth/get-session');
+  await page.unroute('**/steps');
+  await expect(page.getByTestId('editor-status')).toHaveText('Shared notes saved.');
+  await page.reload();
+  await expect(page.locator('.sv-postgres-editor')).toHaveText('Memory-only document regression');
+});
+test('standalone browser Back cancellation preserves edits and forward history', async ({page}) => {
+  await standalone(page);
+  const url = page.url();
+  await memoryOnly(page);
+  const dialog = page.waitForEvent('dialog');
+  await page.evaluate(() => history.back());
+  await (await dialog).dismiss();
+  await expect(page).toHaveURL(url);
+  await expect(page.locator('.sv-postgres-editor')).toHaveText('Memory-only document regression');
+  await page.unroute('**/steps');
+  await expect(page.getByTestId('editor-status')).toHaveText('Shared notes saved.');
+  await expect(page.locator('[data-editor-recovery-failed="true"]')).toHaveCount(0);
+  await page.goBack();
+  await expect(page.getByLabel('Document title',{exact:true})).toBeVisible();
+  await page.goForward();
+  await expect(page.locator('.sv-postgres-editor')).toHaveText('Memory-only document regression');
+});
+test('standalone title polling does not overwrite a concurrent rename', async ({page}) => {
+  await standalone(page);
+  const id = new URL(page.url()).searchParams.get('document');
+  await page.getByLabel('New title',{exact:true}).fill('Stale local title');
+  const response = await page.request.post(`/api/postgres/documents/${id}/rename`,{headers:{origin:'http://localhost:3200'},data:{title:'Collaborator title',expectedRevision:0}});
+  expect(response.ok()).toBe(true);
+  await expect(page.getByRole('heading',{name:'Collaborator title',exact:true})).toBeVisible();
+  await page.getByRole('button',{name:'Rename',exact:true}).click();
+  await expect(page.getByRole('alert').filter({hasText:'Document title changed'})).toBeVisible();
+  await expect(page.getByLabel('New title',{exact:true})).toHaveValue('Stale local title');
+  await expect(page.getByRole('heading',{name:'Collaborator title',exact:true})).toBeVisible();
+  await page.getByRole('button',{name:'Discard title edit'}).click();
+  await page.getByLabel('New title',{exact:true}).fill('Reviewed title');
+  await page.getByRole('button',{name:'Rename',exact:true}).click();
+  await expect(page.getByRole('heading',{name:'Reviewed title',exact:true})).toBeVisible();
+});
+test('standalone document list loads and opens a later page', async ({page}) => {
+  await standalone(page);
+  const id = new URL(page.url()).searchParams.get('document')!;
+  await page.route('**/api/postgres/documents?*',route => route.fulfill({json:{items:[{id,title:'Later page document',revision:0,archived:false,role:'admin'}],nextCursor:null}}));
+  await page.route('**/api/postgres/documents',route => route.fulfill({json:{items:[],nextCursor:'next-page'}}));
+  await page.getByRole('button',{name:'All documents',exact:true}).click();
+  await page.getByRole('button',{name:'Load more documents',exact:true}).click();
+  await page.getByRole('button',{name:'Later page document',exact:true}).click();
+  await expect(page.locator('.sv-postgres-editor')).toHaveAttribute('contenteditable','true');
+  expect(new URL(page.url()).searchParams.get('document')).toBe(id);
+});
+
+test('standalone expired session preserves quota-blocked edits as downloadable recovery', async ({page}) => {
+  await standalone(page);
+  await memoryOnly(page);
+  const id = new URL(page.url()).searchParams.get('document');
+  // Revoke the actual session, so both UI and protected API enforce sign-in.
+  expect((await page.request.post('/api/postgres/auth/sign-out',{headers:{origin:'http://localhost:3200'},data:{}})).ok()).toBe(true);
+  await expect.poll(async () => {
+    await page.evaluate(() => {
+      Object.defineProperty(document,'visibilityState',{value:'hidden',configurable:true});
+      window.dispatchEvent(new Event('visibilitychange'));
+      Object.defineProperty(document,'visibilityState',{value:'visible',configurable:true});
+      window.dispatchEvent(new Event('visibilitychange'));
+    });
+    return page.getByLabel('Password',{exact:true}).isVisible();
+  }).toBe(true);
+  await expect(page.locator('.sv-postgres-editor')).toHaveCount(0);
+  expect((await page.request.get(`/api/postgres/documents/${id}`)).status()).toBe(401);
+  const download = page.waitForEvent('download');
+  await page.getByRole('button',{name:'Download expired session recovery 1',exact:true}).click();
+  const saved = await download;
+  const stream = await saved.createReadStream();
+  const chunks: Buffer[] = [];
+  for await (const chunk of stream!) chunks.push(Buffer.from(chunk));
+  const raw = Buffer.concat(chunks).toString('utf8');
+  const {readEditorRecovery} = await import('../website/src/lib/postgres/editor-recovery');
+  const {postgresEditorSchema} = await import('../website/src/lib/postgres/editor-schema');
+  const {Step} = await import('@tiptap/pm/transform');
+  const recovery = readEditorRecovery(raw)!;
+  expect(recovery).not.toBeNull();
+  let content = postgresEditorSchema.nodeFromJSON(recovery.content);
+  for (const step of recovery.steps) content = Step.fromJSON(postgresEditorSchema,step).apply(content).doc!;
+  expect(content.textContent).toBe('Memory-only document regression');
+  await page.getByLabel('Email',{exact:true}).fill('postgres-e2e-0@example.test');
+  await page.getByLabel('Password',{exact:true}).fill('Postgres-e2e-password-123!');
+  await page.getByRole('button',{name:'Continue',exact:true}).click();
+  await expect(page.getByText('Signed in as Student 0')).toBeVisible();
+  await expect(page.getByRole('button',{name:'Download expired session recovery 1',exact:true})).toBeVisible();
+  page.once('dialog',dialog => dialog.dismiss());
+  await page.getByRole('button',{name:'Dismiss expired session recovery',exact:true}).click();
+  await expect(page.getByRole('button',{name:'Download expired session recovery 1',exact:true})).toBeVisible();
+  page.once('dialog',dialog => dialog.accept());
+  await page.getByRole('button',{name:'Dismiss expired session recovery',exact:true}).click();
+  await expect(page.getByRole('region',{name:'Expired session recovery'})).toHaveCount(0);
+});
+
+test('standalone history restores connected editors and rejects a stale restore',async({page,browser})=>{
+  await standalone(page);
+  const editor=page.locator('.sv-postgres-editor');
+  const content=(target:typeof editor)=>target.evaluate(element=>{
+    const copy=element.cloneNode(true) as HTMLElement;
+    copy.querySelectorAll('.ProseMirror-widget').forEach(widget=>widget.remove());
+    return copy.textContent;
+  });
+  await editor.fill('First approved text');
+  await expect(page.getByTestId('editor-status')).toHaveText('Shared notes saved.');
+  await page.getByLabel('Version label',{exact:true}).fill('Approved baseline');
+  await page.getByRole('button',{name:'Save version',exact:true}).click();
+  await expect(page.getByText('Version saved.',{exact:true})).toBeVisible();
+  await page.getByLabel('Collaborator email').fill('postgres-e2e-1@example.test');
+  await page.getByRole('button',{name:'Share document',exact:true}).click();
+  await expect(page.getByText('Document shared.',{exact:true})).toBeVisible();
+  await editor.fill('Later collaborative text');
+  await expect(page.getByTestId('editor-status')).toHaveText('Shared notes saved.');
+  const context=await browser.newContext();
+  try {
+    const other=await context.newPage();
+    await login(other,1); await other.goto(page.url());
+    const remote=other.locator('.sv-postgres-editor');
+    await expect(remote).toHaveAttribute('contenteditable','true');
+    await expect.poll(()=>content(remote)).toBe('Later collaborative text');
+    await page.getByRole('button',{name:/View version: Approved baseline/}).click();
+    await expect(page.getByRole('region',{name:'Selected version'})).toContainText('First approved text');
+    page.once('dialog',dialog=>dialog.accept());
+    await page.getByRole('button',{name:'Restore selected version',exact:true}).click();
+    await expect.poll(()=>content(editor)).toBe('First approved text');
+    await expect.poll(()=>content(remote)).toBe('First approved text');
+    await page.getByRole('button',{name:/View version: restore-checkpoint/}).click();
+    await expect(page.getByRole('region',{name:'Selected version'})).toContainText('Later collaborative text');
+    await page.getByRole('button',{name:/View version: Approved baseline/}).click();
+    await remote.fill('New collaborator work');
+    await expect(other.getByTestId('editor-status')).toHaveText('Shared notes saved.');
+    await expect.poll(()=>content(editor)).toBe('New collaborator work');
+    page.once('dialog',dialog=>dialog.accept());
+    await page.getByRole('button',{name:'Restore selected version',exact:true}).click();
+    await expect(page.getByRole('alert').filter({hasText:'Document changed. Select the version again'})).toBeVisible();
+    await expect.poll(()=>content(editor)).toBe('New collaborator work');
+    await page.route('**/steps',route=>route.abort());
+    await editor.fill('Pending local text');
+    await expect(page.getByRole('button',{name:'Save version',exact:true})).toBeDisabled();
+    await expect(page.getByRole('button',{name:'Restore selected version',exact:true})).toBeDisabled();
+    await page.unroute('**/steps');
+    await expect(page.getByTestId('editor-status')).toHaveText('Shared notes saved.');
+    await page.reload();
+    await expect.poll(()=>content(editor)).toBe('Pending local text');
+    await expect(page.getByRole('button',{name:/View version: Approved baseline/})).toBeVisible();
+  } finally {await context.close();}
+});
+
+test('standalone history loads older versions through the real paginated API',async({page})=>{
+  await standalone(page);
+  const id=new URL(page.url()).searchParams.get('document');
+  for(let n=0;n<55;n++) {
+    const result=await page.request.post(`/api/postgres/documents/${id}/versions`,{headers:{origin:'http://localhost:3200'},data:{requestId:crypto.randomUUID(),expectedVersion:0,expectedRevision:0,label:`Saved draft ${n}`}});
+    expect(result.ok()).toBe(true);
+  }
+  await page.reload();
+  await expect(page.getByRole('button',{name:/View version: Saved draft 54 —/})).toBeVisible();
+  await expect(page.getByRole('button',{name:/View version: Saved draft 0 —/})).toHaveCount(0);
+  await page.getByRole('button',{name:'Load older versions',exact:true}).click();
+  await page.getByRole('button',{name:/View version: Saved draft 0 —/}).click();
+  await expect(page.getByRole('region',{name:'Selected version'})).toBeVisible();
+});
+
+for (const quota of [false,true]) test(`standalone restore preserves unsaved collaborator edits${quota?' with full storage':''}`,async({page,browser})=>{
+  await standalone(page);
+  const editor=page.locator('.sv-postgres-editor');
+  const saved=page.waitForResponse(response=>response.request().method()==='POST' && response.url().endsWith('/steps'));
+  await editor.fill('Original draft');
+  expect((await saved).ok()).toBe(true);
+  await expect(page.getByTestId('editor-status')).toHaveText('Shared notes saved.');
+  await expect(page.getByText('Wait for your current edits to save before saving or restoring a version.',{exact:true})).toHaveCount(0);
+  await expect(page.getByRole('button',{name:'Save version',exact:true})).toBeEnabled();
+  await page.getByLabel('Version label',{exact:true}).fill('Restore target');
+  await page.getByRole('button',{name:'Save version',exact:true}).click();
+  await expect(page.getByText('Version saved.',{exact:true})).toBeVisible();
+  await editor.fill('Current document');
+  await expect(page.getByTestId('editor-status')).toHaveText('Shared notes saved.');
+  const id=new URL(page.url()).searchParams.get('document');
+  const headers={origin:'http://localhost:3200'};
+  const versions=await (await page.request.get(`/api/postgres/documents/${id}/versions`)).json();
+  const target=versions.items.find((item:{label:string})=>item.label==='Restore target');
+  expect((await page.request.post(`/api/postgres/documents/${id}/share`,{headers,data:{email:'postgres-e2e-1@example.test',role:'editor'}})).ok()).toBe(true);
+  const context=await browser.newContext();
+  try {
+    const other=await context.newPage();await login(other,1);await other.goto(page.url());
+    const remote=other.locator('.sv-postgres-editor');
+    await expect(remote).toHaveAttribute('contenteditable','true');
+    await expect(remote).toContainText('Current document');
+    await other.route('**/steps',route=>route.request().method()==='POST'?route.abort():route.continue());
+    if(quota) await other.evaluate(()=>{
+      const original=Storage.prototype.setItem;
+      Storage.prototype.setItem=function(key,value){if(key.startsWith('postgres-editor:'))throw new DOMException('Quota exceeded','QuotaExceededError');return original.call(this,key,value);};
+    });
+    await remote.evaluate(element=>{
+      const node=element.querySelector('p')!.firstChild!;
+      const range=document.createRange();range.setStart(node,4);range.collapse(true);
+      const selection=window.getSelection()!;selection.removeAllRanges();selection.addRange(range);(element as HTMLElement).focus();
+    });
+    await other.keyboard.insertText('UNSAVED ');
+    await expect(remote).toContainText('UNSAVED');
+    const snapshot=await (await page.request.get(`/api/postgres/documents/${id}/document`)).json();
+    // An unchanged restore must not replace the document or interrupt the
+    // other editor's pending insertion, even when its recovery storage is full.
+    const sameResponse=await page.request.post(`/api/postgres/documents/${id}/versions`,{headers,data:{requestId:crypto.randomUUID(),expectedVersion:snapshot.version,expectedRevision:0,label:'Unchanged content'}});
+    expect(sameResponse.ok()).toBe(true);
+    const same=await sameResponse.json();
+    const unchanged=await page.request.post(`/api/postgres/documents/${id}/versions/${same.id}/restore`,{headers,data:{requestId:crypto.randomUUID(),expectedVersion:snapshot.version,expectedRevision:0}});
+    expect(unchanged.ok()).toBe(true);
+    expect(await unchanged.json()).toEqual({version:snapshot.version});
+    const polled=await other.waitForResponse(response=>response.request().method()==='GET' && response.url().includes(`/documents/${id}/steps?version=${snapshot.version}`));
+    expect(polled.ok()).toBe(true);
+    expect((await polled.json()).steps).toEqual([]);
+    await expect(remote).toContainText('CurrUNSAVED ent document');
+    await expect(remote).toHaveAttribute('contenteditable','true');
+    await expect(other.getByRole('button',{name:'Save version',exact:true})).toBeDisabled();
+    await expect(other.getByRole('alert').filter({hasText:'A remote change would discard unsaved edits'})).toHaveCount(0);
+    // The unchanged restore still advances the title revision.
+    expect((await page.request.post(`/api/postgres/documents/${id}/versions/${target.id}/restore`,{headers,data:{requestId:crypto.randomUUID(),expectedVersion:snapshot.version,expectedRevision:1}})).ok()).toBe(true);
+    await expect(other.getByRole('alert').filter({hasText:'A remote change would discard unsaved edits'})).toBeVisible();
+    await expect(remote).toContainText('UNSAVED');
+    await expect(remote).toHaveAttribute('contenteditable','false');
+    await expect(other.getByRole('button',{name:'Save version',exact:true})).toBeDisabled();
+    const download=other.waitForEvent('download');
+    await other.getByRole('button',{name:'Export current notes recovery',exact:true}).click();
+    const stream=await (await download).createReadStream();
+    const chunks:Buffer[]=[];for await(const chunk of stream!)chunks.push(Buffer.from(chunk));
+    const {readEditorRecovery}=await import('../website/src/lib/postgres/editor-recovery');
+    const {postgresEditorSchema}=await import('../website/src/lib/postgres/editor-schema');
+    const {Step}=await import('@tiptap/pm/transform');
+    const recovery=readEditorRecovery(Buffer.concat(chunks).toString('utf8'))!;
+    expect(recovery).not.toBeNull();
+    let content=postgresEditorSchema.nodeFromJSON(recovery.content);
+    for(const step of recovery.steps)content=Step.fromJSON(postgresEditorSchema,step).apply(content).doc!;
+    expect(content.textContent).toBe('CurrUNSAVED ent document');
+    await other.getByRole('button',{name:'Preserve recovery and reload latest',exact:true}).click();
+    if(quota){
+      await expect(other.getByRole('alert').filter({hasText:'Could not preserve recovery'})).toBeVisible();
+      await expect(remote).toContainText('UNSAVED');
+    }else{
+      await expect(remote).toHaveAttribute('contenteditable','true');
+      await expect(remote).toContainText('Original draft');
+      await expect.poll(()=>other.evaluate(()=>Object.keys(localStorage).filter(key=>key.startsWith('postgres-editor:')).length)).toBe(1);
+      const raw=await other.evaluate(()=>localStorage.getItem(Object.keys(localStorage).find(key=>key.startsWith('postgres-editor:'))!));
+      expect(readEditorRecovery(raw)).toEqual(recovery);
+      await other.getByText('Shared notes recovery copies (1)',{exact:true}).click();
+      await expect(other.getByRole('button',{name:'Export shared notes recovery',exact:true})).toBeVisible();
+      // Reopening the original client must pause again rather than replaying
+      // its stale insertion into the restored document or deleting the copy.
+      await other.getByRole('button',{name:'Open shared notes recovery',exact:true}).click();
+      await expect(remote).toContainText('CurrUNSAVED ent document');
+      await expect(other.getByRole('alert').filter({hasText:'A remote change would discard unsaved edits'})).toBeVisible();
+      await expect(remote).toHaveAttribute('contenteditable','false');
+      await expect(other.getByRole('button',{name:'Save version',exact:true})).toBeDisabled();
+      const reopened=await other.evaluate(()=>Object.keys(localStorage).filter(key=>key.startsWith('postgres-editor:')).map(key=>localStorage.getItem(key)));
+      expect(reopened).toEqual([raw]);
+      expect(readEditorRecovery(reopened[0])).toEqual(recovery);
+      const latestResponse=await page.request.get(`/api/postgres/documents/${id}/document`);
+      expect(latestResponse.ok()).toBe(true);
+      const latest=await latestResponse.json();
+      expect(postgresEditorSchema.nodeFromJSON(latest.content).textContent).toBe('Original draft');
+      expect(latest.version).toBe(snapshot.version+1);
+    }
+  }finally{await context.close();}
 });

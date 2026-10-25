@@ -1,7 +1,7 @@
 "use client";
 
-import { api } from "@convex/_generated/api";
-import { useMutation } from "convex/react";
+import { request } from "@/lib/postgres/client";
+import { useMutation } from "@tanstack/react-query";
 import { ExternalLink, Loader2, Puzzle, ShieldCheck } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
@@ -10,7 +10,7 @@ import { Button } from "@/components/ui/button";
 import { errorMessage } from "@/lib/utils";
 
 export default function ExtensionPage() {
-  const revokeAll = useMutation(api.extension.revokeAllForCurrentUser);
+  const revokeAll = useMutation({mutationFn:()=>request<{revoked:number}>("extension/revoke-all",{})}).mutateAsync;
   const [revoking, setRevoking] = useState(false);
 
   const onRevokeAll = async () => {

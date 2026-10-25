@@ -2,6 +2,7 @@ import { z } from "zod";
 import { postgresEditorSchema } from "./editor-schema";
 import { Step } from "@tiptap/pm/transform";
 import type { DocumentSnapshot } from "./contracts";
+import { validateEditorTables } from './table-validation';
 
 const recoverySchema = z.object({ clientId: z.string().uuid(), version: z.number().int().min(0),
   content: z.record(z.string(), z.unknown()), steps: z.array(z.record(z.string(), z.unknown())) });
@@ -14,12 +15,14 @@ export function readEditorRecovery(raw: string | null): EditorRecovery | null {
     const value = recoverySchema.parse(JSON.parse(raw));
     let doc = postgresEditorSchema.nodeFromJSON(value.content);
     doc.check();
+    validateEditorTables(doc);
     for (const json of value.steps) {
       const result = Step.fromJSON(postgresEditorSchema, json).apply(doc);
       if (!result.doc || result.failed) return null;
       doc = result.doc;
     }
     doc.check();
+    validateEditorTables(doc);
     return value;
   } catch { return null; }
 }

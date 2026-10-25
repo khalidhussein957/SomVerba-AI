@@ -1,28 +1,50 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { EditorContent, useEditor } from "@tiptap/react";
+import { EditorContent, useEditor, type Editor } from "@tiptap/react";
 import { Extension } from "@tiptap/core";
-import { collab, getVersion, receiveTransaction, sendableSteps } from "prosemirror-collab";
+import { collab, getVersion, sendableSteps } from "prosemirror-collab";
 import { Step } from "@tiptap/pm/transform";
 import { EditorState } from "@tiptap/pm/state";
 import { EditorSession } from "./editor-session";
+import { DocumentRecovery } from "./document-recovery";
+import { DocumentDiscussions } from "./discussions";
+import { PostgresEditorToolbar } from "./editor-toolbar";
+import { validateEditorTables } from '@/lib/postgres/table-validation';
 import { HttpError, request } from "@/lib/postgres/client";
 import type { DocumentChanges, DocumentSnapshot, Project, StepBatch } from "@/lib/postgres/contracts";
 import { postgresEditorExtensions, postgresEditorSchema } from "@/lib/postgres/editor-schema";
 import { freshEditor, readEditorRecovery } from "@/lib/postgres/editor-recovery";
 import { correctedSteps } from "@/lib/postgres/editor-retry";
+import { rebasePreservingPending } from "@/lib/postgres/editor-rebase";
 import { CollabCursors, collabCursorsKey, type RemoteCursor } from "@/components/editor/extensions/collab-cursors";
 
-export function PostgresEditor({ project, userId }: { project: Project; userId: string }) {
-  const query = useQuery({ queryKey: ["postgres", userId, project.id, "document"],
-    queryFn: () => request<DocumentSnapshot>(`projects/${project.id}/document`) });
-  if (query.error && !query.data) return <p role="alert">{query.error.message}</p>;
-  if (!query.data) return <p>Loading shared notes…</p>;
-  return <EditorSession base={`postgres-editor:v1:${userId}:${project.id}`}>{(key, onPending) =>
-    <SharedEditor key={key} recoveryKey={key} onPending={onPending} project={project} userId={userId} snapshot={query.data} />}</EditorSession>;
+type EditorDocument = Pick<Project, "id" | "role" | "archived">;
+export type PendingEditorRecovery = { userId: string; documentId: string; raw: string };
+const pendingEditors = new Set<() => PendingEditorRecovery | null>();
+export function capturePendingEditors() {
+  return Array.from(pendingEditors, capture => capture()).filter((value): value is PendingEditorRecovery => value !== null);
 }
-function SharedEditor({ project, userId, snapshot, recoveryKey, onPending }: { project: Project; userId: string; snapshot: DocumentSnapshot; recoveryKey: string; onPending: (value: boolean) => void }) {
+export function canLeavePostgresEditor() {
+  return !document.querySelector('[data-editor-recovery-failed="true"]') || window.confirm("Browser recovery is unavailable. Leave and risk losing unsaved document edits?");
+}
+export type EditorSyncState = {version:number;pending:boolean};
+export type EditorControls={editor:Editor;flush:()=>Promise<number>;refresh:()=>Promise<unknown>;pending:boolean};
+type RenderEditor=(controls:EditorControls)=>ReactNode;
+function EditorRenderer({render,...controls}:EditorControls&{render:RenderEditor}) {return render(controls);}
+export function PostgresEditor({ project, userId, resource = "projects", onSyncState,renderEditor }: { project: EditorDocument; userId: string; resource?: "projects" | "documents"; onSyncState?: (value:EditorSyncState)=>void;renderEditor?:RenderEditor }) {
+  const query = useQuery({ queryKey: ["postgres", userId, project.id, "document"],
+    queryFn: async () => {
+      const snapshot=await request<DocumentSnapshot>(`${resource}/${project.id}/document`);
+      validateEditorTables(postgresEditorSchema.nodeFromJSON(snapshot.content));
+      return snapshot;
+    } });
+  if (query.error && !query.data) return <><p role="alert">{query.error.message}</p><DocumentRecovery userId={userId} id={project.id}/></>;
+  if (!query.data) return <p>Loading shared notes…</p>;
+  return <EditorSession key={`${userId}:${project.id}`} base={`postgres-editor:v1:${userId}:${project.id}`}>{(key, onPending) =>
+    <SharedEditor key={key} recoveryKey={key} onPending={onPending} onSyncState={onSyncState} resource={resource} project={project} userId={userId} snapshot={query.data} renderEditor={renderEditor} />}</EditorSession>;
+}
+function SharedEditor({ project, userId, snapshot, recoveryKey, onPending, resource, onSyncState,renderEditor }: { project: EditorDocument; resource: "projects" | "documents"; userId: string; snapshot: DocumentSnapshot; recoveryKey: string; onPending: (value: boolean) => void; onSyncState?: (value:EditorSyncState)=>void;renderEditor?:RenderEditor }) {
   const [initial] = useState(() => {
     try {
       const key = recoveryKey;
@@ -34,6 +56,13 @@ function SharedEditor({ project, userId, snapshot, recoveryKey, onPending }: { p
   const confirmed = useRef(postgresEditorSchema.nodeFromJSON(initial.recovery.content));
   const [message, setMessage] = useState(initial.warning || "Connecting shared notes…");
   const [storageWarning, setStorageWarning] = useState(initial.warning);
+  const [hasPending,setHasPending] = useState(false);
+  useEffect(() => {
+    if (!storageWarning || !hasPending) return;
+    const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ""; };
+    window.addEventListener("beforeunload",warn);
+    return () => window.removeEventListener("beforeunload",warn);
+  },[storageWarning,hasPending]);
   const batch = useRef<StepBatch | null>(null);
   const sending = useRef(false);
   const blocked = useRef(false);
@@ -41,13 +70,14 @@ function SharedEditor({ project, userId, snapshot, recoveryKey, onPending }: { p
   const restored = useRef(false);
   const [ready, setReady] = useState(false);
   const [denied, setDenied] = useState(false);
-  const editable = !denied && project.role !== "viewer" && !project.archived && !initial.warning.startsWith("Unreadable");
+  const [conflict,setConflict] = useState(false);
+  const editable = !conflict && !denied && project.role !== "viewer" && !project.archived && !initial.warning.startsWith("Unreadable");
   const cursor = useMutation({ mutationFn: (value: { anchor: number; head: number; version: number }) =>
-    request(`projects/${project.id}/cursors`, { ...value, sessionId: initial.recovery.clientId }) });
+    request(`${resource}/${project.id}/cursors`, { ...value, sessionId: initial.recovery.clientId }) });
   const sendCursor = cursor.mutate;
   const editor = useEditor({ immediatelyRender: false, editable: editable && ready,
     content: initial.recovery.content,
-    editorProps: { attributes: { class: "sv-postgres-editor min-h-48 rounded border p-4", "aria-label": "Shared document" } },
+    editorProps: { attributes: { class: "sv-postgres-editor sv-editor-root prose dark:prose-invert max-w-none min-h-48 rounded border p-4", "aria-label": "Shared document" } },
     extensions: [...postgresEditorExtensions,
       Extension.create({ name: "postgresCollab", addProseMirrorPlugins: () => [collab({ version: initial.recovery.version, clientID: initial.recovery.clientId })] }),
       // configure stores this callback; only cursor events invoke it.
@@ -62,9 +92,12 @@ function SharedEditor({ project, userId, snapshot, recoveryKey, onPending }: { p
         editor.view.dispatch(tr);
       }
       setReady(true);
+      onSyncState?.({version:getVersion(editor.state),pending:!!sendableSteps(editor.state)});
     },
     onTransaction({ editor }) {
       const pending = sendableSteps(editor.state);
+      onSyncState?.({version:getVersion(editor.state),pending:!!pending});
+      setHasPending(!!pending);
       onPending(!!pending);
       try {
         if (pending) localStorage.setItem(initial.key, JSON.stringify({ clientId: initial.recovery.clientId,
@@ -77,18 +110,51 @@ function SharedEditor({ project, userId, snapshot, recoveryKey, onPending }: { p
     enabled: !!editor && ready, refetchInterval: 1000, refetchIntervalInBackground: true,
     queryFn: async () => {
       const from = getVersion(editor!.state);
-      return { ...await request<DocumentChanges>(`projects/${project.id}/steps?version=${from}`), from };
+      return { ...await request<DocumentChanges>(`${resource}/${project.id}/steps?version=${from}`), from };
     } });
+  useEffect(() => {
+    if (!editor) return;
+    const capture = () => {
+      const pending = sendableSteps(editor.state);
+      return pending ? {userId,documentId:project.id,raw:JSON.stringify({
+        clientId:initial.recovery.clientId,version:getVersion(editor.state),
+        content:confirmed.current.toJSON(),steps:pending.steps.map(step => step.toJSON()),
+      })} : null;
+    };
+    pendingEditors.add(capture);
+    return () => { pendingEditors.delete(capture); };
+  },[editor,userId,project.id,initial.recovery.clientId]);
   const cursors = useQuery({ queryKey: ["postgres", userId, project.id, "cursors"],
-    queryFn: () => request<RemoteCursor[]>(`projects/${project.id}/cursors`), refetchInterval: 2000 });
-  const submit = useMutation({ mutationFn: (value: StepBatch) => request<{ version: number }>(`projects/${project.id}/steps`, value) });
+    queryFn: () => request<RemoteCursor[]>(`${resource}/${project.id}/cursors`), refetchInterval: 2000 });
+  const submit = useMutation({ mutationFn: (value: StepBatch) => request<{ version: number }>(`${resource}/${project.id}/steps`, value) });
   const submitSteps = submit.mutateAsync;
   const refresh = changes.refetch;
+  const resume=useMutation({mutationFn:async()=>{
+    const access=await request<EditorDocument>(`${resource}/${project.id}`);
+    if(access.role==="viewer" || access.archived) throw new Error("Editing access has not been restored.");
+  },onSuccess:()=>{
+    if(!editor || editor.isDestroyed)return;
+    setDenied(false);
+    setMessage("Access verified. Resuming shared notes…");
+  }});
+  useEffect(()=>{
+    // A permission check must never clear a conflict or a rejected-content pause.
+    if(!denied && !conflict && !rejected) blocked.current=false;
+  },[denied,conflict,rejected]);
   useEffect(() => {
-    if (!editor || !ready || !changes.data || changes.data.from !== getVersion(editor.state)) return;
+    if (!editor || !ready || conflict || !changes.data || changes.data.from !== getVersion(editor.state)) return;
     const data = changes.data;
     if (data.steps.length) {
       const steps = data.steps.map(json => Step.fromJSON(editor.schema, json));
+      const transaction = rebasePreservingPending(editor.state,steps,data.clientIds);
+      if (!transaction) {
+        blocked.current = true;
+        editor.setEditable(false);
+        // eslint-disable-next-line react-hooks/set-state-in-effect -- Mirror the imperative editor's rejected remote transaction in its recovery UI.
+        setConflict(true);
+        setMessage("Synchronization paused to protect unsaved edits.");
+        return;
+      }
       // The recovery document uses the shared schema instance. ProseMirror
       // node types from an editor's separate schema are not interchangeable.
       for (const json of data.steps) {
@@ -98,11 +164,11 @@ function SharedEditor({ project, userId, snapshot, recoveryKey, onPending }: { p
         confirmed.current = next.doc;
       }
       batch.current = null;
-      editor.view.dispatch(receiveTransaction(editor.state, steps, data.clientIds));
+      editor.view.dispatch(transaction);
     }
     // The imperative editor has just consumed the server acknowledgement.
     if (!blocked.current) setMessage(sendableSteps(editor.state) ? "Saving shared notes…" : "Shared notes saved.");
-  }, [editor, ready, changes.data]);
+  }, [editor, ready, changes.data, conflict]);
   useEffect(() => { if (editor && cursors.data) editor.view.dispatch(editor.state.tr.setMeta(collabCursorsKey, cursors.data)); }, [editor, cursors.data]);
   useEffect(() => { if (editor) editor.setEditable(editable && ready); }, [editor, editable, ready]);
   useEffect(() => {
@@ -160,8 +226,41 @@ function SharedEditor({ project, userId, snapshot, recoveryKey, onPending }: { p
     const link = document.createElement("a"); link.href = url; link.download = "shared-notes-recovery.json"; link.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
-  return <section><p role="status" data-testid="editor-status">{changes.error?.message ?? message}</p>
+  function preserveAndReload() {
+    if (!editor) return;
+    const raw=JSON.stringify({clientId:initial.recovery.clientId,version:getVersion(editor.state),content:confirmed.current.toJSON(),
+      steps:sendableSteps(editor.state)?.steps.map(step=>step.toJSON()) ?? []});
+    try {
+      localStorage.setItem(initial.key,raw);
+      if (localStorage.getItem(initial.key)!==raw) throw new Error("Recovery not stored");
+      // A fresh editor must use a new client ID; the old copy remains available for export/review.
+      sessionStorage.removeItem(`postgres-editor:v1:${userId}:${project.id}`);
+    } catch {setStorageWarning("Could not preserve recovery. Export your current notes before leaving this page.");return;}
+    window.location.reload();
+  }
+  const flush=useCallback(async()=>{
+    if(!editor)throw new Error('Editor is loading');
+
+      const deadline=Date.now()+20000;
+      while(sendableSteps(editor.state)){
+        if(blocked.current || editor.isDestroyed || Date.now()>deadline)throw new Error('Save pending edits before continuing. Your recovery copy is preserved.');
+        await new Promise(resolve=>setTimeout(resolve,50));
+      }
+      return getVersion(editor.state);
+
+  },[editor]);
+  const status=hasPending && message==='Shared notes saved.'?'Saving shared notes…':message;
+  return <section data-editor-recovery-failed={!!storageWarning && hasPending}><p role="status" data-testid="editor-status">{changes.error?.message ?? status}</p>
     <button onClick={exportCurrent}>Export current notes recovery</button>
+    {denied && !conflict && !rejected && <p role="alert">Editing stopped after an access error. Your unsaved edits are preserved. <button disabled={resume.isPending} onClick={()=>resume.mutate()}>Check access and resume editing</button></p>}
+    {resume.error && <p role="alert">{resume.error.message}</p>}
+    {conflict && <p role="alert">A remote change would discard unsaved edits. Your editor and recovery have been kept unchanged. Export your notes, or <button onClick={preserveAndReload}>Preserve recovery and reload latest</button> to continue with the server document.</p>}
     {rejected && <p role="alert">The server rejected these notes. Correct the content, then <button onClick={retryCorrected}>Retry corrected notes</button>. Your browser copy is preserved.</p>}
-    {storageWarning && <p role="alert">{storageWarning}</p>}<p>{cursors.data?.map(c => c.name).join(", ")}</p><EditorContent editor={editor} /></section>;
+    {storageWarning && <p role="alert">{storageWarning}</p>}<p>{cursors.data?.map(c => c.name).join(", ")}</p>
+    {editor && renderEditor ? <EditorRenderer render={renderEditor} editor={editor} pending={hasPending} refresh={refresh} flush={flush}/> : <>
+      {editor && <PostgresEditorToolbar editor={editor} editable={editable && ready}/>}
+      <EditorContent editor={editor} />
+      {resource==="documents" && editor && <DocumentDiscussions id={project.id} userId={userId} editor={editor} editable={editable && ready}/>}
+    </>}
+    </section>;
 }

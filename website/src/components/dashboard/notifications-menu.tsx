@@ -1,8 +1,8 @@
 "use client";
 
-import { api } from "@convex/_generated/api";
-import type { Id } from "@convex/_generated/dataModel";
-import { useMutation, useQuery } from "convex/react";
+import {useInboxPage,useReadNotifications} from "@/lib/postgres/notifications-client";
+
+
 import { Bell } from "lucide-react";
 import Link from "next/link";
 import {
@@ -25,9 +25,9 @@ import { cn } from "@/lib/utils";
 export function NotificationsMenu() {
   // Single-query surface — halves the live-query invalidation
   // traffic vs. subscribing separately to `list` + `unreadCount`.
-  const data = useQuery(api.notifications.listWithUnread, {});
-  const markRead = useMutation(api.notifications.markRead);
-  const markAllRead = useMutation(api.notifications.markAllRead);
+  const data = useInboxPage().data;
+  const markRead = useReadNotifications().mutate;
+  const markAllRead = () => markRead({ids:null});
 
   const notifications = data?.items;
   const unreadCount = data?.unreadCount ?? 0;
@@ -61,7 +61,7 @@ export function NotificationsMenu() {
           {unreadCount > 0 && (
             <button
               type="button"
-              onClick={() => void markAllRead({})}
+              onClick={() => void markAllRead()}
               className="text-[11px] text-primary underline-offset-4 hover:underline"
             >
               Mark all read
@@ -144,4 +144,4 @@ function formatRelative(ts: number): string {
 
 // Marker export so future refactors don't lose the Id import if a
 // consumer switches to a route-based lookup.
-export type NotificationDocId = Id<"documents">;
+export type NotificationDocId = string;

@@ -21,7 +21,7 @@ import { cn } from "@/lib/utils";
  * animated price counter, confetti on annual toggle, and a
  * highlighted "most popular" plan. Data is passed in via `plans`;
  * the caller decides how to source it (static list for marketing
- * pages, or Convex `publicPlans` query for a live source of truth).
+ * pages, or PostgreSQL public plans endpoint for a live source of truth).
  */
 
 export type PricingPlan = {

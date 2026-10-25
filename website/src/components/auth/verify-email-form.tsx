@@ -1,7 +1,7 @@
 "use client";
 
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useAuthActions } from "@convex-dev/auth/react";
+import { useAppAuth } from "@/lib/postgres/session";
 import { ArrowLeft, CheckCircle2, LoaderCircle, Mail } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -23,7 +23,7 @@ export function VerifyEmailForm() {
   const searchParams = useSearchParams();
   const emailFromUrl = searchParams.get("email") ?? "";
   const redirectTo = searchParams.get("redirect") ?? "/dashboard";
-  const { signIn } = useAuthActions();
+  const { signIn } = useAppAuth();
   const [isLoading, setIsLoading] = useState(false);
   const [resending, setResending] = useState(false);
   const [isComplete, setIsComplete] = useState(false);
@@ -74,10 +74,10 @@ export function VerifyEmailForm() {
     }
     setResending(true);
     try {
-      // Re-issuing the signUp flow re-sends the verification email for the
-      // pending account. Convex Auth returns { signingIn: false } here.
+      // The resend flow requests a new verification email for the
+      // pending account. Authentication completes after code verification.
       // We ignore the response; a fresh code is emailed regardless.
-      await signIn("resend-otp-email-verification", { email });
+      await signIn("password", { email,flow:'resend' });
       toast.success("A new code is on the way.");
     } catch (err) {
       console.error("resend verify code error:", err);

@@ -1,5 +1,5 @@
 import React from "react";
-import { safeWebUrl, type Provenance, type OpenAccess } from "../../../../convex/researchMetadata";
+import { safeWebUrl, type Provenance, type OpenAccess } from "../../../../shared/research-metadata";
 
 export function SourceMetadata({ provenance, openAccess }: {
   provenance?: Provenance[];

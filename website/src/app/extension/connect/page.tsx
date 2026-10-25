@@ -1,11 +1,12 @@
 "use client";
 
-import { api } from "@convex/_generated/api";
-import { useConvexAuth, useMutation } from "convex/react";
+import { usePostgresSession } from "@/lib/postgres/session";
+import { request } from "@/lib/postgres/client";
+import { useMutation } from "@tanstack/react-query";
 import { CheckCircle2, Copy, LoaderCircle, Puzzle } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { useCallback, useState } from "react";
+import { Suspense, useCallback, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { errorMessage } from "@/lib/utils";
@@ -31,14 +32,17 @@ const ALLOWED_EXTENSION_IDS = (process.env.NEXT_PUBLIC_EXTENSION_IDS ?? "")
   .map((id) => id.trim())
   .filter(Boolean);
 
-export default function ExtensionConnectPage() {
+export default function ExtensionConnectPage() {return <Suspense fallback={<p>Loading extension connection…</p>}><ExtensionConnect /></Suspense>;}
+function ExtensionConnect() {
   const searchParams = useSearchParams();
-  const extensionId = searchParams.get("ext");
+  const extensionId = searchParams.get("ext") || null;
   const extensionAllowed =
     extensionId === null || ALLOWED_EXTENSION_IDS.includes(extensionId);
   const returnTo = searchParams.get("returnTo");
-  const { isAuthenticated, isLoading } = useConvexAuth();
-  const mintToken = useMutation(api.extension.mintForCurrentUser);
+  const session = usePostgresSession();
+  const isAuthenticated=!!session.data?.user.emailVerified,isLoading=session.isPending;
+  const mint = useMutation({mutationFn:()=>request<{code:string}>("extension/mint",{extensionId})});
+  const mintToken=mint.mutateAsync;
   const [state, setState] = useState<
     | { kind: "idle" }
     | { kind: "minting" }
@@ -49,7 +53,7 @@ export default function ExtensionConnectPage() {
   const startHandoff = useCallback(async () => {
     setState({ kind: "minting" });
     try {
-      const { token } = await mintToken();
+      const { code: token } = await mintToken();
       const runtime = getChromeRuntime();
       if (extensionId && runtime?.sendMessage) {
         try {
@@ -60,7 +64,7 @@ export default function ExtensionConnectPage() {
             );
             runtime.sendMessage!(
               extensionId,
-              { type: "somverba/set-token", token },
+              { type: "somverba/set-code", code: token },
               (response: unknown) => {
                 window.clearTimeout(timeout);
                 if (response && (response as { ok?: boolean }).ok) resolve();
@@ -107,9 +111,10 @@ export default function ExtensionConnectPage() {
   }
 
   if (!isAuthenticated) {
-    const next = encodeURIComponent(
-      `/extension/connect?ext=${extensionId ?? ""}&returnTo=${returnTo ?? ""}`,
-    );
+    const params=new URLSearchParams();
+    if(extensionId)params.set("ext",extensionId);
+    if(returnTo)params.set("returnTo",returnTo);
+    const next=encodeURIComponent(`/extension/connect${params.size?`?${params}`:""}`);
     return (
       <Shell>
         <Puzzle className="mx-auto size-10 text-primary" />

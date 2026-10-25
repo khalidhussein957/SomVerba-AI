@@ -1,143 +1,16 @@
-"use client";
-
-import { api } from "@convex/_generated/api";
-import type { Id } from "@convex/_generated/dataModel";
-import { useAction, useQuery } from "convex/react";
-import { Coins, Loader2 } from "lucide-react";
-import { useState } from "react";
-import { toast } from "sonner";
-import { Button } from "@/components/ui/button";
-import { formatDate, formatUsdCents } from "@/lib/format";
-import { errorMessage } from "@/lib/utils";
-
-const CREDIT_REASON_LABELS = {
-  purchase: "Bought",
-  spend: "Used",
-  refund: "Refunded",
-} as const;
-
-/**
- * Prepaid AI credits: the caller's own account, or (with `workspaceId`)
- * a Team workspace's, which only its admins (`canBuy`) top up.
- */
-export function CreditsCard({
-  workspaceId,
-  canBuy = true,
-}: {
-  workspaceId?: Id<"workspaces">;
-  canBuy?: boolean;
-}) {
-  const mine = useQuery(api.credits.myBalance, workspaceId ? "skip" : {});
-  const team = useQuery(
-    api.credits.workspaceBalance,
-    workspaceId ? { workspaceId } : "skip",
-  );
-  const account = workspaceId ? team : mine;
-  const packs = useQuery(api.credits.packs);
-  const costs = useQuery(api.credits.costs);
-  const buyPack = useAction(api.credits.buyPack);
-  const [busyKey, setBusyKey] = useState<string | null>(null);
-
-  const onBuy = async (packKey: string) => {
-    setBusyKey(packKey);
-    try {
-      const { checkoutUrl } = await buyPack({ packKey, workspaceId });
-      window.location.assign(checkoutUrl);
-    } catch (err) {
-      toast.error(errorMessage(err, "Checkout failed."));
-      setBusyKey(null);
-    }
-  };
-
-  return (
-    <div className="rounded-2xl border border-border bg-card p-5">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <p className="flex items-center gap-2 text-sm font-semibold">
-            <Coins className="size-4" />
-            {workspaceId ? "AI credits (workspace)" : "AI credits"}
-          </p>
-          <p className="mt-1 text-xs text-muted-foreground">
-            {workspaceId
-              ? "Members' AI actions in this workspace use these once their monthly allowance runs out. "
-              : "Used when your monthly allowance runs out. "}
-            They don&apos;t expire. Costs vary by feature.
-          </p>
-          {workspaceId && team?.isTeam === false && (
-            <p className="mt-1 text-xs text-muted-foreground">
-              Workspace credits need a Team plan.
-            </p>
-          )}
-          {costs && (
-            <details className="mt-1 text-xs">
-              <summary className="cursor-pointer text-primary">
-                See costs
-              </summary>
-              <p className="mt-2 text-muted-foreground">
-                Premium (long text) actions cost {costs.largeTierMultiplier}×.
-              </p>
-              <ul className="mt-1 grid gap-x-6 gap-y-0.5 sm:grid-cols-2">
-                {costs.features.map((f) => (
-                  <li key={f.feature} className="flex justify-between gap-3">
-                    <span className="text-muted-foreground">{f.name}</span>
-                    <span className="font-mono">{f.cost}</span>
-                  </li>
-                ))}
-              </ul>
-            </details>
-          )}
-        </div>
-        <p className="text-2xl font-semibold tracking-tight">
-          {account ? account.balance.toLocaleString() : "—"}
-          <span className="ml-1 text-sm font-medium text-muted-foreground">
-            credits
-          </span>
-        </p>
-      </div>
-
-      {canBuy && team?.isTeam !== false && packs && packs.length > 0 && (
-        <div className="mt-4 grid gap-3 sm:grid-cols-3">
-          {packs.map((p) => (
-            <div
-              key={p.key}
-              className="flex items-center justify-between gap-3 rounded-lg border border-border bg-background px-3 py-2"
-            >
-              <div>
-                <p className="text-sm font-semibold">
-                  {p.credits.toLocaleString()} credits
-                </p>
-                <p className="text-xs text-muted-foreground">
-                  {formatUsdCents(p.priceCents, { maximumFractionDigits: 2 })}
-                </p>
-              </div>
-              <Button
-                size="sm"
-                onClick={() => onBuy(p.key)}
-                disabled={busyKey !== null}
-              >
-                {busyKey === p.key && <Loader2 className="size-4 animate-spin" />}
-                Buy
-              </Button>
-            </div>
-          ))}
-        </div>
-      )}
-
-      {account && account.recent.length > 0 && (
-        <ul className="mt-4 grid gap-1 text-xs">
-          {account.recent.map((r) => (
-            <li key={r._id} className="flex justify-between gap-3">
-              <span className="text-muted-foreground">
-                {formatDate(r.createdAt)} · {CREDIT_REASON_LABELS[r.reason]}
-                {"actorName" in r && r.actorName ? ` · ${r.actorName}` : ""}
-              </span>
-              <span className="font-mono font-semibold">
-                {r.delta > 0 ? `+${r.delta}` : r.delta}
-              </span>
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>
-  );
+'use client';
+import {useState} from 'react';
+import {useQuery,useMutation} from '@tanstack/react-query';
+import {request} from '@/lib/postgres/client';
+import {usePostgresSession} from '@/lib/postgres/session';
+export function CreditsCard({workspaceId,canBuy=true}:{workspaceId?:string;canBuy?:boolean}){
+ const user=usePostgresSession().data?.user.id;
+ const [order,setOrder]=useState<{key:string;id:string}|null>(null);
+ const query=useQuery({queryKey:['postgres',user,'credits',workspaceId],enabled:!!user,queryFn:()=>request<{balance:number;packs:{key:string;credits:number;priceCents:number}[];ledger:{delta:number;reason:string;createdAt:string}[];costs:{feature:string;cost:number}[];largeTierMultiplier:number}>(`billing/credits${workspaceId?`?workspaceId=${encodeURIComponent(workspaceId)}`:''}`),refetchInterval:5000});
+ const buy=useMutation({mutationFn:(input:{key:string;id:string})=>request<{url:string}>('billing/credits-checkout',{requestId:input.id,packKey:input.key,...(workspaceId?{workspaceId}:{})}),onSuccess:result=>window.location.assign(result.url)});
+ return <section className="space-y-3 rounded-xl border p-5"><h2 className="text-xl font-semibold">{workspaceId?'Workspace AI credits':'AI credits'}</h2><p>Credits do not expire. They are used after the monthly allowance and do not unlock features outside your plan.</p><p className="text-2xl">{query.data?.balance.toLocaleString()??'…'} credits</p>{query.error&&<p role="alert">{query.error.message}</p>}{buy.error&&<p role="alert">{buy.error.message}</p>}
+ {canBuy&&<div className="flex flex-wrap gap-3">{query.data?.packs.map(pack=><button className="rounded border p-3" key={pack.key} disabled={buy.isPending} onClick={()=>{const input=order?.key===pack.key?order:{key:pack.key,id:crypto.randomUUID()};setOrder(input);buy.mutate(input);}}>Buy {pack.credits} credits · ${(pack.priceCents/100).toFixed(2)}</button>)}</div>}
+ <details><summary>Credit costs</summary><p>Standard actions cost one credit by default; claim detection costs two, evidence and project actions cost three. Premium actions cost {query.data?.largeTierMultiplier??3}×. Administrator overrides:</p><ul>{query.data?.costs.map(cost=><li key={cost.feature}>{cost.feature}: {cost.cost}</li>)}</ul></details>
+ <ul>{query.data?.ledger.map((entry,index)=><li key={index} className="flex justify-between"><span>{new Date(entry.createdAt).toLocaleDateString()} · {entry.reason}</span><span>{entry.delta>0?'+':''}{entry.delta}</span></li>)}</ul>
+ </section>;
 }

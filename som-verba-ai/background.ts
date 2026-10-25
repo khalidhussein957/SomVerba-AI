@@ -1,4 +1,5 @@
 import { TOKEN_STORAGE_KEY as TOKEN_KEY, WEB_URL } from "~lib/config"
+import {exchangeCode} from '~lib/api'
 
 const WEB_ORIGIN = new URL(WEB_URL).origin
 
@@ -13,10 +14,8 @@ chrome.runtime.onMessageExternal.addListener(
       sendResponse({ ok: false, error: "Untrusted sender" })
       return false
     }
-    if (message?.type === "somverba/set-token" && typeof message.token === "string") {
-      chrome.storage.local.set({ [TOKEN_KEY]: message.token }, () => {
-        sendResponse({ ok: true })
-      })
+    if (message?.type === "somverba/set-code" && typeof message.code === "string") {
+      void exchangeCode(message.code).then(({token})=>chrome.storage.local.set({ [TOKEN_KEY]: token }, () => sendResponse({ ok: true }))).catch(()=>sendResponse({ok:false,error:'Connection code expired or invalid'}))
       return true
     }
     if (message?.type === "somverba/clear-token") {

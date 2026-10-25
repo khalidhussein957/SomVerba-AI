@@ -1,8 +1,8 @@
 "use client";
 
-import { api } from "@convex/_generated/api";
-import { useAuthActions } from "@convex-dev/auth/react";
-import { useMutation, useQuery } from "convex/react";
+import {request} from "@/lib/postgres/client";
+import {useAppAuth,usePostgresSession,useAdminAccess} from "@/lib/postgres/session";
+import {useMutation} from "@tanstack/react-query";
 import {
   ChevronsUpDown,
   CreditCard,
@@ -65,7 +65,7 @@ export function AppSidebar({ section }: Props) {
   const pathname = usePathname();
   const groups = section === "admin" ? adminNavGroups : userNavGroups;
   const homeHref = section === "admin" ? "/admin" : "/dashboard";
-  const isAdmin = useQuery(api.admin.isCurrentUserAdmin);
+  const isAdmin = useAdminAccess().data?.isAdmin;
 
   return (
     <Sidebar collapsible="icon">
@@ -150,12 +150,10 @@ function UserMenu({
   section: "user" | "admin";
   isAdmin: boolean;
 }) {
-  const user = useQuery(api.users.currentUser);
-  const { signOut } = useAuthActions();
+  const user = usePostgresSession().data?.user;
+  const { signOut } = useAppAuth();
   const router = useRouter();
-  const revokeAllExtensionTokens = useMutation(
-    api.extension.revokeAllForCurrentUser,
-  );
+  const {mutateAsync:revokeAllExtensionTokens}=useMutation({mutationFn:()=>request("extension/revoke-all",{})});
   const { isMobile } = useSidebar();
   const [signingOut, setSigningOut] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);

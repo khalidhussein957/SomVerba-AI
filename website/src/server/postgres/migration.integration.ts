@@ -1,9 +1,11 @@
 import { migrateSchema } from "./schema";
+import {seedPlans} from './entitlements';
 import { defenceService } from "./defence";
-import { inspectSnapshot, stageSnapshot, importProposalProject } from "./import-snapshot";
-import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { documentService } from "./documents";
+import { discussionService } from "./discussions";
+import { workspaceService } from './workspaces';
+import { researchService } from './research';
+import { readdir } from "node:fs/promises";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import { createDatabasePool } from "./db";
 import { Pool } from "pg";
@@ -15,6 +17,7 @@ import { collab, getVersion, receiveTransaction, sendableSteps } from "prosemirr
 import { createPostgresAuth } from "./auth";
 import { projectService } from "./projects";
 import { postgresEditorSchema as schema } from "../../lib/postgres/editor-schema";
+import { richEditorFixture } from "../../lib/postgres/rich-editor-fixture";
 import { readEditorRecovery } from "../../lib/postgres/editor-recovery";
 import { jsonBody, response } from "./http";
 
@@ -30,8 +33,248 @@ const origin = "http://localhost:3200";
 const auth = createPostgresAuth(db, { url: origin, secret: "integration-only-secret-at-least-thirty-two-characters",
   sendOtp: async value => { codes.set(`${value.email}:${value.type}`, value.otp); } });
 const service = projectService(db);
+const documents = documentService(db);
 const defence = defenceService(db);
 const password = "Testing-password-123!";
+test('PostgreSQL research preserves provenance, stable identifiers and workspace isolation',async()=>{
+  const teams=workspaceService(db),research=researchService(db);
+  const team=await teams.create(owner.id,{name:'Research sources',requestId:crypto.randomUUID()});
+  const invitation=await teams.invite(owner.id,team.id,{email:viewer.email,role:'viewer'});
+  await teams.respond(viewer.id,invitation.id,{accept:true});
+  const source={title:'Original title',authors:['Jane Smith'],provider:'crossref',externalId:'A',doi:'https://doi.org/10.1234/TEST',content:'Original abstract',year:2024};
+  await expect(research.save(viewer.id,team.id,source)).rejects.toMatchObject({status:403});
+  await expect(research.list(outsider.id,team.id)).rejects.toMatchObject({status:404});
+  const [first,duplicate]=await Promise.all([research.save(owner.id,team.id,source),research.save(owner.id,team.id,source)]);
+  expect(first.id).toBe(duplicate.id);
+  const provenance=[{provider:'openalex',externalId:'W1',retrievedAt:123,title:'Alternate',authors:['Jane Smith']}];
+  const merged=await research.save(owner.id,team.id,{...source,title:'Alternate title',provider:'openalex',externalId:'W1',doi:'10.1234/test',provenance,openAccess:{url:'https://example.org/open',license:'CC-BY'}});
+  expect(merged.id).toBe(first.id);expect(merged.metadata.title).toBe('Original title');expect(merged.metadata.provenance).toEqual(provenance);
+  expect((await research.save(owner.id,team.id,{...source,doi:undefined,provider:'openalex',externalId:'W1'})).id).toBe(first.id);
+  await expect(research.save(owner.id,team.id,{...source,doi:'10.1234/conflict',provider:'openalex',externalId:'W1'})).rejects.toMatchObject({status:409});
+  const sameTitle=await research.save(owner.id,team.id,{title:'Original title',provider:'manual'});
+  expect(sameTitle.id).not.toBe(first.id);
+  await expect(research.save(owner.id,team.id,{...source,openAccess:{url:'javascript:alert(1)'}})).rejects.toThrow();
+  const page=await research.list(viewer.id,team.id);expect(page.items).toHaveLength(2);
+  for(const style of ['apa','mla','ieee','chicago'])expect((await research.citations(viewer.id,team.id,style)).items.find(s=>s.id===first.id)?.bibliography).toContain('Original title');
+  await teams.member(owner.id,team.id,{userId:viewer.id,expectedRole:'viewer',role:null});
+  await expect(research.list(viewer.id,team.id)).rejects.toMatchObject({status:404});
+  await research.remove(owner.id,team.id,first.id);
+  expect((await db.query('SELECT * FROM sv_source_identifiers WHERE source_id=$1',[first.id])).rows).toEqual([]);
+});
+test('PostgreSQL teams preserve permissions, invitations and inherited document access',async()=>{
+  const teams=workspaceService(db);
+  const [personal1,personal2]=await Promise.all([teams.personal(owner.id),teams.personal(owner.id)]);
+  expect(personal1.id).toBe(personal2.id);
+  await expect(teams.invite(owner.id,personal1.id,{email:editor.email,role:'editor'})).rejects.toMatchObject({status:403});
+  const input={name:'Research team',requestId:crypto.randomUUID()};
+  const team=await teams.create(owner.id,input);
+  expect(await teams.create(owner.id,input)).toEqual(team);
+  await expect(teams.create(outsider.id,input)).rejects.toMatchObject({status:409});
+  await expect(teams.create(owner.id,{...input,name:'Different'})).rejects.toMatchObject({status:409});
+  const doc=await documents.create(owner.id,{title:'Team document',workspaceId:team.id});
+  await expect(documents.get(editor.id,doc.id)).rejects.toMatchObject({status:404});
+  const invite=await teams.invite(owner.id,team.id,{email:editor.email.toUpperCase(),role:'editor'});
+  expect((await teams.invitations(editor.id)).some(i=>i.id===invite.id)).toBe(true);
+  await expect(teams.respond(outsider.id,invite.id,{accept:true})).rejects.toMatchObject({status:404});
+  await teams.respond(editor.id,invite.id,{accept:true});
+  expect((await documents.get(editor.id,doc.id)).role).toBe('editor');
+  await expect(teams.rename(editor.id,team.id,{name:'Hijacked',expectedRevision:0})).rejects.toMatchObject({status:403});
+  await expect(teams.invite(editor.id,team.id,{email:viewer.email,role:'admin'})).rejects.toMatchObject({status:403});
+  await expect(documents.share(owner.id,doc.id,{email:viewer.email,role:'editor'})).rejects.toMatchObject({status:403});
+  await teams.member(owner.id,team.id,{userId:editor.id,expectedRole:'editor',role:'viewer'});
+  await expect(documents.create(editor.id,{title:'Forbidden',workspaceId:team.id})).rejects.toMatchObject({status:403});
+  await expect(documents.rename(editor.id,doc.id,{title:'Forbidden',expectedRevision:0})).rejects.toMatchObject({status:403});
+  await expect(teams.member(owner.id,team.id,{userId:owner.id,expectedRole:'admin',role:null})).rejects.toMatchObject({status:409});
+  await teams.member(owner.id,team.id,{userId:editor.id,expectedRole:'viewer',role:null});
+  await expect(documents.get(editor.id,doc.id)).rejects.toMatchObject({status:404});
+  await teams.rename(owner.id,team.id,{name:'Renamed',expectedRevision:0});
+  await expect(teams.rename(owner.id,team.id,{name:'Stale',expectedRevision:0})).rejects.toMatchObject({status:409});
+  const expired=await teams.invite(owner.id,team.id,{email:viewer.email,role:'viewer'});
+  await db.query("UPDATE sv_workspace_invitations SET expires_at=now()-interval '1 second' WHERE id=$1",[expired.id]);
+  await expect(teams.respond(viewer.id,expired.id,{accept:true})).rejects.toMatchObject({status:404});
+});
+test("PostgreSQL discussions preserve retries, enforce roles, and deliver only authorized notifications",async()=>{
+  const discussions=discussionService(db);
+  const doc=await documents.create(owner.id,{title:"Discussion authorization"});
+  await documents.share(owner.id,doc.id,{email:editor.email,role:"editor"});
+  await documents.share(owner.id,doc.id,{email:viewer.email,role:"viewer"});
+  const input={kind:"create",requestId:crypto.randomUUID(),body:`Review @[Viewer](${viewer.id}) @[Outsider](${outsider.id})`,quote:"Selected text"};
+  await expect(discussions.write(viewer.id,doc.id,input)).rejects.toMatchObject({status:403});
+  await expect(discussions.write(outsider.id,doc.id,input)).rejects.toMatchObject({status:404});
+  const result=await discussions.write(editor.id,doc.id,input);
+  expect(await discussions.write(editor.id,doc.id,input)).toEqual(result);
+  expect((await discussions.list(viewer.id,doc.id)).items).toHaveLength(1);
+  expect((await discussions.messages(owner.id,doc.id,result.id)).items).toHaveLength(1);
+  expect((await discussions.inbox(owner.id)).items.filter(n=>n.document_id===doc.id)).toHaveLength(1);
+  const mentioned=(await discussions.inbox(viewer.id)).items.filter(n=>n.document_id===doc.id);
+  expect(mentioned).toHaveLength(1);expect(mentioned[0].kind).toBe("mention");
+  expect((await discussions.inbox(outsider.id)).items.filter(n=>n.document_id===doc.id)).toEqual([]);
+  await expect(discussions.write(editor.id,doc.id,{...input,body:"Changed request"})).rejects.toMatchObject({status:409});
+  const reply={kind:"reply",threadId:result.id,requestId:crypto.randomUUID(),body:"First reply"};
+  await discussions.write(owner.id,doc.id,reply);await discussions.write(owner.id,doc.id,reply);
+  expect((await discussions.messages(viewer.id,doc.id,result.id)).items.map(m=>m.body)).toEqual([input.body,"First reply"]);
+  await expect(discussions.write(owner.id,doc.id,{kind:"resolve",threadId:result.id,requestId:crypto.randomUUID(),expectedRevision:1,resolved:true})).rejects.toMatchObject({status:409});
+  await expect(discussions.write(owner.id,doc.id,{kind:"assign",threadId:result.id,requestId:crypto.randomUUID(),expectedRevision:2,assigneeId:outsider.id})).rejects.toMatchObject({status:404});
+  await discussions.write(owner.id,doc.id,{kind:"assign",threadId:result.id,requestId:crypto.randomUUID(),expectedRevision:2,assigneeId:viewer.id});
+  await discussions.write(editor.id,doc.id,{kind:"resolve",threadId:result.id,requestId:crypto.randomUUID(),expectedRevision:3,resolved:true});
+  expect((await discussions.messages(owner.id,doc.id,result.id)).thread.resolved_at).not.toBeNull();
+  await discussions.write(editor.id,doc.id,{kind:"resolve",threadId:result.id,requestId:crypto.randomUUID(),expectedRevision:4,resolved:false});
+  await discussions.markRead(outsider.id,{id:mentioned[0].id});
+  expect((await discussions.inbox(viewer.id)).items.find(n=>n.id===mentioned[0].id)?.read_at).toBeNull();
+  await discussions.markRead(viewer.id,{id:mentioned[0].id});
+  expect((await discussions.inbox(viewer.id)).items.find(n=>n.id===mentioned[0].id)?.read_at).not.toBeNull();
+  const another=await documents.create(owner.id,{title:"Other document"});
+  await expect(discussions.messages(owner.id,another.id,result.id)).rejects.toMatchObject({status:404});
+  await expect(discussions.write(owner.id,another.id,reply)).rejects.toMatchObject({status:404});
+  await documents.updateMember(owner.id,doc.id,{userId:viewer.id,expectedRole:"viewer",role:null});
+  expect((await discussions.inbox(viewer.id)).items.filter(n=>n.document_id===doc.id)).toEqual([]);
+  await expect(discussions.messages(viewer.id,doc.id,result.id)).rejects.toMatchObject({status:404});
+  const removal={kind:"delete",threadId:result.id,requestId:crypto.randomUUID(),expectedRevision:5};
+  await discussions.write(owner.id,doc.id,removal);await discussions.write(owner.id,doc.id,removal);
+  expect((await discussions.list(owner.id,doc.id)).items).toEqual([]);
+  expect((await discussions.inbox(editor.id)).items.filter(n=>n.document_id===doc.id)).toEqual([]);
+});
+
+test("PostgreSQL discussion pagination retains older threads and every reply",async()=>{
+  const doc=await documents.create(owner.id,{title:"Discussion pages"});const discussions=discussionService(db);
+  let first="";
+  for(let n=0;n<52;n++) {
+    const saved=await discussions.write(owner.id,doc.id,{kind:"create",requestId:crypto.randomUUID(),body:`Message ${n}`,quote:""});
+    if(!n)first=saved.id;
+  }
+  const page=await discussions.list(owner.id,doc.id);
+  expect(page.items).toHaveLength(50);
+  expect((await discussions.list(owner.id,doc.id,page.nextCursor)).items).toHaveLength(2);
+  for(let n=0;n<51;n++)await discussions.write(owner.id,doc.id,{kind:"reply",threadId:first,requestId:crypto.randomUUID(),body:`Reply ${n}`});
+  const messages=await discussions.messages(owner.id,doc.id,first);
+  const rest=await discussions.messages(owner.id,doc.id,first,messages.nextCursor);
+  expect(messages.items).toHaveLength(50);expect(rest.items).toHaveLength(2);
+  expect(rest.items[1].body).toBe("Reply 50");expect(rest.nextCursor).toBeNull();
+});
+
+test("notification pagination and mark-all-read stay scoped to the recipient",async()=>{
+  const recipient=await account('notification-pages');
+  const other=await account('notification-other');
+  const doc=await documents.create(owner.id,{title:'Notification pages'});
+  for(const person of [recipient,other])await documents.share(owner.id,doc.id,{email:person.email,role:'viewer'});
+  const discussions=discussionService(db);
+  for(let n=0;n<53;n++)await discussions.write(owner.id,doc.id,{kind:'create',requestId:crypto.randomUUID(),body:`Notice ${n} @[Recipient](${recipient.id}) @[Other](${other.id})`,quote:''});
+  const first=await discussions.inbox(recipient.id);
+  const last=await discussions.inbox(recipient.id,first.nextCursor);
+  expect(first.items).toHaveLength(50);expect(last.items).toHaveLength(3);expect(last.nextCursor).toBeNull();
+  const all=[...first.items,...last.items];
+  expect(new Set(all.map(row=>row.id)).size).toBe(53);
+  expect(all.map(row=>row.preview.split(' @')[0])).toEqual(Array.from({length:53},(_,n)=>`Notice ${52-n}`));
+  await discussions.markRead(recipient.id,{id:null});
+  expect((await discussions.inbox(recipient.id)).items.every(row=>row.read_at!==null)).toBe(true);
+  expect((await discussions.inbox(recipient.id,first.nextCursor)).items.every(row=>row.read_at!==null)).toBe(true);
+  expect((await discussions.inbox(other.id)).items.every(row=>row.read_at===null)).toBe(true);
+  expect((await discussions.inbox(other.id,(await discussions.inbox(other.id)).nextCursor)).items.every(row=>row.read_at===null)).toBe(true);
+});
+
+test('unsafe table saves and restores are rejected atomically',async()=>{
+  const doc=await documents.create(owner.id,{title:'Bounded tables'});
+  const initial=await service.snapshot(owner.id,doc.id);
+  const bad=schema.node('doc',null,[schema.node('table',null,[schema.node('tableRow',null,[schema.node('tableCell',{colspan:10000000},[schema.node('paragraph')])])])]);
+  const steps=EditorState.create({schema,doc:schema.nodeFromJSON(initial.content)}).tr.replaceWith(0,schema.nodeFromJSON(initial.content).content.size,bad.content).steps.map(step=>step.toJSON());
+  const requestId=crypto.randomUUID();
+  await expect(service.submit(owner.id,doc.id,{version:0,clientId:crypto.randomUUID(),requestId,steps})).rejects.toMatchObject({status:400});
+  expect(await service.snapshot(owner.id,doc.id)).toEqual(initial);
+  expect((await db.query('SELECT count(*)::int AS n FROM sv_document_steps WHERE document_id=$1',[doc.id])).rows[0].n).toBe(0);
+  expect((await db.query('SELECT count(*)::int AS n FROM sv_document_batches WHERE request_id=$1',[requestId])).rows[0].n).toBe(0);
+  const {documentHistory}=await import('./document-history');const history=documentHistory(db);
+  const version=await history.save(owner.id,doc.id,{requestId:crypto.randomUUID(),expectedVersion:0,expectedRevision:0,label:'Unsafe old data'});
+  await db.query('UPDATE sv_document_versions SET content=$2::jsonb WHERE id=$1',[version.id,JSON.stringify(bad.toJSON())]);
+  await expect(history.get(owner.id,doc.id,version.id)).rejects.toThrow('Invalid or oversized table');
+  await expect(history.restore(owner.id,doc.id,version.id,{requestId:crypto.randomUUID(),expectedVersion:0,expectedRevision:0})).rejects.toMatchObject({status:400});
+  expect(await service.snapshot(owner.id,doc.id)).toEqual(initial);
+  expect((await history.list(owner.id,doc.id)).items).toHaveLength(1);
+});
+
+test("document access changes protect administrators, reject stale roles, and revoke every document endpoint",async()=>{
+  const doc=await documents.create(owner.id,{title:"Access management"});
+  await documents.share(owner.id,doc.id,{email:editor.email,role:"editor"});
+  await documents.share(owner.id,doc.id,{email:viewer.email,role:"viewer"});
+  expect((await documents.members(owner.id,doc.id)).items.map(m=>m.userId).sort()).toEqual([owner.id,editor.id,viewer.id].sort());
+  await expect(documents.members(editor.id,doc.id)).rejects.toMatchObject({status:403});
+  await expect(documents.members(viewer.id,doc.id)).rejects.toMatchObject({status:403});
+  await expect(documents.members(outsider.id,doc.id)).rejects.toMatchObject({status:404});
+  const change={userId:editor.id,expectedRole:"editor",role:"viewer"};
+  await expect(documents.updateMember(viewer.id,doc.id,change)).rejects.toMatchObject({status:403});
+  await expect(documents.updateMember(editor.id,doc.id,change)).rejects.toMatchObject({status:403});
+  await expect(documents.updateMember(outsider.id,doc.id,change)).rejects.toMatchObject({status:404});
+  await documents.updateMember(owner.id,doc.id,change);
+  expect((await documents.get(editor.id,doc.id)).role).toBe("viewer");
+  await expect(documents.updateMember(owner.id,doc.id,{...change,role:null})).rejects.toMatchObject({status:409});
+  await expect(documents.rename(editor.id,doc.id,{title:"Blocked",expectedRevision:0})).rejects.toMatchObject({status:403});
+  await documents.updateMember(owner.id,doc.id,{userId:editor.id,expectedRole:"viewer",role:"editor"});
+  await service.cursor(editor.id,doc.id,{sessionId:crypto.randomUUID(),anchor:1,head:1,version:0});
+  const {documentHistory}=await import('./document-history');
+  const history=documentHistory(db);
+  const saved=await history.save(owner.id,doc.id,{requestId:crypto.randomUUID(),expectedVersion:0,expectedRevision:0,label:"Private"});
+  const empty=schema.node("doc",null,[schema.node("paragraph")]);
+  const batch={version:0,clientId:crypto.randomUUID(),requestId:crypto.randomUUID(),steps:EditorState.create({schema,doc:empty}).tr.insertText("Not allowed",1).steps.map(s=>s.toJSON())};
+  await documents.updateMember(owner.id,doc.id,{userId:editor.id,expectedRole:"editor",role:null});
+  await documents.updateMember(owner.id,doc.id,{userId:editor.id,expectedRole:"editor",role:null});
+  for(const read of [()=>documents.get(editor.id,doc.id),()=>service.snapshot(editor.id,doc.id),()=>service.changes(editor.id,doc.id,0),()=>service.cursors(editor.id,doc.id),()=>history.list(editor.id,doc.id),()=>history.get(editor.id,doc.id,saved.id)])
+    await expect(read()).rejects.toMatchObject({status:404});
+  await expect(service.submit(editor.id,doc.id,batch)).rejects.toMatchObject({status:404});
+  await expect(history.restore(editor.id,doc.id,saved.id,{requestId:crypto.randomUUID(),expectedVersion:0,expectedRevision:0})).rejects.toMatchObject({status:404});
+  expect((await documents.list(editor.id)).items.some(d=>d.id===doc.id)).toBe(false);
+  expect(await service.cursors(owner.id,doc.id)).toEqual([]);
+  expect((await documents.get(viewer.id,doc.id)).role).toBe("viewer");
+  expect((await service.snapshot(owner.id,doc.id)).version).toBe(0);
+  await expect(documents.updateMember(owner.id,doc.id,{userId:owner.id,expectedRole:"editor",role:null})).rejects.toMatchObject({status:403});
+  await db.query("UPDATE sv_memberships SET role='admin' WHERE workspace_id=$1 AND user_id=$2",[doc.workspace_id,viewer.id]);
+  await expect(documents.share(owner.id,doc.id,{email:viewer.email,role:"viewer"})).rejects.toMatchObject({status:403});
+  await expect(documents.updateMember(owner.id,doc.id,{userId:viewer.id,expectedRole:"viewer",role:null})).rejects.toMatchObject({status:403});
+  expect((await documents.get(viewer.id,doc.id)).role).toBe("admin");
+  await expect(documents.updateMember(owner.id,doc.id,{userId:outsider.id,expectedRole:"viewer",role:"editor"})).rejects.toMatchObject({status:409});
+});
+
+test("document collaborator pagination returns every member without exposing another workspace",async()=>{
+  const doc=await documents.create(owner.id,{title:"Many collaborators"});
+  for(let n=0;n<51;n++) {
+    const id=crypto.randomUUID();
+    await db.query('INSERT INTO sv_auth_user(id,name,email,"emailVerified","createdAt","updatedAt") VALUES($1,$2,$3,true,now(),now())',[id,`Member ${n}`,`${id}@example.test`]);
+    await db.query("INSERT INTO sv_memberships(workspace_id,user_id,role) VALUES($1,$2,'viewer')",[doc.workspace_id,id]);
+  }
+  const first=await documents.members(owner.id,doc.id);
+  expect(first.items).toHaveLength(50);
+  expect(first.nextCursor).not.toBeNull();
+  const last=await documents.members(owner.id,doc.id,first.nextCursor);
+  expect(last.items).toHaveLength(2);
+  expect(last.nextCursor).toBeNull();
+  expect(new Set([...first.items,...last.items].map(m=>m.userId)).size).toBe(52);
+  expect([...first.items,...last.items].some(m=>m.userId===outsider.id)).toBe(false);
+});
+
+test("standalone documents enforce membership, rename conflicts, and collaborative retries", async () => {
+  const doc = await documents.create(owner.id,{title:"Standalone defence notes"});
+  expect((await documents.list(owner.id)).items.some(d => d.id === doc.id)).toBe(true);
+  expect((await service.list(owner.id)).some(p => p.id === doc.id)).toBe(false);
+  await expect(documents.get(outsider.id,doc.id)).rejects.toMatchObject({status:404});
+  await documents.share(owner.id,doc.id,{email:editor.email,role:"editor"});
+  await documents.share(owner.id,doc.id,{email:viewer.email,role:"viewer"});
+  await expect(documents.rename(viewer.id,doc.id,{title:"Forbidden",expectedRevision:0})).rejects.toMatchObject({status:403});
+  await expect(documents.share(editor.id,doc.id,{email:outsider.email,role:"editor"})).rejects.toMatchObject({status:403});
+  await documents.rename(editor.id,doc.id,{title:"Renamed",expectedRevision:0});
+  await expect(documents.rename(owner.id,doc.id,{title:"Stale",expectedRevision:0})).rejects.toMatchObject({status:409});
+  expect((await documents.rename(owner.id,doc.id,{title:"Renamed",expectedRevision:0})).revision).toBe(1);
+  const initial = await service.snapshot(owner.id,doc.id);
+  const state = EditorState.create({schema,doc:schema.nodeFromJSON(initial.content)});
+  const batch = {version:0,clientId:crypto.randomUUID(),requestId:crypto.randomUUID(),steps:state.tr.insertText("Saved independently",1).steps.map(s => s.toJSON())};
+  await expect(service.submit(viewer.id,doc.id,batch)).rejects.toMatchObject({status:403});
+  await expect(service.snapshot(outsider.id,doc.id)).rejects.toMatchObject({status:404});
+  await service.submit(editor.id,doc.id,batch);
+  await service.submit(editor.id,doc.id,batch);
+  expect(schema.nodeFromJSON((await service.snapshot(viewer.id,doc.id)).content).textContent).toBe("Saved independently");
+  expect((await service.snapshot(owner.id,doc.id)).version).toBe(1);
+  const p = await project();
+  await db.query("DELETE FROM sv_projects WHERE id=$1",[p.id]);
+  expect((await db.query("SELECT id FROM sv_documents WHERE id=$1",[p.id])).rowCount).toBe(0);
+  expect((await documents.get(owner.id,doc.id)).title).toBe("Renamed");
+});
 test("pool handles terminated idle connections and reconnects without exposing credentials", async () => {
   const pool = createDatabasePool(url.toString());
   const log = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -64,6 +307,9 @@ beforeAll(async () => {
   await (await getMigrations(auth.options)).runMigrations();
   await migrateSchema(db);
   owner = await account("owner"); editor = await account("editor"); viewer = await account("viewer"); outsider = await account("outsider");
+  await seedPlans(db);
+  await db.query(`INSERT INTO sv_plans(key,config) SELECT 'migration-regression',config || '{"key":"migration-regression","displayName":"Migration regression","maxDocuments":10000}'::jsonb FROM sv_plans WHERE key='free'`);
+  for(const user of [owner,editor,viewer,outsider])await db.query("INSERT INTO sv_billing_accounts(id,user_id,plan_key) VALUES($1,$2,'migration-regression')",[`user:${user.id}`,user.id]);
 });
 afterAll(async () => { await db.end(); await admin.query(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`); await admin.end(); });
 const draft = { baseRevision: 0, context: "Original context", studyType: "empirical" as const,
@@ -87,6 +333,20 @@ test("password auth requires email verification and sessions are revocable", asy
   expect((await (await authCall("get-session", undefined, cookie)).json()).user.email).toBe(email);
   expect((await authCall("sign-out", {}, cookie)).ok).toBe(true);
   expect(await (await authCall("get-session", undefined, cookie)).json()).toBeNull();
+});
+
+test('signup preserves a validated phone and email verification establishes the dashboard session',async()=>{
+  const email=`phone-${crypto.randomUUID()}@example.test`,phone='+254712345678';
+  expect((await authCall('sign-up/email',{email,password,name:'Student',phone:'not-a-phone'})).ok).toBe(false);
+  const signup=await authCall('sign-up/email',{email,password,name:'Student',phone});
+  expect(signup.ok).toBe(true);
+  const signupCookie=signup.headers.getSetCookie().map(value=>value.split(';')[0]).join('; ');
+  expect(await (await authCall('get-session',undefined,signupCookie)).json()).toBeNull();
+  const verify=await authCall('email-otp/verify-email',{email,otp:codes.get(`${email}:email-verification`)});
+  expect(verify.ok).toBe(true);
+  const cookie=verify.headers.getSetCookie().map(value=>value.split(';')[0]).join('; ');
+  expect((await (await authCall('get-session',undefined,cookie)).json()).user).toMatchObject({email,emailVerified:true,phone});
+  expect((await authCall('sign-up/email',{email:`duplicate-${crypto.randomUUID()}@example.test`,password,name:'Other',phone})).ok).toBe(false);
 });
 test("OTP password reset changes credentials and rejects OTP replay", async () => {
   const user = await account("reset");
@@ -211,7 +471,7 @@ test("editor recovery restores pending steps without interpreting invalid conten
 test("schema migrations are repeatable and detect an altered migration ledger", async () => {
   await migrateSchema(db);
   const before = (await db.query("SELECT * FROM sv_schema_migrations ORDER BY name")).rows;
-  expect(before).toHaveLength(3);
+  expect(before.map(row => row.name)).toEqual((await readdir(new URL('../../../postgres/',import.meta.url))).filter(name=>/^\d{3}-[\w-]+\.sql$/.test(name)).sort());
   await migrateSchema(db);
   expect((await db.query("SELECT * FROM sv_schema_migrations ORDER BY name")).rows).toEqual(before);
   await db.query("UPDATE sv_schema_migrations SET sha256='changed' WHERE name=$1", [before[0].name]);
@@ -285,78 +545,142 @@ test("research report reads preserve content and enforce project membership", as
   await expect(defence.report(viewer.id, p.id, report.id)).rejects.toMatchObject({ status: 404 });
 });
 
-test("snapshot staging preserves bytes, verifies replay, and imports drafts with explicit identities", async () => {
-  const directory = await mkdtemp(join(tmpdir(), "somverba-import-"));
-  const source = `test:${crypto.randomUUID()}`;
-  const legacy = { _id: "legacy-project", _creationTime: 1, workspaceId: "workspace", title: "Imported title", universityGuidelines: "Rules", status: "draft",
-    defence: { chapters: 5, revision: 0, planConfirmed: false }, proposalDraft: { version: 9, value: draft }, unknownField: "Preserved" };
-  const tables: Record<string, unknown[]> = {
-    users: [{ _id: "legacy-owner", _creationTime: 1, email: owner.email, emailVerificationTime: 1 }],
-    workspaces: [{ _id: "workspace", _creationTime: 1, ownerUserId: "legacy-owner" }],
-    workspaceMembers: [{ _id: "member", _creationTime: 1, workspaceId: "workspace", userId: "legacy-owner", role: "admin" }],
-    academicProjects: [legacy], outlineSections: [],
-  };
-  try {
-    for (const [name, docs] of Object.entries(tables)) {
-      await mkdir(join(directory, name));
-      await writeFile(join(directory, name, "documents.jsonl"), docs.map(d => JSON.stringify(d)).join("\n"));
-    }
-    await mkdir(join(directory, "_storage"));
-    const bytes = Buffer.from([0, 255, 4, 50]);
-    await writeFile(join(directory, "_storage", "report.bin"), bytes);
-    const manifest = await inspectSnapshot(directory, source);
-    await expect(stageSnapshot(db, directory, source, "wrong")).rejects.toThrow("changed since review");
-    await stageSnapshot(db, directory, source, manifest.digest);
-    expect((await db.query("SELECT content FROM sv_import_files WHERE run_id=$1 AND path='_storage/report.bin'", [manifest.digest])).rows[0].content).toEqual(bytes);
-    await stageSnapshot(db, directory, source, manifest.digest);
-    await expect(importProposalProject(db, manifest.digest, legacy._id, {})).rejects.toThrow("explicitly mapped");
-    await expect(importProposalProject(db, manifest.digest, legacy._id, { "legacy-owner": outsider.id })).rejects.toThrow("explicitly mapped");
-    const result = await importProposalProject(db, manifest.digest, legacy._id, { "legacy-owner": owner.id });
-    expect((await service.get(owner.id, result.id)).draft).toEqual({ version: 9, value: draft });
-    await expect(service.get(outsider.id, result.id)).rejects.toMatchObject({ status: 404 });
-    await service.saveDraft(owner.id, result.id, { expectedVersion: 9, value: { ...draft, context: "Edited after import" } });
-    expect(await importProposalProject(db, manifest.digest, legacy._id, { "legacy-owner": owner.id })).toEqual({ id: result.id, replay: true });
-    expect((await service.get(owner.id, result.id)).draft?.value.context).toBe("Edited after import");
-    await writeFile(join(directory, "academicProjects", "documents.jsonl"), JSON.stringify({ ...legacy, defence: { ...legacy.defence, planConfirmed: true } }));
-    const confirmed = await inspectSnapshot(directory, `${source}-confirmed`);
-    await stageSnapshot(db, directory, confirmed.source, confirmed.digest);
-    const before = (await db.query("SELECT count(*)::int AS n FROM sv_projects")).rows[0].n;
-    await expect(importProposalProject(db, confirmed.digest, legacy._id, { "legacy-owner": owner.id })).rejects.toThrow("chapter and evidence mapping");
-    expect((await db.query("SELECT count(*)::int AS n FROM sv_projects")).rows[0].n).toBe(before);
-    await writeFile(join(directory, "academicProjects", "documents.jsonl"), JSON.stringify(legacy));
-    // Root document snapshots may lag collaborative steps. Import the latest
-    // component state, not just the older documents.contentJson field.
-    const documentId = "legacy-document";
-    const base = schema.node("doc", null, [schema.node("paragraph", null, schema.text("hello"))]);
-    const delta = EditorState.create({ schema, doc: base }).tr.insertText(" world", 6).steps[0].toJSON();
-    const docProject = { ...legacy, _id: "notes-project", documentId };
-    await writeFile(join(directory, "academicProjects", "documents.jsonl"), JSON.stringify(docProject));
-    for (const [path, values] of Object.entries({
-      documents: [{ _id: documentId, _creationTime: 1, workspaceId: "workspace", projectId: docProject._id, contentJson: JSON.stringify(base.toJSON()) }],
-      "_components/prosemirrorSync/snapshots": [{ _id: "snapshot", _creationTime: 1, id: documentId, version: 0, content: JSON.stringify(base.toJSON()) }],
-      "_components/prosemirrorSync/deltas": [{ _id: "delta", _creationTime: 2, id: documentId, version: 1, steps: [JSON.stringify(delta)] }],
-    })) {
-      await mkdir(join(directory, path), { recursive: true });
-      await writeFile(join(directory, path, "documents.jsonl"), values.map(v => JSON.stringify(v)).join("\n"));
-    }
-    const notesManifest = await inspectSnapshot(directory, source);
-    await stageSnapshot(db, directory, source, notesManifest.digest);
-    const notesProject = await importProposalProject(db, notesManifest.digest, docProject._id, { "legacy-owner": owner.id });
-    expect(schema.nodeFromJSON((await service.snapshot(owner.id, notesProject.id)).content).textContent).toBe("hello world");
-    await writeFile(join(directory, "_components/prosemirrorSync/deltas/documents.jsonl"), JSON.stringify({
-      _id: "delta", _creationTime: 2, id: documentId, version: 3, steps: [JSON.stringify(delta)],
-    }));
-    const gap = await inspectSnapshot(directory, `${source}-gap`);
-    await stageSnapshot(db, directory, gap.source, gap.digest);
-    await expect(importProposalProject(db, gap.digest, docProject._id, { "legacy-owner": owner.id })).rejects.toThrow("Missing collaborative steps");
-    await writeFile(join(directory, "_components/prosemirrorSync/snapshots/documents.jsonl"), "");
-    const missingBase = await inspectSnapshot(directory, `${source}-missing-base`);
-    await stageSnapshot(db, directory, missingBase.source, missingBase.digest);
-    await expect(importProposalProject(db, missingBase.digest, docProject._id, { "legacy-owner": owner.id })).rejects.toThrow("Missing collaborative base snapshot");
-    // Restore source files for the original manifest corruption check below.
-    for (const path of ["documents", "_components"]) await rm(join(directory, path), { recursive: true });
-    await writeFile(join(directory, "academicProjects", "documents.jsonl"), JSON.stringify(legacy));
-    await db.query("UPDATE sv_import_files SET content=$2 WHERE run_id=$1 AND path='_storage/report.bin'", [manifest.digest, Buffer.from("corrupt")]);
-    await expect(stageSnapshot(db, directory, source, manifest.digest)).rejects.toThrow("verification failed");
-  } finally { await rm(directory, { recursive: true, force: true }); }
+
+test('document pagination preserves timestamp ties and membership boundaries beyond 100 rows', async () => {
+  const user = await account('pagination');
+  const first = await documents.create(user.id,{title:'Pagination anchor'});
+  const access = await documents.get(user.id,first.id);
+  await db.query(`INSERT INTO sv_documents(id,workspace_id,title,updated_at)
+    SELECT gen_random_uuid(),$1,'Page ' || n,'2026-01-01T00:00:00.123456Z'::timestamptz
+    FROM generate_series(1,205) n`,[access.workspace_id]);
+  const seen: string[] = [];
+  let cursor: string | null = null;
+  do {
+    const page = await documents.list(user.id,cursor);
+    expect(page.items.length).toBeLessThanOrEqual(100);
+    seen.push(...page.items.map(item => item.id));
+    cursor = page.nextCursor;
+  } while(cursor);
+  expect(seen).toHaveLength(206);
+  expect(new Set(seen).size).toBe(206);
+  expect((await documents.list(outsider.id)).items.some(item => seen.includes(item.id))).toBe(false);
+  await expect(documents.list(user.id,'invalid')).rejects.toMatchObject({status:400});
+});
+
+
+test('document history preserves permissions, checkpoints, collaborative restore and idempotency', async () => {
+  const {documentHistory} = await import('./document-history');
+  const history=documentHistory(db);
+  const doc=await documents.create(owner.id,{title:'Original title'});
+  await documents.share(owner.id,doc.id,{email:viewer.email,role:'viewer'});
+  const initial=await service.snapshot(owner.id,doc.id);
+  const state=EditorState.create({schema,doc:schema.nodeFromJSON(initial.content)});
+  const first={version:0,clientId:crypto.randomUUID(),requestId:crypto.randomUUID(),steps:state.tr.insertText('First draft',1).steps.map(step=>step.toJSON())};
+  await service.submit(owner.id,doc.id,first);
+  const save={requestId:crypto.randomUUID(),expectedVersion:1,expectedRevision:0,label:'Reviewed draft'};
+  const saved=await history.save(owner.id,doc.id,save);
+  expect(await history.save(owner.id,doc.id,save)).toEqual(saved);
+  await expect(history.save(owner.id,doc.id,{...save,expectedVersion:0})).rejects.toMatchObject({status:409});
+  await expect(history.save(viewer.id,doc.id,{...save,requestId:crypto.randomUUID()})).rejects.toMatchObject({status:403});
+  expect((await history.list(viewer.id,doc.id)).items).toHaveLength(1);
+  await expect(history.list(outsider.id,doc.id)).rejects.toMatchObject({status:404});
+  const another=await documents.create(owner.id,{title:'Another document'});
+  await expect(history.get(owner.id,another.id,saved.id)).rejects.toMatchObject({status:404});
+  const current=await service.snapshot(owner.id,doc.id);
+  const second=EditorState.create({schema,doc:schema.nodeFromJSON(current.content)});
+  await service.submit(owner.id,doc.id,{version:1,clientId:crypto.randomUUID(),requestId:crypto.randomUUID(),steps:second.tr.insertText(' later',12).steps.map(step=>step.toJSON())});
+  await documents.rename(owner.id,doc.id,{title:'Later title',expectedRevision:0});
+  const restore={requestId:crypto.randomUUID(),expectedVersion:2,expectedRevision:1};
+  await expect(history.restore(viewer.id,doc.id,saved.id,restore)).rejects.toMatchObject({status:403});
+  await expect(history.restore(owner.id,doc.id,saved.id,{...restore,expectedVersion:1})).rejects.toMatchObject({status:409});
+  await expect(history.restore(owner.id,doc.id,saved.id,{...restore,expectedRevision:0})).rejects.toMatchObject({status:409});
+  const before=await service.snapshot(owner.id,doc.id);
+  const result=await history.restore(owner.id,doc.id,saved.id,restore);
+  expect(await history.restore(owner.id,doc.id,saved.id,restore)).toEqual(result);
+  expect((await documents.get(owner.id,doc.id)).title).toBe('Original title');
+  const after=await service.snapshot(owner.id,doc.id);
+  expect(schema.nodeFromJSON(after.content).textContent).toBe('First draft');
+  let remote=schema.nodeFromJSON(before.content);
+  for (const step of (await service.changes(owner.id,doc.id,2)).steps) remote=Step.fromJSON(schema,step).apply(remote).doc!;
+  expect(remote.toJSON()).toEqual(after.content);
+  const versions=(await history.list(owner.id,doc.id)).items;
+  expect(versions).toHaveLength(2);
+  const checkpoint=await history.get(owner.id,doc.id,versions[0].id);
+  expect(checkpoint.source).toBe('restore-checkpoint');
+  expect(checkpoint.title).toBe('Later title');
+  expect(schema.nodeFromJSON(checkpoint.content).textContent).toContain('later');
+});
+
+test('history pagination traverses identical timestamps without skipping versions', async () => {
+  const {documentHistory}=await import('./document-history');
+  const history=documentHistory(db);
+  const doc=await documents.create(owner.id,{title:'History pages'});
+  await db.query(`INSERT INTO sv_document_versions(id,document_id,user_id,title,content,source,created_at)
+    SELECT gen_random_uuid()::text,$1,$2,'Version ' || n,'{"type":"doc","content":[{"type":"paragraph"}]}'::jsonb,'manual',now()
+    FROM generate_series(1,56) n`,[doc.id,owner.id]);
+  const first=await history.list(owner.id,doc.id);
+  expect(first.items).toHaveLength(50);
+  const next=await history.list(owner.id,doc.id,first.nextCursor);
+  expect(next.items).toHaveLength(6);
+  expect(next.nextCursor).toBeNull();
+  expect(new Set([...first.items,...next.items].map(row=>row.id)).size).toBe(56);
+  await expect(history.list(owner.id,doc.id,'invalid')).rejects.toMatchObject({status:400});
+});
+
+test('formatted history restores exactly and automatic checkpoints are throttled and replay-safe',async()=>{
+  const {documentHistory}=await import('./document-history');
+  const {Transform}=await import('@tiptap/pm/transform');
+  const history=documentHistory(db);
+  const doc=await documents.create(owner.id,{title:'Formatted history'});
+  const rich=richEditorFixture();
+  const empty=schema.nodeFromJSON((await service.snapshot(owner.id,doc.id)).content);
+  const tr=new Transform(empty).replaceWith(0,empty.content.size,rich.content);
+  await service.submit(owner.id,doc.id,{version:0,clientId:crypto.randomUUID(),requestId:crypto.randomUUID(),steps:tr.steps.map(step=>step.toJSON())});
+  const saved=await history.save(owner.id,doc.id,{requestId:crypto.randomUUID(),expectedVersion:1,expectedRevision:0,label:'Formatted'});
+  await db.query("UPDATE sv_document_versions SET created_at=now()-interval '6 minutes' WHERE document_id=$1",[doc.id]);
+  const plain=schema.node('doc',null,[schema.node('paragraph',null,schema.text('Plain'))]);
+  const replacement=new Transform(rich).replaceWith(0,rich.content.size,plain.content);
+  const batch={version:1,clientId:crypto.randomUUID(),requestId:crypto.randomUUID(),steps:replacement.steps.map(step=>step.toJSON())};
+  await service.submit(owner.id,doc.id,batch);
+  await service.submit(owner.id,doc.id,batch);
+  expect((await history.list(owner.id,doc.id)).items).toHaveLength(2);
+  await history.restore(owner.id,doc.id,saved.id,{requestId:crypto.randomUUID(),expectedVersion:2,expectedRevision:0});
+  expect((await service.snapshot(owner.id,doc.id)).content).toEqual(rich.toJSON());
+  expect((await history.list(owner.id,doc.id)).items).toHaveLength(3);
+});
+
+
+test('automatic history skips blank and unchanged documents without delaying the first meaningful checkpoint',async()=>{
+  const {documentHistory}=await import('./document-history');
+  const history=documentHistory(db);
+  const doc=await documents.create(owner.id,{title:'Meaningful snapshots'});
+  async function replace(text:string){
+    const saved=await service.snapshot(owner.id,doc.id);
+    const state=EditorState.create({schema,doc:schema.nodeFromJSON(saved.content)});
+    await service.submit(owner.id,doc.id,{version:saved.version,clientId:crypto.randomUUID(),requestId:crypto.randomUUID(),steps:state.tr.insertText(text,1,state.doc.content.size-1).steps.map(step=>step.toJSON())});
+  }
+  await replace('First draft');
+  expect((await history.list(owner.id,doc.id)).items).toHaveLength(0);
+  await replace('First draft');
+  expect((await history.list(owner.id,doc.id)).items).toHaveLength(0);
+  await replace('Second draft');
+  const versions=(await history.list(owner.id,doc.id)).items;
+  expect(versions).toHaveLength(1);
+  expect(schema.nodeFromJSON((await history.get(owner.id,doc.id,versions[0].id)).content).textContent).toBe('First draft');
+  await replace('Third draft');
+  expect((await history.list(owner.id,doc.id)).items).toHaveLength(1);
+});
+
+test('restoring identical content does not emit a destructive collaborative step',async()=>{
+  const {documentHistory}=await import('./document-history');
+  const history=documentHistory(db);
+  const doc=await documents.create(owner.id,{title:'Identical restore'});
+  const saved=await history.save(owner.id,doc.id,{requestId:crypto.randomUUID(),expectedVersion:0,expectedRevision:0,label:'Same content'});
+  await documents.rename(owner.id,doc.id,{title:'Changed title',expectedRevision:0});
+  const input={requestId:crypto.randomUUID(),expectedVersion:0,expectedRevision:1};
+  expect(await history.restore(owner.id,doc.id,saved.id,input)).toEqual({version:0});
+  expect(await history.restore(owner.id,doc.id,saved.id,input)).toEqual({version:0});
+  expect((await service.changes(owner.id,doc.id,0)).steps).toEqual([]);
+  expect((await documents.get(owner.id,doc.id)).title).toBe('Identical restore');
+  expect((await history.list(owner.id,doc.id)).items).toHaveLength(2);
 });

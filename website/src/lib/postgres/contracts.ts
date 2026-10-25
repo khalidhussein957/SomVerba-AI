@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { ProposalDraftValue } from "../../../../convex/proposalDraft";
+import type { ProposalDraftValue } from "../../../../shared/proposal-draft";
 
 export const integer = z.number().int().min(0).max(2147483646);
 const studyType = z.enum(["empirical", "literature"]);

@@ -34,6 +34,14 @@ async function ready(tx: PoolClient, id: string, position: number, count: number
   if (position >= resultsStart(count)) await evidenceReady(tx, id);
 }
 
+export async function saveChapterTransaction(tx:PoolClient,userId:string,id:string,input:{expectedRevision:number;position:number;content:string}) {
+  const project=await access(tx,userId,id,true);
+  if(project.revision!==input.expectedRevision)throw new ApiError(409,'The book changed. Review the latest content before continuing');
+  await ready(tx,id,input.position,project.chapters);
+  await invalidate(tx,id,input.position);
+  await tx.query('UPDATE sv_chapters SET content=$3 WHERE project_id=$1 AND position=$2',[id,input.position,input.content]);
+  return {saved:true};
+}
 export function defenceService(db: Pool) {
   async function write<T>(userId: string, id: string, revision: number, work: (tx: PoolClient, chapters: number) => Promise<T>) {
     return transaction(db, async tx => {

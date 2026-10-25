@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
+import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { PostgresQueryProvider, request, usePostgresProject, useSavePostgresDraft } from "@/lib/postgres/client";
 import type { Project } from "@/lib/postgres/contracts";
@@ -8,7 +9,7 @@ import { useDraftAutosave } from "@/lib/use-draft-autosave";
 import { proposalValueKey } from "@/lib/proposal-storage";
 import { PostgresEditor } from "./editor";
 import { DefenceBook } from "./defence-book";
-import type { ProposalDraftValue } from "@convex/proposalDraft";
+import type { ProposalDraftValue } from "../../../../shared/proposal-draft";
 
 type Session = { user: { id: string; name: string; email: string } };
 type AuthOptions = { google: boolean; github: boolean };
@@ -30,6 +31,8 @@ function Workspace(options: AuthOptions) {
   return <main className="mx-auto w-full max-w-5xl space-y-6 p-6 [&_input]:rounded [&_input]:border [&_input]:p-2 [&_textarea]:w-full [&_textarea]:rounded [&_textarea]:border [&_textarea]:p-2 [&_button]:rounded [&_button]:border [&_button]:px-3 [&_button]:py-2 [&_button:disabled]:opacity-50">
     <h1 className="text-2xl font-semibold">SomVerba migration workspace</h1>
     <p>PostgreSQL preview for proposals, chapter approvals, research reports and shared notes. Existing projects and remaining features are still available in the main app.</p>
+    <Link href="/dashboard/postgres-documents">Open standalone documents</Link>
+    <Link href="/postgres/teams">Teams and research library</Link>
     {session.isPending ? <p role="status">Loading session…</p> : session.error && !session.data ? <p role="alert">{session.error.message}</p> : !session.data ? <AuthPanel {...options} /> : <>
       <div className="flex items-center justify-between"><p>Signed in as {session.data.user.name}</p><button onClick={() => { if (canLeaveChapter()) signOut.mutate(); }} disabled={signOut.isPending}>Sign out</button></div>
       {signOut.error && <p role="alert">{signOut.error.message}</p>}
@@ -37,7 +40,7 @@ function Workspace(options: AuthOptions) {
     </>}
   </main>;
 }
-function AuthPanel(options: AuthOptions) {
+export function AuthPanel(options: AuthOptions & { callbackURL?: string }) {
   const cache = useQueryClient();
   const [mode, setMode] = useState<"sign-in" | "sign-up" | "verify" | "reset">("sign-in");
   const [email, setEmail] = useState(""); const [password, setPassword] = useState("");
@@ -50,7 +53,7 @@ function AuthPanel(options: AuthOptions) {
     if (kind === "reset") return request("auth/email-otp/reset-password", { email, otp, password });
     if (kind === "sign-up") return request("auth/sign-up/email", { email, password, name });
     if (kind === "sign-in") return request("auth/sign-in/email", { email, password });
-    const result = await request<{ url: string }>("auth/sign-in/social", { provider: kind, callbackURL: "/postgres" });
+    const result = await request<{ url: string }>("auth/sign-in/social", { provider: kind, callbackURL: options.callbackURL ?? "/postgres" });
     window.location.assign(result.url);
   }, onSuccess: (_, kind) => {
     if (kind === "sign-up") { setMode("verify"); setMessage("Check your email for the verification code."); }

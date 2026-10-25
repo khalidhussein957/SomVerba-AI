@@ -1,8 +1,8 @@
 "use client";
-import { useState, type ReactNode } from "react";
-import { QueryClient, QueryClientProvider, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useContext, useState, type ReactNode } from "react";
+import { QueryClient, QueryClientContext, QueryClientProvider, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Project } from "./contracts";
-import type { ProposalDraftValue } from "../../../../convex/proposalDraft";
+import type { ProposalDraftValue } from "../../../../shared/proposal-draft";
 
 export class HttpError extends Error {
   constructor(public status: number, message: string) { super(message); }
@@ -16,11 +16,12 @@ export async function request<T>(path: string, body?: unknown, signal?: AbortSig
   return result as T;
 }
 export function PostgresQueryProvider({ children }: { children: ReactNode }) {
+  const parent=useContext(QueryClientContext);
   const [client] = useState(() => new QueryClient({ defaultOptions: {
     queries: { staleTime: 1000, retry: (count, error) => !(error instanceof HttpError && error.status < 500) && count < 2 },
     mutations: { retry: false, networkMode: "always" },
   } }));
-  return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+  return parent ? children : <QueryClientProvider client={client}>{children}</QueryClientProvider>;
 }
 export const projectKey = (userId: string, id: string) => ["postgres", userId, "project", id] as const;
 export function usePostgresProject(userId: string, id: string) {

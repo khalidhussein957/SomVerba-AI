@@ -1,8 +1,8 @@
 "use client";
 import { useState } from "react";
-import { useMutation, useQuery } from "convex/react";
-import type { FunctionReturnType } from "convex/server";
-import { api } from "@convex/_generated/api";
+import { useMutation, useQuery } from "@/lib/postgres/project-api";
+import type { FunctionReturnType } from "@/lib/postgres/project-api";
+import { api } from "@/lib/postgres/project-api";
 import { Button } from "@/components/ui/button";
 import { resolveProposalDraft } from "@/lib/proposal-form";
 import { errorMessage } from "@/lib/utils";

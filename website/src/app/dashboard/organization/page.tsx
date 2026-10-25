@@ -1,9 +1,9 @@
 "use client";
 
-import { api } from "@convex/_generated/api";
-import type { Id } from "@convex/_generated/dataModel";
-import type { FunctionReturnType } from "convex/server";
-import { useMutation, useQuery } from "convex/react";
+import { api } from "@/lib/postgres/workspace-api";
+import type { Id } from "../../../../../shared/ids";
+type FunctionReturnType<T> = T extends { _result?: infer R } ? R : never;
+import {useOperationMutation as useMutation,useOperationQuery as useQuery} from "@/lib/postgres/operations";
 import {
   Building2,
   Calendar,
@@ -37,7 +37,7 @@ import { cn, errorMessage } from "@/lib/utils";
 
 type OrgRole = "student" | "faculty" | "supervisor" | "orgAdmin";
 
-// Client-side mirror of `convex/organizations.ts:ORG_ROLE_ORDER`,
+// Client-side mirror of `server/postgres/institutions.ts role order`,
 // used for the demotion-confirm check. Kept short; if a future
 // phase adds roles, extend both here and there.
 const ORG_ROLE_ORDER: readonly OrgRole[] = [
@@ -1247,4 +1247,3 @@ function Loading() {
     </div>
   );
 }
-

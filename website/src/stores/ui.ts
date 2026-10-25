@@ -1,11 +1,11 @@
-import type { Id } from "@convex/_generated/dataModel";
+import type { Id } from "../../../shared/ids";
 import { create } from "zustand";
 import { persist, createJSONStorage } from "zustand/middleware";
 
 /**
  * Local UI state that isn't tied to a specific document or user
  * account — Zustand's job in this codebase. Anything server-owned
- * (document contents, versions, plan info) stays in Convex.
+ * (document contents, versions, plan info) stays in PostgreSQL.
  *
  * Two slices:
  *

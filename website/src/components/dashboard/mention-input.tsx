@@ -1,13 +1,14 @@
 "use client";
 
-import { api } from "@convex/_generated/api";
-import type { Id } from "@convex/_generated/dataModel";
+import {request} from "@/lib/postgres/client";
+import {usePostgresSession} from "@/lib/postgres/session";
+
 import {
   MENTION_TOKEN_RX,
   buildMentionToken,
   decodeMentionName,
-} from "@convex/mentionRefs";
-import { useQuery } from "convex/react";
+} from "../../../../shared/mention-refs";
+import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 
@@ -19,7 +20,7 @@ import { cn } from "@/lib/utils";
  *
  * Stored value uses the `@[Name](userId)` token format so the raw
  * string round-trips through plain-string storage. The shared
- * `convex/mentionRefs.ts` module owns the encoding (escapes `]` in
+ * `shared/mention-refs.ts` module owns the encoding (escapes `]` in
  * names) so `renderCommentBody` and the server-side parser stay in
  * sync with the picker.
  */
@@ -34,7 +35,7 @@ export function MentionInput({
   value: string;
   onChange: (next: string) => void;
   onSubmit?: () => void;
-  workspaceId: Id<"workspaces"> | null;
+  workspaceId: string | null;
   placeholder?: string;
   className?: string;
 }) {
@@ -52,11 +53,9 @@ export function MentionInput({
   // before we hide the picker via the input's onBlur.
   const blurTimerRef = useRef<number | null>(null);
 
-  const members = useQuery(
-    api.workspaces.listMembers,
-    workspaceId ? { workspaceId } : "skip",
-  );
-
+  const session=usePostgresSession();
+  const members = useQuery({queryKey:['postgres',session.data?.user.id,'workspace-people',workspaceId],enabled:!!workspaceId&&!!session.data?.user.emailVerified,
+    queryFn:async()=> (await request<{id:string;name:string;email:string}[]>(`workspaces/${workspaceId}/members`)).map(member=>({...member,userId:member.id,_id:member.id})),refetchInterval:5000}).data;
   const filtered = useMemo(() => {
     if (!members || !pickerState) return [];
     const q = pickerState.query.toLowerCase();
@@ -245,7 +244,7 @@ export function MentionInput({
 /**
  * Render a stored comment body with `@[Name](userId)` tokens as
  * pill spans. Uses the shared regex + name-decoder from
- * `convex/mentionRefs.ts` so it stays consistent with the server-
+ * `shared/mention-refs.ts` so it stays consistent with the server-
  * side parser + the picker's encoder.
  */
 export function renderCommentBody(body: string): React.ReactNode {

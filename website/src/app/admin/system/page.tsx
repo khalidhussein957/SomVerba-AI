@@ -5,7 +5,7 @@ export default function AdminSystemPage() {
     <PlaceholderPage
       eyebrow="Admin"
       title="System health"
-      description="Convex deployments, rate limits, cron status, background jobs, and version pinning."
+      description="PostgreSQL services, rate limits, scheduled maintenance, background jobs, and version pinning."
     />
   );
 }

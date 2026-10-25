@@ -1,8 +1,6 @@
-import { ConvexAuthNextjsServerProvider } from "@convex-dev/auth/nextjs/server";
 import type { Metadata } from "next";
 import { Suspense } from "react";
-import { headers } from "next/headers";
-import { ConvexClientProvider } from "@/components/convex-client-provider";
+import { PostgresQueryProvider } from "@/lib/postgres/client";
 import { HashScroller } from "@/components/hash-scroller";
 import { Toaster } from "@/components/ui/sonner";
 import "./globals.css";
@@ -20,16 +18,15 @@ export default async function RootLayout({
   const content = (
       <html lang="en" className="h-full antialiased">
         <body className="min-h-full flex flex-col">
-          <ConvexClientProvider>
+          <PostgresQueryProvider>
             <Suspense fallback={null}>
               <HashScroller />
             </Suspense>
             {children}
             <Toaster />
-          </ConvexClientProvider>
+          </PostgresQueryProvider>
         </body>
       </html>
   );
-  return (await headers()).get("x-somverba-backend") === "postgres" ? content
-    : <ConvexAuthNextjsServerProvider>{content}</ConvexAuthNextjsServerProvider>;
+  return content;
 }
