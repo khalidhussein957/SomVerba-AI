@@ -5,7 +5,6 @@ import {ApiError,transaction} from './db';
 import {billingAccount,effectivePlanKey,loadPlan,monthKey,seedPlans,type BillingAccount,type Plan} from './entitlements';
 import {getProvider,requireSiteUrl,type PaymentProvider} from './payments/provider';
 import {canTransition,type SubscriptionStatus} from './payments/events';
-import {lockWorkspaceAuthorization} from './workspaces';
 const scopeSchema=z.object({workspaceId:z.string().min(1).max(200).optional()});
 const live=(account:BillingAccount)=>!!account.subscription_id&&['active','trialing','past_due','incomplete'].includes(account.status??'');
 export async function assertAccountDeletable(db:Pool|PoolClient,userId:string){if((await db.query(`SELECT 1 FROM sv_billing_accounts WHERE user_id=$1 AND subscription_id IS NOT NULL AND status IN ('active','trialing','past_due','incomplete')`,[userId])).rowCount)throw new ApiError(409,'Cancel paid subscriptions before deleting your account');}
@@ -14,9 +13,10 @@ export async function assertSeatAvailable(db:Pool|PoolClient,workspaceId:string)
 export function billingService(db:Pool,provider:PaymentProvider=getProvider()) {
   return {
     async seats(userId:string,raw:unknown){const input=z.object({workspaceId:z.string().min(1).max(200),seatCount:z.number().int().min(1).max(10000)}).strict().parse(raw);return transaction(db,async tx=>{
-      // The workspace lock is shared with invitation acceptance, so reducing
-      // capacity cannot race a new member joining.
-      await lockWorkspaceAuthorization(tx,input.workspaceId);
+      // billingAccount(..., true, true) locks the verified user, then calls
+      // workspaceAccess(..., true) to acquire lockWorkspaceAuthorization before
+      // checking admin membership. Keep that same lock order for every payment
+      // mutation; seat reduction still serializes with invitation acceptance.
       const account=await billingAccount(tx,userId,input.workspaceId,true,true),plan=await loadPlan(tx,account);
       if(plan.key!=='team'||!account.subscription_id||!['active','trialing'].includes(account.status??''))throw new ApiError(400,'An active paid team subscription is required');
       const members=(await tx.query('SELECT count(*)::int AS n FROM sv_memberships WHERE workspace_id=$1',[input.workspaceId])).rows[0].n;
@@ -69,7 +69,8 @@ export function billingService(db:Pool,provider:PaymentProvider=getProvider()) {
       const account=(await tx.query<BillingAccount>('SELECT * FROM sv_billing_accounts WHERE subscription_id=$1 FOR UPDATE',[event.providerSubscriptionId??null])).rows[0];
       if(!account)throw new ApiError(409,'Subscription has not been recorded');
       const occurred=event.occurredAt?new Date(event.occurredAt):new Date();
-      if(account.last_event_at&&occurred<account.last_event_at)return {ignored:true};
+      const stale=!!account.last_event_at&&occurred<account.last_event_at;
+      if(stale&&(event.kind==='subscription.deleted'||event.kind==='subscription.updated'))return {ignored:true};
       if(event.kind==='subscription.deleted'){await tx.query(`UPDATE sv_billing_accounts SET status='canceled',last_event_at=$2,cancel_at_period_end=false WHERE id=$1`,[account.id,occurred]);return {processed:true};}
       if(event.kind==='subscription.updated'){
         if(!event.status||!canTransition((account.status??'incomplete') as SubscriptionStatus,event.status))return {ignored:true};
@@ -82,8 +83,8 @@ export function billingService(db:Pool,provider:PaymentProvider=getProvider()) {
       const priorInvoice=(await tx.query('SELECT account_id,status FROM sv_invoices WHERE id=$1',[event.invoiceId])).rows[0];if(priorInvoice&&priorInvoice.account_id!==account.id)throw new ApiError(400,'Invoice ownership conflicts');
       if(priorInvoice?.status==='paid'&&event.kind==='invoice.payment_failed')return {ignored:true};
       await tx.query(`INSERT INTO sv_invoices(id,account_id,amount_cents,currency,status,url,paid_at) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(id) DO UPDATE SET amount_cents=EXCLUDED.amount_cents,currency=EXCLUDED.currency,status=EXCLUDED.status,url=coalesce(EXCLUDED.url,sv_invoices.url),paid_at=coalesce(EXCLUDED.paid_at,sv_invoices.paid_at),updated_at=now()`,[event.invoiceId,account.id,event.amountCents,event.currency??'usd',event.kind==='invoice.paid'?'paid':'payment_failed',event.hostedInvoiceUrl??null,event.paidAt?new Date(event.paidAt):null]);
-      if(event.kind==='invoice.paid'&&['incomplete','past_due','active','trialing'].includes(account.status??''))await tx.query(`UPDATE sv_billing_accounts SET status='active',latest_invoice_url=coalesce($2,latest_invoice_url),last_event_at=$3 WHERE id=$1`,[account.id,event.hostedInvoiceUrl??null,occurred]);
-      if(event.kind==='invoice.payment_failed'&&['active','trialing'].includes(account.status??''))await tx.query(`UPDATE sv_billing_accounts SET status='past_due',last_event_at=$2 WHERE id=$1`,[account.id,occurred]);
+      if(!stale&&event.kind==='invoice.paid'&&['incomplete','past_due','active','trialing'].includes(account.status??''))await tx.query(`UPDATE sv_billing_accounts SET status='active',latest_invoice_url=coalesce($2,latest_invoice_url),last_event_at=$3 WHERE id=$1`,[account.id,event.hostedInvoiceUrl??null,occurred]);
+      if(!stale&&event.kind==='invoice.payment_failed'&&['active','trialing'].includes(account.status??''))await tx.query(`UPDATE sv_billing_accounts SET status='past_due',last_event_at=$2 WHERE id=$1`,[account.id,occurred]);
       return {processed:true};
     });},
   };

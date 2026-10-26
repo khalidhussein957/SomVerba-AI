@@ -14,7 +14,7 @@ export async function seedPlans(db:Pool|PoolClient) {
 }
 export async function billingAccount(db:Pool|PoolClient,userId:string,workspaceId?:string,admin=false,lock=false):Promise<BillingAccount> {
   if(!(await db.query(`SELECT id FROM sv_auth_user WHERE id=$1 AND "emailVerified"=true ${lock?'FOR SHARE':''}`,[userId])).rowCount)throw new ApiError(401,'Sign in with a verified account');
-  if(workspaceId){const access=await workspaceAccess(db,userId,workspaceId);if(admin&&access.role!=='admin')throw new ApiError(403,'Workspace administrator access required');}
+  if(workspaceId){const access=await workspaceAccess(db,userId,workspaceId,lock);if(admin&&access.role!=='admin')throw new ApiError(403,'Workspace administrator access required');}
   const id=workspaceId?`workspace:${workspaceId}`:`user:${userId}`;
   await db.query('INSERT INTO sv_billing_accounts(id,user_id,workspace_id) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',[id,workspaceId?null:userId,workspaceId??null]);
   return (await db.query<BillingAccount>(`SELECT * FROM sv_billing_accounts WHERE id=$1 ${lock?'FOR UPDATE':''}`,[id])).rows[0];

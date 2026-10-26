@@ -82,6 +82,8 @@ test('enrollment copies an authorized template and refuses copying after access 
   await documents.updateMember('admin',doc.id,{userId:'faculty',expectedRole:'viewer',role:null});
   await expect(run('faculty','assignments.addStudent',{assignmentId:assignment,email:'outsider@school.example'})).rejects.toMatchObject({status:409});
   expect((await db.query('SELECT id FROM sv_student_assignments WHERE assignment_id=$1',[assignment])).rowCount).toBe(1);
+  await expect(run('faculty','assignments.addStudent',{assignmentId:assignment,email:'new-student@school.example'})).rejects.toMatchObject({status:404});
+  expect((await db.query('SELECT id FROM sv_org_invitations WHERE assignment_id=$1',[assignment])).rowCount).toBe(0);
 });
 test('separate assignment invitations survive reinvites and return workspace navigation after acceptance',async()=>{
  const org=await organization();await member(org,'faculty','faculty');

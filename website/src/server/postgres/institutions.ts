@@ -157,6 +157,9 @@ export async function institutionOperation(db:Pool,userId:string,operation:strin
         if(org.email_domain && !address.endsWith(`@${org.email_domain}`) && org.role!=='orgAdmin')throw new ApiError(403,'Student email must belong to the organization domain');
         const student=(await tx.query('SELECT u.id FROM sv_auth_user u JOIN sv_org_memberships m ON m.user_id=u.id AND m.organization_id=$2 WHERE lower(u.email)=$1 AND u."emailVerified"=true',[address,org.id])).rows[0];
         if(student)return enroll(tx,assignment.id,student.id);
+        // Reject an unusable template before inviting someone to a broken enrollment.
+        // Acceptance rechecks the same owner's access when copying the document.
+        if(assignment.template_document_id)await documentAccess(tx,assignment.owner_user_id,assignment.template_document_id);
         return {invitationId:await invite(tx,userId,org.id,address,'student',assignment.id),created:false};
       }
       case 'assignments.removeStudent': {

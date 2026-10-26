@@ -167,3 +167,22 @@ test('trusted source context is bounded and binds retries without inflating sele
  await expect(ai.generate('credit',{...input,requestId:crypto.randomUUID()},undefined,{prompt:'x'.repeat(60001)})).rejects.toThrow();
  await expect(ai.generate('credit',{...input,requestId:crypto.randomUUID(),context})).rejects.toThrow();
 });
+test('billing mutations wait for workspace revocation and recheck administrator permission',async()=>{
+ const workspace=await workspaceService(db).create('owner',{requestId:crypto.randomUUID(),name:'Billing revocation'});await db.query("INSERT INTO sv_memberships(workspace_id,user_id,role) VALUES($1,'credit','admin')",[workspace.id]);
+ await billingService(db).accountSummary('credit',workspace.id);await db.query("UPDATE sv_billing_accounts SET subscription_id='revocation-sub',status='active',plan_key='team' WHERE workspace_id=$1",[workspace.id]);
+ const cancelSubscription=vi.fn(async()=>{}),billing=billingService(db,{cancelSubscription} as unknown as PaymentProvider),revocation=await db.connect();
+ try{
+  await revocation.query('BEGIN');await revocation.query('SELECT id FROM sv_workspaces WHERE id=$1 FOR UPDATE',[workspace.id]);await revocation.query("UPDATE sv_memberships SET role='viewer' WHERE workspace_id=$1 AND user_id='credit'",[workspace.id]);
+  const changing=billing.change('credit','cancel',{workspaceId:workspace.id});const denied=expect(changing).rejects.toMatchObject({status:403});
+  await vi.waitFor(async()=>{expect((await db.query("SELECT count(*)::int n FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND query LIKE 'SELECT organization_id FROM sv_workspaces%FOR UPDATE'")).rows[0].n).toBeGreaterThan(0);},{timeout:5000});
+  expect(cancelSubscription).not.toHaveBeenCalled();await revocation.query('COMMIT');await denied;expect(cancelSubscription).not.toHaveBeenCalled();
+ }finally{await revocation.query('ROLLBACK');revocation.release();}
+});
+test('late invoices are recorded without rolling back newer subscription state',async()=>{
+ const provider={verifyWebhook:async(raw:string)=>({id:JSON.parse(raw).id,type:'invoice',livemode:false}),normalizeEvent:(raw:string)=>JSON.parse(raw).event} as unknown as PaymentProvider,billing=billingService(db,provider);
+ await db.query("UPDATE sv_billing_accounts SET subscription_id='late-invoice-sub',status='canceled',last_event_at=to_timestamp(3000) WHERE user_id='owner'");
+ const event={kind:'invoice.paid',invoiceId:'late-invoice',providerSubscriptionId:'late-invoice-sub',occurredAt:2000000,amountCents:1200,currency:'usd',paidAt:2000000,metadata:{}};
+ const raw=JSON.stringify({id:'late-paid',event});await billing.webhook(raw,new Headers());await billing.webhook(raw,new Headers());
+ expect((await billing.invoices('owner')).filter(row=>row.id==='late-invoice')).toHaveLength(1);expect((await billing.accountSummary('owner')).status).toBe('canceled');
+ await billing.webhook(JSON.stringify({id:'late-failed',event:{...event,kind:'invoice.payment_failed'}}),new Headers());expect((await billing.invoices('owner')).find(row=>row.id==='late-invoice')?.status).toBe('paid');
+});

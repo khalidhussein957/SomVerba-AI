@@ -27,11 +27,16 @@ export function extensionService(db:Pool) {
     async exchange(raw:unknown) {
       const input=z.object({code:secret,extensionId}).strict().parse(raw);
       return transaction(db,async tx=>{
+        const pending=(await tx.query('SELECT user_id FROM sv_extension_codes WHERE code_hash=$1',[digest(input.code)])).rows[0];
+        if(!pending)throw new ApiError(401,'Connection code expired or already used');
+        // Match mint/revoke-all/account deletion lock order: user before code.
+        // Otherwise exchange can hold the code while revocation holds the user,
+        // deadlocking on the new token's foreign-key check.
+        const verified=(await tx.query('SELECT id FROM sv_auth_user WHERE id=$1 AND "emailVerified"=true FOR UPDATE',[pending.user_id])).rows[0];
+        if(!verified)throw new ApiError(401,'Verified account required');
         const code=(await tx.query(`DELETE FROM sv_extension_codes WHERE code_hash=$1 AND expires_at>now()
           AND (extension_id IS NULL OR extension_id=$2) RETURNING user_id,extension_id`,[digest(input.code),input.extensionId])).rows[0];
         if(!code)throw new ApiError(401,'Connection code expired or already used');
-        const verified=(await tx.query('SELECT id FROM sv_auth_user WHERE id=$1 AND "emailVerified"=true',[code.user_id])).rows[0];
-        if(!verified)throw new ApiError(401,'Verified account required');
         const token=randomBytes(32).toString('hex');
         const row=(await tx.query('INSERT INTO sv_extension_tokens(token_hash,user_id,extension_id) VALUES($1,$2,$3) RETURNING expires_at',[digest(token),code.user_id,input.extensionId])).rows[0];
         return {token,expiresAt:new Date(row.expires_at).getTime()};

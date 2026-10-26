@@ -56,6 +56,7 @@ test('image uploads bind both actor and document and reject disguised content',a
  const bytes=new Uint8Array([137,80,78,71,13,10,26,10]);const upload=await files.upload('owner',token,new Request('http://localhost',{method:'POST',headers:{'Content-Type':'image/png'},body:bytes}));
  const image=await files.image('owner',{documentId:doc.id,storageId:upload.storageId});expect(image.url).toContain(upload.storageId);
  expect((await files.download('owner',upload.storageId)).headers.get('Content-Type')).toBe('image/png');
+ expect((await files.download('owner',upload.storageId)).headers.get('Content-Disposition')).toMatch(/^inline;/);
  await expect(files.download('outsider',upload.storageId)).rejects.toMatchObject({status:404});
 });
 test('document mentions only deliver saved content to current members and deduplicate retries',async()=>{
@@ -63,6 +64,19 @@ test('document mentions only deliver saved content to current members and dedupl
  const content={type:'doc',content:[{type:'paragraph',content:[{type:'mention',attrs:{userId:'viewer',name:'Viewer',email:''}},{type:'mention',attrs:{userId:'outsider',name:'Outsider',email:''}}]}]};
  await run('owner','documents.updateContent',{id:doc.id,contentJson:JSON.stringify(content)});await run('owner','notifications.notifyMentions',{documentId:doc.id});await run('owner','notifications.notifyMentions',{documentId:doc.id});
  expect((await db.query('SELECT user_id FROM sv_document_mentions WHERE document_id=$1',[doc.id])).rows).toEqual([{user_id:'viewer'}]);await expect(run('viewer','notifications.notifyMentions',{documentId:doc.id})).rejects.toMatchObject({status:403});
+});
+
+test('failed research uploads cannot serve active HTML on the application origin',async()=>{
+ const doc=await documentService(db).create('outsider',{title:'Unsafe upload'}),files=editorFiles(db);
+ const uploadUrl=await files.begin('outsider','research',{workspaceId:doc.workspace_id});
+ const token=new URL(uploadUrl,'http://localhost').searchParams.get('token')!;
+ const uploaded=await files.upload('outsider',token,new Request('http://localhost',{method:'POST',headers:{'Content-Type':'text/html'},body:'<script>document.body.textContent="active"</script>'}));
+ await expect(files.process('outsider',{storageId:uploaded.storageId,workspaceId:doc.workspace_id,name:'report.html'})).rejects.toMatchObject({status:400});
+ const response=await files.download('outsider',uploaded.storageId);
+ expect(response.headers.get('Content-Type')).toBe('application/octet-stream');
+ expect(response.headers.get('Content-Disposition')).toBe('attachment; filename="report.html"');
+ expect(response.headers.get('X-Content-Type-Options')).toBe('nosniff');
+ await expect(files.download('owner',uploaded.storageId)).rejects.toMatchObject({status:404});
 });
 test('citation import reports duplicate identifiers and missing titles without losing distinct works',async()=>{
  const doc=await documentService(db).create('viewer',{title:'Imported references'});const text='TY  - JOUR\nTI  - First edition\nDO  - 10.1234/first\nER  - \nTY  - JOUR\nTI  - First edition\nDO  - 10.1234/first\nER  - \nTY  - JOUR\nTI  - Second edition\nDO  - 10.1234/second\nER  - \nTY  - JOUR\nAU  - No title\nER  - ';
@@ -96,6 +110,7 @@ test('uploaded research files remain one citable source while all extracted chun
  const doc=await documentService(db).create('viewer',{title:'Research upload'});const files=editorFiles(db),text='Evidence segment '.repeat(1800)+'Unique concluding findings';const bytes=await Packer.toBuffer(new Document({sections:[{children:[new Paragraph(text)]}]}));
  const url=await files.begin('viewer','research',{workspaceId:doc.workspace_id});const token=new URL(url,'http://localhost').searchParams.get('token')!;const upload=await files.upload('viewer',token,new Request('http://localhost',{method:'POST',headers:{'Content-Type':'application/vnd.openxmlformats-officedocument.wordprocessingml.document'},body:new Uint8Array(bytes)}));
  await files.process('viewer',{storageId:upload.storageId,workspaceId:doc.workspace_id,name:'Evidence report.docx'});
+ const download=await files.download('viewer',upload.storageId);expect(download.headers.get('Content-Disposition')).toMatch(/^attachment;/);expect(download.headers.get('Content-Type')).toBe('application/vnd.openxmlformats-officedocument.wordprocessingml.document');
  const sources=await run('viewer','researchSources.listForWorkspace',{workspaceId:doc.workspace_id}) as {_id:string}[];expect(sources).toHaveLength(1);
  const chunks=(await db.query('SELECT content FROM sv_source_chunks WHERE source_id=$1 ORDER BY position',[sources[0]._id])).rows;expect(chunks.length).toBeGreaterThan(2);expect(chunks.map(row=>row.content).join('').trim()).toBe(text.trim());expect((await claimSources(db,doc.workspace_id,'concluding findings'))[0].excerpt).toContain('Unique concluding findings');
  expect(await run('viewer','citations.renderAll',{workspaceId:doc.workspace_id,style:'apa'})).toHaveLength(1);

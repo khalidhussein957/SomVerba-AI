@@ -70,7 +70,9 @@ export function editorFiles(db:Pool) {
    const row=(await db.query(`SELECT * FROM sv_editor_uploads WHERE id=$1 AND state IN ('done','failed','processing')`,[id])).rows[0];
    if(!row)throw new ApiError(404,'File not found');
    if(row.document_id)await documentAccess(db,userId,row.document_id);else if(row.workspace_id)await sourceAccess(db,userId,row.workspace_id);else if(row.user_id!==userId)throw new ApiError(404,'File not found');
-   return new Response(new Uint8Array(row.bytes),{headers:{'Content-Type':row.content_type,'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','Content-Disposition':`inline; filename="${String(row.name??'file').replace(/[^a-zA-Z0-9_.-]/g,'_')}"`}});
+   const image=row.purpose==='image';
+   const contentType=image?mime(row.bytes,row.content_type):[docxMime,'application/pdf'].includes(row.content_type)?row.content_type:'application/octet-stream';
+   return new Response(new Uint8Array(row.bytes),{headers:{'Content-Type':contentType,'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','Content-Disposition':`${image?'inline':'attachment'}; filename="${String(row.name??'file').replace(/[^a-zA-Z0-9_.-]/g,'_')}"`}});
   },
   async list(userId:string,workspaceId:string) {
    await sourceAccess(db,userId,workspaceId);

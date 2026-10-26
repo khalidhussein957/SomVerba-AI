@@ -59,6 +59,14 @@ The unit count is lower because retired backend-only tests were removed; reusabl
 
 ## Production configuration and release checks
 
+### PR review validation — 2026-10-26
+
+Review fixes prevent inline active-content downloads, serialize billing authorization with revocation, preserve late invoices without reverting subscription state, anonymize retained assignment workspaces and remove invitations on account deletion, reject assignment invitations with inaccessible templates, and align extension exchange/revocation lock ordering. Each fix has PostgreSQL regression coverage. No SQL migrations changed.
+
+Local checks passed: 194 unit tests, 88 PostgreSQL integration tests, 30 focused browser scenarios across all five configured profiles, website production build/type checking and lint, and extension frozen installation/type checking/build. The earlier 300-case matrix is documented above; this review reran the focused 30-case browser set, not all 300 cases.
+
+The README-only conflict with `dev` was resolved, and CI now also builds and type-checks the extension. GitHub's prior CI jobs did not start because of an account payment/spending-limit block; local passes do not substitute for a successful hosted CI run. The account owner must resolve that GitHub billing restriction before hosted checks can run.
+
 Production has NOT been deployed or certified. The user has not yet created a Neon project. Local tests cannot verify a nonexistent deployment or live integration credentials.
 
 1. Create Neon development and production branches. Set `NEON_DATABASE_URL` with required TLS, `NEON_AUTH_URL` to the public HTTPS origin, and a strong unique `NEON_AUTH_SECRET`.

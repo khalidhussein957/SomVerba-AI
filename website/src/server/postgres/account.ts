@@ -68,11 +68,20 @@ export function accountService(db:Pool) {
         const shared=(await tx.query(`SELECT w.name FROM sv_workspaces w JOIN sv_memberships m ON m.workspace_id=w.id WHERE m.user_id=$1 AND m.role='admin' AND w.kind='team'
           AND NOT EXISTS(SELECT 1 FROM sv_memberships other WHERE other.workspace_id=w.id AND other.user_id<>$1 AND other.role='admin') LIMIT 1`,[userId])).rows[0];
         if(shared)throw new ApiError(409,'Transfer administration of your teams before deleting your account');
+        // Retain submissions for grading without retaining the student's name in workspace labels.
+        const submissions=(await tx.query(`UPDATE sv_workspaces w SET owner_id=a.owner_user_id,
+          name=left(a.title||' — former student',80),revision=w.revision+1
+          FROM sv_student_assignments s JOIN sv_assignments a ON a.id=s.assignment_id
+          WHERE w.id=s.workspace_id AND s.student_user_id=$1 AND w.owner_id=$1
+          RETURNING w.id,w.owner_id`,[userId])).rows;
+        for(const submission of submissions)await tx.query(`INSERT INTO sv_memberships(workspace_id,user_id,role)
+          VALUES($1,$2,'admin') ON CONFLICT(workspace_id,user_id) DO UPDATE SET role='admin'`,[submission.id,submission.owner_id]);
         await tx.query('DELETE FROM sv_extension_codes WHERE user_id=$1',[userId]);await tx.query('DELETE FROM sv_extension_tokens WHERE user_id=$1',[userId]);
         await tx.query('DELETE FROM sv_writing_profiles WHERE user_id=$1',[userId]);
         await tx.query('DELETE FROM sv_auth_session WHERE "userId"=$1',[userId]);await tx.query('DELETE FROM sv_auth_account WHERE "userId"=$1',[userId]);
         await tx.query(`DELETE FROM sv_workspaces w WHERE (w.owner_id=$1 AND w.kind='personal') OR (w.kind='resource' AND EXISTS(SELECT 1 FROM sv_memberships m WHERE m.workspace_id=w.id AND m.user_id=$1 AND m.role='admin') AND NOT EXISTS(SELECT 1 FROM sv_memberships m WHERE m.workspace_id=w.id AND m.user_id<>$1))`,[userId]);
         await tx.query('DELETE FROM sv_workspace_invitations WHERE invited_by=$1 OR email=lower($2)',[userId,user.email]);
+        await tx.query('DELETE FROM sv_org_invitations WHERE invited_by=$1 OR email=lower($2)',[userId,user.email]);
         await tx.query('DELETE FROM sv_memberships WHERE user_id=$1',[userId]);await tx.query('DELETE FROM sv_notifications WHERE user_id=$1',[userId]);
         await tx.query('DELETE FROM sv_org_memberships WHERE user_id=$1',[userId]);
         await tx.query('DELETE FROM sv_project_action_receipts WHERE user_id=$1',[userId]);await tx.query('DELETE FROM sv_ai_feedback WHERE user_id=$1',[userId]);await tx.query('DELETE FROM sv_conversations WHERE user_id=$1',[userId]);
