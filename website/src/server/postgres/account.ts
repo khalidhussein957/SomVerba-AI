@@ -44,14 +44,14 @@ export function accountService(db:Pool) {
     },
     async exportData(userId:string) {
       const user=await this.profile(userId);
-      const documents=(await db.query(`SELECT d.id,d.title,d.content,d.updated_at FROM sv_documents d LEFT JOIN sv_projects p ON p.id=d.project_id JOIN sv_effective_memberships m ON m.workspace_id=coalesce(d.workspace_id,p.workspace_id) WHERE m.user_id=$1 ORDER BY d.id LIMIT 501`,[userId])).rows;
-      const projects=(await db.query(`SELECT p.* FROM sv_projects p JOIN sv_effective_memberships m ON m.workspace_id=p.workspace_id WHERE m.user_id=$1 ORDER BY p.id LIMIT 501`,[userId])).rows;
-      const sources=(await db.query('SELECT s.* FROM sv_sources s JOIN sv_effective_memberships m ON m.workspace_id=s.workspace_id WHERE m.user_id=$1 ORDER BY s.id LIMIT 501',[userId])).rows;
-      const files=(await db.query(`SELECT f.id,f.name,f.content_type,f.state,f.created_at FROM sv_editor_uploads f WHERE f.user_id=$1 AND (f.workspace_id IS NULL OR EXISTS(SELECT 1 FROM sv_effective_memberships m WHERE m.workspace_id=f.workspace_id AND m.user_id=$1)) ORDER BY f.id LIMIT 501`,[userId])).rows;
-      const chats=(await db.query(`SELECT c.id,c.title,m.role,m.content,m.created_at FROM sv_conversations c LEFT JOIN sv_chat_messages m ON m.conversation_id=c.id WHERE c.user_id=$1 ORDER BY c.id,m.id LIMIT 5001`,[userId])).rows;
-      const invoices=(await db.query('SELECT i.id,i.amount_cents,i.currency,i.status,i.paid_at FROM sv_invoices i JOIN sv_billing_accounts a ON a.id=i.account_id WHERE a.user_id=$1 ORDER BY i.id LIMIT 501',[userId])).rows;
+      const documents=(await db.query(`SELECT d.id,d.title,d.content,d.updated_at FROM sv_documents d LEFT JOIN sv_projects p ON p.id=d.project_id JOIN sv_effective_memberships m ON m.workspace_id=coalesce(d.workspace_id,p.workspace_id) WHERE m.user_id=$1 ORDER BY d.id`,[userId])).rows;
+      const projects=(await db.query(`SELECT p.* FROM sv_projects p JOIN sv_effective_memberships m ON m.workspace_id=p.workspace_id WHERE m.user_id=$1 ORDER BY p.id`,[userId])).rows;
+      const sources=(await db.query('SELECT s.* FROM sv_sources s JOIN sv_effective_memberships m ON m.workspace_id=s.workspace_id WHERE m.user_id=$1 ORDER BY s.id',[userId])).rows;
+      const files=(await db.query(`SELECT f.id,f.name,f.content_type,f.state,f.created_at FROM sv_editor_uploads f WHERE f.user_id=$1 AND (f.workspace_id IS NULL OR EXISTS(SELECT 1 FROM sv_effective_memberships m WHERE m.workspace_id=f.workspace_id AND m.user_id=$1)) ORDER BY f.id`,[userId])).rows;
+      const chats=(await db.query(`SELECT c.id,c.title,m.role,m.content,m.created_at FROM sv_conversations c LEFT JOIN sv_chat_messages m ON m.conversation_id=c.id WHERE c.user_id=$1 ORDER BY c.id,m.id`,[userId])).rows;
+      const invoices=(await db.query('SELECT i.id,i.amount_cents,i.currency,i.status,i.paid_at FROM sv_invoices i JOIN sv_billing_accounts a ON a.id=i.account_id WHERE a.user_id=$1 ORDER BY i.id',[userId])).rows;
       const aiRequestSummary=(await db.query('SELECT count(*)::int AS "totalRequests",coalesce(sum(input_tokens),0)::text AS "totalInputTokens",coalesce(sum(output_tokens),0)::text AS "totalOutputTokens",coalesce(sum(cost_micro_usd),0)::text AS "totalCostMicroUsd" FROM sv_ai_requests WHERE user_id=$1',[userId])).rows[0];
-      return {exportedAt:new Date().toISOString(),user,writingProfile:await this.writing(userId),documents:documents.slice(0,500),projects:projects.slice(0,500),sources:sources.slice(0,500),files:files.slice(0,500),chats:chats.slice(0,5000),invoices:invoices.slice(0,500),aiRequestSummary,truncated:[documents,projects,sources,files,invoices].some(rows=>rows.length>500)||chats.length>5000};
+      return {exportedAt:new Date().toISOString(),user,writingProfile:await this.writing(userId),documents,projects,sources,files,chats,invoices,aiRequestSummary,truncated:false};
     },
     async remove(userId:string,raw:unknown) {
       const {emailConfirmation}=z.object({emailConfirmation:z.email()}).strict().parse(raw);

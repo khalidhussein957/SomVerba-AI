@@ -1,7 +1,28 @@
 import {afterEach,describe,expect,test,vi} from 'vitest';
 import {parseSignatureHeader,signPayloadForTest,snap,verifyWebhookSignature} from '../website/src/server/postgres/payments/providers/snap';
 import {getProvider} from '../website/src/server/postgres/payments/provider';
-afterEach(()=>{vi.unstubAllGlobals();vi.unstubAllEnvs();});
+afterEach(()=>{vi.useRealTimers();vi.unstubAllGlobals();vi.unstubAllEnvs();});
+
+test.each(['headers','body'])('SNAP aborts stalled response %s and clears its deadline',async stage=>{
+ vi.useFakeTimers();vi.stubEnv('SNAP_API_BASE_URL','https://snap.test');vi.stubEnv('SNAP_SECRET_KEY','test');
+ let signal:AbortSignal|undefined;
+ vi.stubGlobal('fetch',async(_url:string,init:RequestInit)=>{
+  signal=init.signal!;
+  if(stage==='headers')return new Promise<Response>((_resolve,reject)=>signal!.addEventListener('abort',()=>reject(signal!.reason),{once:true}));
+  return new Response(new ReadableStream({start(controller){signal!.addEventListener('abort',()=>controller.error(signal!.reason),{once:true});}}));
+ });
+ const pending=snap.createCustomer({metadata:{},idempotencyKey:'stable-customer'});
+ const rejected=expect(pending).rejects.toThrow('SNAP request timed out');
+ await vi.advanceTimersByTimeAsync(15000);await rejected;
+ expect(signal?.aborted).toBe(true);expect(vi.getTimerCount()).toBe(0);
+});
+
+test('SNAP clears the deadline after a successful response',async()=>{
+ vi.useFakeTimers();vi.stubEnv('SNAP_API_BASE_URL','https://snap.test');vi.stubEnv('SNAP_SECRET_KEY','test');
+ vi.stubGlobal('fetch',async()=>new Response('{"id":"customer"}'));
+ expect(await snap.createCustomer({metadata:{},idempotencyKey:'stable-customer'})).toEqual({id:'customer'});
+ expect(vi.getTimerCount()).toBe(0);
+});
 describe('current PostgreSQL payment provider request contracts',()=>{
  function requests(routes:Record<string,unknown>){
   vi.stubEnv('SNAP_API_BASE_URL','https://snap.test/');vi.stubEnv('SNAP_SECRET_KEY','sk_test_shape');

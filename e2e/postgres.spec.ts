@@ -1,7 +1,7 @@
 import {recordPageErrors} from './page-errors';
 import { test, expect, type Page } from "@playwright/test";
 
-test('main dashboard uses PostgreSQL authentication and preserves navigation without a Convex backend',async({page,browserName})=>{
+test('main dashboard uses PostgreSQL authentication and preserves navigation with the PostgreSQL backend',async({page,browserName})=>{
   const errors=recordPageErrors(page,browserName);
   const subnet=crypto.randomUUID().slice(0,8).match(/.{4}/g)!.join(':');
   await page.context().setExtraHTTPHeaders({'x-forwarded-for':`2001:db8:${subnet}::1`});
@@ -63,7 +63,10 @@ test('PostgreSQL teams share documents and research, then revoke inherited acces
     await page.goto('/postgres/teams');await page.getByRole('button',{name:`${name} (admin)`,exact:true}).click();
     page.once('dialog',dialog=>dialog.accept());
     await selected.locator('li').filter({hasText:'postgres-e2e-1@example.test'}).getByRole('button',{name:'Remove member',exact:true}).click();
-    await expect(other.getByRole('alert').filter({hasText:'Document not found'})).toBeVisible();
+    // Comments and history can report revocation in the same polling cycle.
+    await expect(other.getByRole('alert').filter({hasText:'Document not found'}).first()).toBeVisible();
+    const documentId=new URL(documentUrl).pathname.split('/').pop();
+    await expect.poll(async()=>(await other.request.get(`/api/postgres/documents/${documentId}`)).status()).toBe(404);
     await other.goto('/postgres/teams');await expect(other.getByRole('button',{name:`${name} (viewer)`,exact:true})).toHaveCount(0);
   } finally {await otherContext.close();}
 });

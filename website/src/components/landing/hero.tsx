@@ -65,7 +65,7 @@ export function LandingHero() {
         <AnimatedContainer onMount delay={0.4}>
           <div className="mt-9 flex flex-wrap items-center justify-center gap-3">
             <Link
-              href="/auth/sign-up"
+              href="/auth/sign-up?plan=free"
               className="group inline-flex h-12 items-center gap-2 rounded-full bg-primary px-6 text-sm font-semibold text-primary-foreground shadow-lg shadow-primary/25 transition hover:opacity-90"
             >
               Start writing for free

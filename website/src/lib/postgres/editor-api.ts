@@ -7,6 +7,7 @@ import type { Provenance,OpenAccess } from '../../../../shared/research-metadata
 type Operation<R>={name:string;result?:R};
 const op=<R,>(name:string):Operation<R>=>({name});
 export type EditorDocument={_id:string;title:string;contentJson:string;role:'admin'|'editor'|'viewer';workspaceId:string;updatedAt:number;revision:number;archived:boolean};
+type DocumentSummary=Omit<EditorDocument,'contentJson'>;
 type Version={_id:string;_creationTime:number;documentId:string;title:string;source:'auto'|'manual'|'restore-checkpoint';label?:string;contentJson:string};
 type Workspace={_id:string;name:string;personal:boolean;role:'admin'|'editor'|'viewer';systemPrompt?:string};
 type Member={_id:string;userId:string;name:string|null;email:string|null;role:'admin'|'editor'|'viewer'};
@@ -18,7 +19,7 @@ type Grammar={original:string;suggestion:string;explanation:string;category:'gra
 type Import={json:string;title:string;warnings:string[]};
 type Page<T>={page:T[];isDone:boolean;continueCursor:string};
 export const api={
-  documents:{get:op<EditorDocument|null>('documents.get'),list:op<EditorDocument[]>('documents.list'),listForWorkspace:op<Page<EditorDocument>>('documents.listForWorkspace'),create:op<string>('documents.create'),updateContent:op<null>('documents.updateContent'),remove:op<null>('documents.remove')},
+  documents:{get:op<EditorDocument|null>('documents.get'),list:op<DocumentSummary[]>('documents.list'),listForWorkspace:op<Page<DocumentSummary>>('documents.listForWorkspace'),create:op<string>('documents.create'),updateContent:op<null>('documents.updateContent'),remove:op<null>('documents.remove')},
   workspaces:{listMine:op<Workspace[]>('workspaces.listMine'),listMembers:op<Member[]>('workspaces.listMembers')},
   users:{myUsage:op<{maxInputChars:number;allowedIntents:string[];planName:string}>('users.myUsage')},
   versions:{list:op<Version[]>('versions.list'),get:op<Version|null>('versions.get'),createSnapshot:op<string>('versions.createSnapshot'),restore:op<{contentJson:string;title:string}>('versions.restore')},

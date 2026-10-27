@@ -35,7 +35,9 @@ export async function adminAccess(db:Pool|PoolClient,userId:string) {
 export async function requireAdmin(db:Pool|PoolClient,userId:string){if(!await adminAccess(db,userId))throw new ApiError(403,'Administrator access required');}
 
 /** Call inside the same transaction as the document INSERT. Shared documents
- * count against their author, preserving the original personal resource cap. */
+ * count against their author, preserving the original personal resource cap.
+ * Acquire this user/account lock before workspace or project locks, matching
+ * uploads and account deletion's user-before-workspace ordering. */
 export async function assertDocumentQuota(tx:PoolClient,userId:string){
   const account=await billingAccount(tx,userId,undefined,false,true),plan=await loadPlan(tx,account);
   if(plan.maxDocuments===undefined)return;

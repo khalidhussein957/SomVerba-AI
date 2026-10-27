@@ -5,7 +5,7 @@ import { useAppAuth } from "@/lib/postgres/session";
 import { ArrowLeft, CheckCircle2, Eye, EyeOff, LoaderCircle } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { useForm, useWatch } from "react-hook-form";
 import { toast } from "sonner";
 import {
@@ -17,9 +17,14 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { AuthField, authInputClass, PasswordStrength } from "@/components/auth/field";
+import {authAlternateUrl,authDestination,peekPendingPlan} from '@/lib/pending-plan';
 import { toastFirstError } from "@/lib/form";
 
+const subscribeToHydration=()=>()=>{};
+
 export function ForgotPasswordForm() {
+  const hydrated=useSyncExternalStore(subscribeToHydration,()=>true,()=>false);
+  const searchParams=useSearchParams();
   const router = useRouter();
   const { signIn } = useAppAuth();
   const [isLoading, setIsLoading] = useState(false);
@@ -33,7 +38,7 @@ export function ForgotPasswordForm() {
     try {
       await signIn("password", { email, flow: "reset" });
       toast.success("Check your inbox for the reset code.");
-      router.push(`/auth/reset-password?email=${encodeURIComponent(email)}`);
+      const target=new URL(authAlternateUrl('/auth/reset-password',new URLSearchParams(searchParams)),window.location.origin);target.searchParams.set('email',email);router.push(target.pathname+target.search);
     } catch {
       toast.error(
         "Could not send the reset code. Check the email address and try again.",
@@ -44,7 +49,8 @@ export function ForgotPasswordForm() {
   }, toastFirstError);
 
   return (
-    <div className="space-y-6">
+    <fieldset disabled={!hydrated} className="space-y-6">
+      <noscript><p>Enable JavaScript to securely submit this form.</p></noscript>
       <form className="space-y-4" onSubmit={onSubmit} noValidate>
         <AuthField
           label="Email address"
@@ -64,16 +70,17 @@ export function ForgotPasswordForm() {
         </Button>
       </form>
       <Link
-        href="/auth/sign-in"
+        href={authAlternateUrl('/auth/sign-in',new URLSearchParams(searchParams))}
         className="flex items-center justify-center gap-2 text-sm font-semibold text-muted-foreground hover:text-foreground"
       >
         <ArrowLeft className="size-4" /> Back to sign in
       </Link>
-    </div>
+    </fieldset>
   );
 }
 
 export function ResetPasswordForm() {
+  const hydrated=useSyncExternalStore(subscribeToHydration,()=>true,()=>false);
   const router = useRouter();
   const searchParams = useSearchParams();
   const emailFromUrl = searchParams.get("email") ?? "";
@@ -95,6 +102,7 @@ export function ResetPasswordForm() {
   const onSubmit = form.handleSubmit(async ({ email, code, password }) => {
     setIsLoading(true);
     try {
+      const destination=authDestination(new URLSearchParams(searchParams),peekPendingPlan());
       await signIn("password", {
         email,
         code,
@@ -103,7 +111,7 @@ export function ResetPasswordForm() {
       });
       toast.success("Password updated. Signing you in.");
       setIsComplete(true);
-      window.setTimeout(() => router.replace("/dashboard"), 1500);
+      window.setTimeout(() => router.replace(destination), 1500);
     } catch {
       toast.error(
         "That code did not work. It may have expired. Try requesting a new one.",
@@ -128,7 +136,8 @@ export function ResetPasswordForm() {
   }
 
   return (
-    <div className="space-y-6">
+    <fieldset disabled={!hydrated} className="space-y-6">
+      <noscript><p>Enable JavaScript to securely submit this form.</p></noscript>
       <form className="space-y-4" onSubmit={onSubmit} noValidate>
         <AuthField
           label="Email address"
@@ -220,11 +229,11 @@ export function ResetPasswordForm() {
         </Button>
       </form>
       <Link
-        href="/auth/forgot-password"
+        href={authAlternateUrl('/auth/forgot-password',new URLSearchParams(searchParams))}
         className="flex items-center justify-center gap-2 text-sm font-semibold text-muted-foreground hover:text-foreground"
       >
         <ArrowLeft className="size-4" /> Request a new code
       </Link>
-    </div>
+    </fieldset>
   );
 }

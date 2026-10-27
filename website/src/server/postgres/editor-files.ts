@@ -105,9 +105,11 @@ export function editorFiles(db:Pool) {
    }catch(error){await db.query(`UPDATE sv_editor_uploads SET state='failed',error=$2 WHERE id=$1 AND processing_id=$3`,[row.id,error instanceof Error?error.message.slice(0,500):'Extraction failed',processingId]);throw error;}
   },
   async remove(userId:string,id:string) {
-   const row=(await db.query('SELECT workspace_id FROM sv_editor_uploads WHERE id=$1',[id])).rows[0];
-   if(!row)throw new ApiError(404,'File not found');await sourceAccess(db,userId,row.workspace_id,true);
-   await db.query('DELETE FROM sv_editor_uploads WHERE id=$1',[id]);return null;
+   return transaction(db,async tx=>{
+    const row=(await tx.query('SELECT workspace_id FROM sv_editor_uploads WHERE id=$1',[id])).rows[0];
+    if(!row)throw new ApiError(404,'File not found');await sourceAccess(tx,userId,row.workspace_id,true);
+    await tx.query('DELETE FROM sv_editor_uploads WHERE id=$1',[id]);return null;
+   });
   },
  };
 }

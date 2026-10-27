@@ -96,23 +96,31 @@ async function snapFetch<T>(
     headers["Content-Type"] = "application/json";
     headers["Idempotency-Key"] = init.idempotencyKey ?? uuid();
   }
-  const res = await fetch(`${base()}${path}`, {
-    method: init.method,
-    headers,
-    body: init.body ? JSON.stringify(init.body) : undefined,
-  });
-  const text = await res.text();
-  if (!res.ok) {
-    let message = `SNAP ${init.method} ${path} failed (${res.status})`;
-    try {
-      const parsed = JSON.parse(text) as { error?: { message?: string } };
-      if (parsed?.error?.message) message = `SNAP: ${parsed.error.message}`;
-    } catch {
-      // Non-JSON body — keep the generic message.
+  const controller = new AbortController();
+  const deadline = setTimeout(() => controller.abort(new Error("SNAP request timed out")), 15000);
+  try {
+    const res = await fetch(`${base()}${path}`, {
+      method: init.method,
+      headers,
+      body: init.body ? JSON.stringify(init.body) : undefined,
+      signal: controller.signal,
+    });
+    const text = await res.text();
+    if (!res.ok) {
+      let message = `SNAP ${init.method} ${path} failed (${res.status})`;
+      try {
+        const parsed = JSON.parse(text) as { error?: { message?: string } };
+        if (parsed?.error?.message) message = `SNAP: ${parsed.error.message}`;
+      } catch {
+        // Non-JSON body — keep the generic message.
+      }
+      throw new Error(message);
     }
-    throw new Error(message);
+    return JSON.parse(text) as T;
+  } finally {
+    // Keep the deadline active while reading the response body as well.
+    clearTimeout(deadline);
   }
-  return JSON.parse(text) as T;
 }
 
 // SNAP V1 is USD-only and rejects creates without `currency: "USD"`

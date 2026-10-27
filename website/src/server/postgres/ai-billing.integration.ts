@@ -128,6 +128,33 @@ test('checkout retry reuses the payment and rejects altered seat intent',async()
  const first=await billing.checkout('owner',input);expect(await billing.checkout('owner',input)).toEqual(first);expect(createSubscription).toHaveBeenCalledTimes(1);
  await expect(billing.checkout('owner',{...input,seatCount:5})).rejects.toMatchObject({status:409});expect((await billing.accountSummary('owner',workspace.id)).planKey).toBe('free');
 });
+
+test.each(['month','year'] as const)('public plans expose only the configured %s checkout without exposing price identifiers',async interval=>{
+ const billing=billingService(db);await billing.publicPlans();const original=(await db.query("SELECT config FROM sv_plans WHERE key='pro'")).rows[0].config;
+ try{
+  await db.query("UPDATE sv_plans SET config=$1 WHERE key='pro'",[{...original,snapPriceIdMonthly:interval==='month'?'private-month':undefined,snapPriceIdYearly:interval==='year'?'private-year':undefined}]);
+  const plan=(await billing.publicPlans()).find(plan=>plan.key==='pro');
+  expect(plan).toMatchObject({hasPaidCheckout:true,hasMonthlyCheckout:interval==='month',hasYearlyCheckout:interval==='year'});
+  expect(JSON.stringify(plan)).not.toContain('private-');
+ }finally{await db.query("UPDATE sv_plans SET config=$1 WHERE key='pro'",[original]);}
+});
+
+test.each([undefined,5])('team checkout enforces the included seat floor (%s) before contacting payments',async includedSeats=>{
+ const workspace=await workspaceService(db).create('owner',{requestId:crypto.randomUUID(),name:'Seat floor'});
+ const createCustomer=vi.fn(async()=>({id:'floor-customer'})),createSubscription=vi.fn(async()=>({subscriptionId:`floor-${workspace.id}`,invoiceId:'floor-invoice',payUrl:'https://payments.example/invoice'}));
+ const billing=billingService(db,{createCustomer,createSubscription} as unknown as PaymentProvider);
+ await billing.publicPlans();const original=(await db.query("SELECT config FROM sv_plans WHERE key='team'")).rows[0].config;
+ try{
+  const config={...original,snapPriceIdMonthly:'floor-price',includedSeats};await db.query("UPDATE sv_plans SET config=$1 WHERE key='team'",[config]);
+  const floor=includedSeats??3,input={workspaceId:workspace.id,requestId:crypto.randomUUID(),planKey:'team',interval:'month'};
+  await expect(billing.checkout('owner',{...input,seatCount:floor-1})).rejects.toMatchObject({status:400});
+  expect(createCustomer).not.toHaveBeenCalled();expect(createSubscription).not.toHaveBeenCalled();
+  expect((await db.query('SELECT 1 FROM sv_checkout_requests WHERE id=$1',[input.requestId])).rowCount).toBe(0);
+  await billing.checkout('owner',{...input,seatCount:floor});
+  expect(createSubscription).toHaveBeenCalledWith(expect.objectContaining({seatItem:undefined}));
+  expect((await billing.accountSummary('owner',workspace.id)).seatCount).toBe(floor);
+ }finally{await db.query("UPDATE sv_plans SET config=$1 WHERE key='team'",[original]);}
+});
 test('workspace removal retains completed billing audit but blocks pending requests charged personally',async()=>{
  const workspace=await workspaceService(db).create('owner',{requestId:crypto.randomUUID(),name:'Historical usage'});await billingService(db).accountSummary('owner',workspace.id);
  await db.query("UPDATE sv_billing_accounts SET plan_key='team' WHERE workspace_id=$1",[workspace.id]);

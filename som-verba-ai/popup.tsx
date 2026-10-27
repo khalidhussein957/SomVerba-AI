@@ -2,15 +2,13 @@ import { useCallback, useEffect, useMemo, useState } from "react"
 
 import iconUrl from "data-base64:~assets/icon.png"
 
-import { streamChat } from "./lib/chat-stream"
+import { useChat } from "./lib/use-chat"
 import { WEB_URL } from "./lib/config"
 import {
   fetchUserForToken,
   exchangeCode,
-  openChat,
   revokeExtensionToken,
   runRewrite,
-  type ChatMessage,
   type ExtensionUser,
   type RewriteIntent
 } from "./lib/api"
@@ -605,50 +603,7 @@ function HomeView({ user, token }: { user: ExtensionUser; token: string }) {
 // Continues the user's latest AI Assistant conversation (shared with
 // the web app); "New chat" starts a fresh one.
 function ChatView({ token }: { token: string }) {
-  const [conversationId, setConversationId] = useState<string | null>(null)
-  const [messages, setMessages] = useState<ChatMessage[]>([])
-  const [partial, setPartial] = useState<string | null>(null)
-  const [draft, setDraft] = useState("")
-  const [error, setError] = useState<string | null>(null)
-
-  const open = useCallback(
-    async (fresh: boolean) => {
-      setError(null)
-      try {
-        const chat = await openChat(token, fresh)
-        // Dead token: clearing it drops the popup back to the connect gate.
-        if (chat === null) return void clearStoredToken()
-        setConversationId(chat.conversationId)
-        setMessages(chat.messages)
-      } catch {
-        setError("Couldn't load your chat. Check your connection.")
-      }
-    },
-    [token]
-  )
-  useEffect(() => void open(false), [open])
-
-  const send = async () => {
-    const message = draft.trim()
-    if (!message || !conversationId || partial !== null) return
-    setDraft("")
-    setError(null)
-    setMessages((m) => [...m, { role: "user", content: message }])
-    setPartial("")
-    try {
-      const reply = await streamChat({
-        token,
-        conversationId,
-        message,
-        onText: setPartial
-      })
-      setMessages((m) => [...m, { role: "assistant", content: reply }])
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "AI chat failed.")
-    } finally {
-      setPartial(null)
-    }
-  }
+  const {conversationId,messages,partial,draft,setDraft,error,loading,open,send}=useChat(token,clearStoredToken)
 
   return (
     <main className="main">
@@ -696,7 +651,7 @@ function ChatView({ token }: { token: string }) {
           type="button"
           className="send"
           aria-label="Send message"
-          disabled={!draft.trim() || !conversationId || partial !== null}
+          disabled={loading || !draft.trim() || !conversationId || partial !== null}
           onClick={() => void send()}>
           ↑
         </button>
@@ -704,7 +659,7 @@ function ChatView({ token }: { token: string }) {
       <button
         className="text-button"
         type="button"
-        disabled={partial !== null}
+        disabled={loading || partial !== null}
         onClick={() => void open(true)}>
         New chat
       </button>

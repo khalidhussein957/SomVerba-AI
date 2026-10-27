@@ -1,8 +1,9 @@
 "use client";
 
+import { ExtensionInstallLink } from '@/components/extension-install-link';
 import { request } from "@/lib/postgres/client";
 import { useMutation } from "@tanstack/react-query";
-import { ExternalLink, Loader2, Puzzle, ShieldCheck } from "lucide-react";
+import { Loader2, Puzzle, ShieldCheck } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import { toast } from "sonner";
@@ -54,27 +55,15 @@ export default function ExtensionPage() {
             <div>
               <p className="font-semibold text-foreground">Install</p>
               <p className="text-xs text-muted-foreground">
-                ExternalLink, Edge, Brave and other Chromium browsers.
+                Chrome, Edge, Brave and other Chromium browsers.
               </p>
             </div>
           </div>
           <p className="mt-4 text-sm text-muted-foreground">
-            The extension is currently distributed as an unpacked build. Load
-            it from the extension folder in developer mode until the ExternalLink
-            Web Store listing lands.
+            Use the Chrome Web Store listing when available. If you already have a development build, you can connect it to your account.
           </p>
           <div className="mt-5 flex flex-wrap gap-2">
-            <Button
-              render={
-                <a
-                  href="https://chrome.google.com/webstore/category/extensions"
-                  target="_blank"
-                  rel="noreferrer"
-                />
-              }
-            >
-              <ExternalLink className="size-4" /> ExternalLink store
-            </Button>
+            <ExtensionInstallLink className="inline-flex h-9 items-center rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground" />
             <Button variant="outline" render={<Link href="/#extension" />}>
               Learn more
             </Button>

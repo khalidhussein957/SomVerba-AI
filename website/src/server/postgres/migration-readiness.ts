@@ -1,29 +1,3 @@
-import ts from "typescript";
-
-/** Runtime imports only: a type-only reference does not call the old backend. */
-export function convexDependencies(source:string):string[] {
-  const file=ts.createSourceFile("source.tsx",source,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);
-  const found=new Set<string>();
-  function add(value:ts.Node|undefined) {
-    if(value && ts.isStringLiteralLike(value) && /^(convex(?:\/|$)|@convex(?:\/|$)|@convex-dev\/)|(?:^|\/)convex\//.test(value.text))found.add(value.text);
-  }
-  function visit(node:ts.Node) {
-    if(ts.isImportDeclaration(node)) {
-      const clause=node.importClause;
-      const bindings=clause?.namedBindings;
-      const typesOnly=clause?.isTypeOnly || (!clause?.name && bindings && ts.isNamedImports(bindings) && bindings.elements.length>0 && bindings.elements.every(e=>e.isTypeOnly));
-      if(!typesOnly)add(node.moduleSpecifier);
-    }
-    if(ts.isExportDeclaration(node) && !node.isTypeOnly) {
-      const typesOnly=node.exportClause && ts.isNamedExports(node.exportClause) && node.exportClause.elements.length>0 && node.exportClause.elements.every(e=>e.isTypeOnly);
-      if(!typesOnly)add(node.moduleSpecifier);
-    }
-    if(ts.isCallExpression(node) && (node.expression.kind===ts.SyntaxKind.ImportKeyword || (ts.isIdentifier(node.expression) && node.expression.text==="require")))add(node.arguments[0]);
-    ts.forEachChild(node,visit);
-  }
-  visit(file);return [...found].sort();
-}
-
 export function productionConfigurationGaps(env:Record<string,string|undefined>):string[] {
   const gaps:string[]=[];
   for(const key of ["NEON_DATABASE_URL","NEON_AUTH_URL","NEON_AUTH_SECRET","AUTH_RESEND_KEY","NEON_EMAIL_FROM"])

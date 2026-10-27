@@ -71,6 +71,36 @@ test('account profile and writing preferences preserve explicit clearing and iso
   await expect(service.saveWriting('owner',{customInstructions:'x'.repeat(2001)})).rejects.toThrow();
   expect((await service.profile('owner')).name).toBe('Updated owner');
 });
+
+test('account export includes every collection beyond its former cap without exposing other accounts',async()=>{
+ const service=accountService(db);
+ for(const [user,count] of [['export-owner',501],['export-hidden',1]] as const){
+  await db.query('INSERT INTO sv_auth_user(id,name,email,"emailVerified","createdAt","updatedAt") VALUES($1,$1,$2,true,now(),now())',[user,`${user}@test.example`]);
+  await service.profile(user); // Initialize the personal billing account.
+  const workspace=`${user}-workspace`;
+  await db.query('INSERT INTO sv_workspaces(id,name) VALUES($1,$1)',[workspace]);
+  await db.query("INSERT INTO sv_memberships(workspace_id,user_id,role) VALUES($1,$2,'admin')",[workspace,user]);
+  await db.query("INSERT INTO sv_projects(id,workspace_id,title,rules,chapters) SELECT $1||'-project-'||i,$2,'Project '||i,'University rules',5 FROM generate_series(1,$3::int) i",[user,workspace,count]);
+  await db.query("INSERT INTO sv_documents(id,workspace_id,title,created_by,content) SELECT $1||'-document-'||i,$2,'Document '||i,$1,jsonb_build_object('type','doc','content',jsonb_build_array(jsonb_build_object('type','paragraph','content',jsonb_build_array(jsonb_build_object('type','text','text','Saved content '||i))))) FROM generate_series(1,$3::int) i",[user,workspace,count]);
+  await db.query("INSERT INTO sv_sources(id,workspace_id,created_by,provider,metadata) SELECT $1||'-source-'||i,$2,$1,'manual',jsonb_build_object('title','Source '||i) FROM generate_series(1,$3::int) i",[user,workspace,count]);
+  await db.query("INSERT INTO sv_editor_uploads(id,user_id,workspace_id,purpose,token_hash,name,state) SELECT $1||'-file-'||i,$1,$2,'research',$1||'-token-'||i,'File '||i,'done' FROM generate_series(1,$3::int) i",[user,workspace,count]);
+  await db.query("INSERT INTO sv_invoices(id,account_id,amount_cents,currency,status) SELECT $1||'-invoice-'||i,'user:'||$1,100,'usd','paid' FROM generate_series(1,$2::int) i",[user,count]);
+  await db.query('INSERT INTO sv_conversations(id,user_id,title) VALUES($1,$2,$1)',[`${user}-chat`,user]);
+  const messages=user==='export-owner'?5001:1;
+  await db.query("INSERT INTO sv_ai_requests(id,user_id,account_id,conversation_id,input_hash,feature,tier,month,status,model) SELECT $1||'-request-'||i,$1,'user:'||$1,$1||'-chat','hash','chat','small','2026-01','completed','test' FROM generate_series(1,$2::int) i",[user,messages]);
+  await db.query("INSERT INTO sv_chat_messages(conversation_id,request_id,role,content) SELECT $1||'-chat',$1||'-request-'||i,'user','Message '||i FROM generate_series(1,$2::int) i",[user,messages]);
+ }
+ const exported=await service.exportData('export-owner');
+ expect(exported.truncated).toBe(false);
+ for(const name of ['documents','projects','sources','files','invoices'] as const){
+  expect(exported[name],name).toHaveLength(501);
+  expect(exported[name].every(row=>row.id.startsWith('export-owner-')),name).toBe(true);
+ }
+ expect(exported.documents.find(row=>row.id==='export-owner-document-501')?.content.content[0].content[0].text).toBe('Saved content 501');
+ expect(exported.chats).toHaveLength(5001);
+ expect(exported.chats.at(-1)).toMatchObject({id:'export-owner-chat',content:'Message 5001'});
+ expect(exported.chats.every(row=>row.id==='export-owner-chat')).toBe(true);
+});
 test('notification filters include document mentions and never expose revoked documents',async()=>{
   const documents=documentService(db),discussions=discussionService(db),inbox=notificationService(db);
   const doc=await documents.create('owner',{title:'Inbox access'});

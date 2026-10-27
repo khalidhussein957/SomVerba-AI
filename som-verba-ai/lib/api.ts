@@ -10,8 +10,8 @@ async function request<T>(path:string,token?:string,body?:unknown):Promise<T>{
   if(!response.ok)throw new ApiError(response.status,typeof result.error==='string'?result.error:'SomVerba request failed')
   return result as T
 }
-export const exchangeCode=(code:string)=>request<{token:string;expiresAt:number}>('exchange',undefined,{code,extensionId:chrome.runtime.id})
+export const exchangeCode=(code:string)=>request<{token:string;expiresAt:number}>('exchange',undefined,{code,extensionId:(globalThis as typeof globalThis & {chrome:{runtime:{id:string}}}).chrome.runtime.id})
 export async function fetchUserForToken(token:string):Promise<ExtensionUser|null>{try{return await request<ExtensionUser>('user',token)}catch(error){if(error instanceof ApiError && error.status===401)return null;throw error}}
 export async function revokeExtensionToken(token:string){await request('revoke',token,{})}
-export function openChat(token:string,fresh=false){return request<{conversationId:string;messages:ChatMessage[]}>('chat',token,{fresh,requestId:crypto.randomUUID()})}
+export async function openChat(token:string,fresh=false){try{return await request<{conversationId:string;messages:ChatMessage[]}>('chat',token,{fresh,requestId:crypto.randomUUID()})}catch(error){if(error instanceof ApiError&&error.status===401)return null;throw error}}
 export function runRewrite(args:{token:string;text:string;intent:RewriteIntent;hint?:string}){const {token,...input}=args;return request<RewriteResult>('rewrite',token,{...input,requestId:crypto.randomUUID()})}

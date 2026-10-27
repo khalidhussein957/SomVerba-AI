@@ -28,10 +28,13 @@ export function editorOperations(db:Pool){
  case 'documents.get':try{return await document(user,key());}catch(error){if(error instanceof ApiError&&error.status===404)return null;throw error;}
  case 'documents.list':case 'documents.listForWorkspace':{
   const w=a.workspaceId?workspace():undefined;if(w)await sourceAccess(db,user,w);
-  const rows=(await db.query(`SELECT d.id,d.title,d.revision,d.archived,d.content,d.workspace_id,d.updated_at,m.role FROM sv_documents d JOIN sv_effective_memberships m ON m.workspace_id=d.workspace_id AND m.user_id=$1 WHERE ($2::text IS NULL OR d.workspace_id=$2) ORDER BY d.updated_at DESC,d.id`,[user,w??null])).rows;
-  const all=rows.map(row=>({...row,_id:row.id,workspaceId:row.workspace_id,updatedAt:new Date(row.updated_at).getTime(),contentJson:JSON.stringify(row.content)}));
-  if(name==='documents.list')return all;
-  const options=z.object({cursor:z.string().nullable(),numItems:z.number().int().min(1).max(100)}).parse(a.paginationOpts);const offset=options.cursor?z.coerce.number().int().min(0).parse(options.cursor):0;return {page:all.slice(offset,offset+options.numItems),isDone:offset+options.numItems>=all.length,continueCursor:String(offset+options.numItems)};
+  const options=name==='documents.listForWorkspace'?z.object({cursor:z.string().regex(/^\d+$/).nullable(),numItems:z.number().int().min(1).max(100)}).parse(a.paginationOpts):null;
+  const offset=options?.cursor?z.coerce.number().int().safe().nonnegative().parse(options.cursor):0;
+  // List views only need metadata. Bound rows in SQL before mapping or serializing.
+  const rows=(await db.query(`SELECT d.id,d.title,d.revision,d.archived,d.workspace_id,d.updated_at,m.role FROM sv_documents d JOIN sv_effective_memberships m ON m.workspace_id=d.workspace_id AND m.user_id=$1 WHERE ($2::text IS NULL OR d.workspace_id=$2) ORDER BY d.updated_at DESC,d.id LIMIT $3 OFFSET $4`,[user,w??null,options?options.numItems+1:null,offset])).rows;
+  const all=rows.map(row=>({...row,_id:row.id,workspaceId:row.workspace_id,updatedAt:new Date(row.updated_at).getTime()}));
+  if(!options)return all;
+  return {page:all.slice(0,options.numItems),isDone:all.length<=options.numItems,continueCursor:String(offset+options.numItems)};
  }
  case 'documents.create':return (await docs.create(user,{title:a.title??'Untitled document',...(a.workspaceId?{workspaceId:a.workspaceId}:{})})).id;
  case 'documents.updateContent':{

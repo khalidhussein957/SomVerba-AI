@@ -1,10 +1,8 @@
-import { ArrowUpRight, Clock, Mail, MessageSquare, Send } from "lucide-react";
+import { ArrowUpRight, Clock, Mail, MessageSquare } from "lucide-react";
 import Link from "next/link";
 import { MarketingHeader } from "@/components/marketing/marketing-header";
 import { Footer } from "@/components/ui/footer-section";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+import { ContactForm } from "@/components/contact-form";
 
 const contactPoints = [
   {
@@ -22,8 +20,8 @@ const contactPoints = [
   {
     icon: Clock,
     label: "Response time",
-    value: "Within 2 business days",
-    hint: "We read every message.",
+    value: "We’ll reply by email",
+    hint: "Send your draft from your email app to contact us.",
   },
 ];
 
@@ -87,51 +85,7 @@ export default function ContactPage() {
           </div>
 
           {/* Right: form */}
-          <form className="rounded-3xl border border-border bg-card p-6 shadow-xl shadow-foreground/5 sm:p-9">
-            <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-primary">
-              Send a message
-            </p>
-            <h2 className="mt-3 text-2xl font-semibold tracking-tight">
-              Tell us what&apos;s on your mind.
-            </h2>
-            <div className="mt-8 grid gap-5">
-              <div className="grid gap-2 sm:grid-cols-2">
-                <div className="grid gap-2">
-                  <Label htmlFor="name">Name</Label>
-                  <Input id="name" placeholder="Your name" />
-                </div>
-                <div className="grid gap-2">
-                  <Label htmlFor="email">Email</Label>
-                  <Input
-                    id="email"
-                    type="email"
-                    placeholder="you@example.com"
-                  />
-                </div>
-              </div>
-              <div className="grid gap-2">
-                <Label htmlFor="subject">Subject</Label>
-                <Input id="subject" placeholder="What's this about?" />
-              </div>
-              <div className="grid gap-2">
-                <Label htmlFor="message">Message</Label>
-                <textarea
-                  id="message"
-                  rows={6}
-                  placeholder="How can we help?"
-                  className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring"
-                />
-              </div>
-              <div className="flex flex-col-reverse items-start justify-between gap-3 sm:flex-row sm:items-center">
-                <p className="text-xs text-muted-foreground">
-                  We reply within two business days.
-                </p>
-                <Button type="button" className="w-full sm:w-fit">
-                  <Send className="size-4" /> Send message
-                </Button>
-              </div>
-            </div>
-          </form>
+          <ContactForm />
         </section>
       </main>
       <Footer />

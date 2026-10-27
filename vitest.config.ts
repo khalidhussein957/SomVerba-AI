@@ -3,11 +3,14 @@ import { fileURLToPath } from "node:url";
 
 export default defineConfig({
   resolve: {
+    dedupe: ["react", "react-dom"],
     alias: {
       "@": fileURLToPath(new URL("./website/src", import.meta.url)),
     },
   },
   test: {
+    // Transform the website dependency so resolve.dedupe shares the renderer's React.
+    server: { deps: { inline: ["react-hook-form"] } },
     environment: "edge-runtime",
     include: ["e2e/**/*.test.ts", "shared/**/*.test.ts", "website/src/**/*.test.ts"],
     // Tests that run "use node" actions load the provider SDKs, which

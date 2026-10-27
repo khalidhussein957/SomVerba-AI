@@ -1,5 +1,5 @@
+import { ExtensionInstallLink } from '@/components/extension-install-link';
 import {
-  ArrowRight,
   BookOpen,
   Brain,
   Check,
@@ -18,9 +18,6 @@ import { ChromeIcon, ExtensionMock } from "@/components/landing/extension";
 import { MarketingHeader } from "@/components/marketing/marketing-header";
 import { Footer } from "@/components/ui/footer-section";
 
-// Placeholder while the extension isn't in the store yet. Swap for the real
-// Chrome Web Store URL once the listing is live.
-const CHROME_STORE_URL = "#";
 
 const features = [
   {
@@ -136,15 +133,7 @@ export default function ExtensionPage() {
               No copy-pasting between tabs.
             </p>
             <div className="mt-9 flex flex-wrap items-center justify-center gap-3">
-              <a
-                href={CHROME_STORE_URL}
-                target="_blank"
-                rel="noreferrer noopener"
-                className="group inline-flex h-12 items-center gap-2 rounded-full bg-primary px-6 text-sm font-semibold text-primary-foreground shadow-lg shadow-primary/25 transition hover:opacity-90"
-              >
-                <ChromeIcon className="size-4" /> Add to Chrome
-                <ArrowRight className="size-4 transition group-hover:translate-x-0.5" />
-              </a>
+              <ExtensionInstallLink className="inline-flex h-12 items-center rounded-full bg-primary px-6 text-sm font-semibold text-primary-foreground" />
               <Link
                 href="#features"
                 className="inline-flex h-12 items-center rounded-full border border-border bg-card px-6 text-sm font-semibold text-foreground transition hover:bg-muted"
@@ -285,14 +274,7 @@ export default function ExtensionPage() {
               One install. Every page. Same voice, sharper writing.
             </p>
             <div className="mt-10 flex flex-wrap items-center justify-center gap-3">
-              <a
-                href={CHROME_STORE_URL}
-                target="_blank"
-                rel="noreferrer noopener"
-                className="inline-flex h-12 items-center gap-2 rounded-full bg-primary px-6 text-sm font-semibold text-primary-foreground shadow-lg shadow-primary/25 hover:opacity-90"
-              >
-                <ChromeIcon className="size-4" /> Add to Chrome
-              </a>
+              <ExtensionInstallLink className="inline-flex h-12 items-center rounded-full bg-primary px-6 text-sm font-semibold text-primary-foreground" />
               <Link
                 href="/auth/sign-up"
                 className="inline-flex h-12 items-center rounded-full border border-border bg-card px-6 text-sm font-semibold text-foreground hover:bg-muted"

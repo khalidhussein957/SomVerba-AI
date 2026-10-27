@@ -1,6 +1,6 @@
 # PostgreSQL / Neon application
 
-The website and browser extension use PostgreSQL, Better Auth, and TanStack React Query. All application services use the PostgreSQL backend. A permanent test scans application, extension, and shared runtime imports to prevent reintroducing that dependency.
+The website and browser extension use PostgreSQL, Better Auth, and TanStack React Query. All application services use the PostgreSQL backend. Permanent tests verify the PostgreSQL/authentication/query dependencies, the shared query provider, and the authentication route.
 
 The user selected a fresh start: no existing production data import is required. The retired backend source, browser harness and snapshot-import tooling have been removed.
 
@@ -48,7 +48,7 @@ Browser fixture accounts have a dedicated generous document allowance because al
 
 ## Removal validation — 2026-10-25
 
-The retired backend source, SDK packages, legacy browser harness, optional snapshot importer, local backend state/settings, and project-local backend skills have been removed. Regression guards retain the old dependency names only to reject their reintroduction. Shared citation, research, proposal, import conversion, payment, and editor tests now run against the current modules.
+The retired backend source, SDK packages, legacy browser harness, optional snapshot importer, local backend state/settings, and project-local backend skills have been removed. Repository checks now target the current stack without retaining retired dependency examples. Shared citation, research, proposal, import conversion, payment, and editor tests now run against the current modules.
 
 - Unit tests: **194 passed** across 31 files.
 - PostgreSQL integration tests: **83 passed** across 7 files, including Google Docs import persistence, ownership, reopening, and unauthorized access.
@@ -73,7 +73,7 @@ Production has NOT been deployed or certified. The user has not yet created a Ne
 2. Configure `AUTH_RESEND_KEY` and `NEON_EMAIL_FROM`; verify actual signup, verification and password-reset delivery. Configure and test Google/GitHub OAuth callbacks under `/api/postgres/auth/callback/<provider>`.
 3. Set AI provider keys for the configured plan models. Verify live generation and failure/refund behavior. Configure payment provider credentials, plan/seat/credit price IDs and the signed webhook; exercise checkout, renewal, cancellation and duplicate delivery in the provider sandbox before enabling real purchases.
 4. Set `NEON_ADMIN_EMAILS` to explicitly authorized verified administrator emails. Configure `NEXT_PUBLIC_EXTENSION_IDS` and the extension website/API origin. Test an installed extension's connect, rewrite, sign-out and token revocation.
-5. Run `bun run db:audit-migration` for static runtime-dependency/configuration checks. This command never prints credentials and does not certify live integrations.
+5. Run `bun run db:audit-migration` for static configuration checks. This command never prints credentials and does not certify live integrations.
 6. Back up the target database, apply migrations once, run the complete regression suite against a separate staging database, and verify real-browser authentication, collaboration, exports, invitations and billing in staging.
 7. Deploy the tested application revision with its matching migrations. Monitor server errors, database connection limits and external provider failures. Rehearse restoring a database backup to a separate Neon branch before launch.
 
