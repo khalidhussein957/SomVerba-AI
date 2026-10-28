@@ -1,4 +1,4 @@
-import { validateProposalDraft, type ProposalDraftValue } from "../../../convex/proposalDraft";
+import { validateProposalDraft, type ProposalDraftValue } from "../../../shared/proposal-draft";
 /** Compare content independently of property order after a server round trip. */
 export function proposalValueKey(value: unknown): string {
   const normalize = (node: unknown): unknown => {

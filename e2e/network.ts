@@ -1,6 +1,6 @@
 import type { BrowserContext, WebSocketRoute } from "@playwright/test";
 
-/** Keep real Convex traffic, but make offline mean no HTTP or WebSocket traffic
+/** Keep real application traffic, but make offline mean no HTTP or WebSocket traffic
  * in every engine. Firefox and WebKit can retain an already-open socket in offline mode. */
 export async function controlOfflineNetwork(context: BrowserContext) {
   let offline = false;

@@ -1,6 +1,5 @@
 /**
- * Shared client helpers for the Convex httpAction SSE endpoints
- * (`/ai/rewrite/stream`, `/ai/chat/stream`).
+ * Shared client helpers for the authenticated PostgreSQL AI stream endpoints.
  */
 
 /** One `data: {...}` frame from the server. */
@@ -16,22 +15,6 @@ export type SsePayload = {
   outputTokens?: number;
   latencyMs?: number;
 };
-
-/**
- * httpAction origin. Convex serves httpActions on ".convex.site"
- * instead of the API origin ".convex.cloud", so swap the suffix.
- * Null when NEXT_PUBLIC_CONVEX_URL isn't configured.
- */
-export function convexSiteUrl(): string | null {
-  const convexUrl = process.env.NEXT_PUBLIC_CONVEX_URL;
-  if (!convexUrl) return null;
-  // Explicit for local/self-hosted backends, whose HTTP actions are on
-  // a different port rather than a ".convex.site" host.
-  return (
-    process.env.NEXT_PUBLIC_CONVEX_SITE_URL ??
-    convexUrl.replace(/\.convex\.cloud$/, ".convex.site")
-  );
-}
 
 /**
  * Read `data: {...}\n\n` frames from `res.body`, calling `onEvent` per

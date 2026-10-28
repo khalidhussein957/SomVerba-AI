@@ -1,0 +1,12 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "somverba-web",
+  "main": "cloudflare-worker.ts",
+  "compatibility_date": "2026-10-28",
+  "compatibility_flags": ["nodejs_compat"],
+  "assets": { "directory": ".open-next/assets", "binding": "ASSETS" },
+  "images": { "binding": "IMAGES" },
+  "services": [{ "binding": "API", "service": "somverba-api" }],
+  "observability": { "enabled": true },
+  "workers_dev": false
+}

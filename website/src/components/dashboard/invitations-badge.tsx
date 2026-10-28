@@ -1,7 +1,8 @@
 "use client";
 
-import { api } from "@convex/_generated/api";
-import { useConvexAuth, useQuery } from "convex/react";
+import { api } from "@/lib/postgres/workspace-api";
+import {useOperationQuery as useQuery} from "@/lib/postgres/operations";
+import {usePostgresSession} from "@/lib/postgres/session";
 import { MailPlus } from "lucide-react";
 import Link from "next/link";
 import { useNow } from "@/hooks/use-now";
@@ -18,10 +19,10 @@ import { cn } from "@/lib/utils";
  * for the 99% case where nothing is pending.
  *
  * Only subscribes when the user is authenticated so unauth'd landing
- * paints don't open a Convex subscription that will just return `[]`.
+ * paints don't start a PostgreSQL API query that will just return `[]`.
  */
 export function InvitationsBadge() {
-  const { isAuthenticated } = useConvexAuth();
+  const isAuthenticated=!!usePostgresSession().data?.user.emailVerified;
   const now = useNow();
   const invites = useQuery(
     api.workspaceInvitations.listMine,

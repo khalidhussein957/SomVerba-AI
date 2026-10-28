@@ -1,8 +1,8 @@
 "use client";
 
-import { api } from "@convex/_generated/api";
-import type { Id } from "@convex/_generated/dataModel";
-import { useQuery } from "convex/react";
+import { api } from "@/lib/postgres/workspace-api";
+import type { Id } from "../../../../../shared/ids";
+import {useOperationQuery as useQuery} from "@/lib/postgres/operations";
 import {
   ArrowDown,
   ArrowUp,
@@ -52,9 +52,7 @@ type SortDir = "asc" | "desc";
 export default function TeamPage() {
   const activeId = useUIStore((s) => s.activeWorkspaceId);
   const workspaces = useQuery(api.workspaces.listMine);
-  // Client-supplied `now` — Convex queries can't read the wall clock
-  // themselves (kills their cache reuse). Tied to a slow tick so the
-  // month key doesn't turn stale after midnight.
+  // Refresh time-sensitive usage queries so the month key does not stay stale.
   const now = useNow(60_000);
   // Admin-only on the server (rows include member emails), so don't
   // subscribe as a viewer/editor.

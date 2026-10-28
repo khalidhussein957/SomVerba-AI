@@ -2,14 +2,14 @@
 
 import { SourceMetadata } from "@/components/research/source-metadata";
 
-import { api } from "@convex/_generated/api";
-import type { Id } from "@convex/_generated/dataModel";
+import { api } from "@/lib/postgres/editor-api";
+import type { Id } from "@/lib/postgres/ids";
 import {
   useAction,
   useMutation,
   usePaginatedQuery,
   useQuery,
-} from "convex/react";
+} from "@/lib/postgres/editor-api";
 import {
   BookMarked,
   ExternalLink,
@@ -309,6 +309,7 @@ function SearchSection({ workspaceId }: { workspaceId: Id<"workspaces"> }) {
     setResults(null);
     try {
       const res = await search({
+        workspaceId,
         query: q,
         providers,
         yearFrom: yFrom,

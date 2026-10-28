@@ -1,0 +1,14 @@
+{
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  "name": "somverba-api-local-browser-tests",
+  "main": "../src/index.ts",
+  "compatibility_date": "2026-10-28",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": false,
+  "alias": {"pdf-parse/lib/pdf-parse.js": "../src/pdf.ts", "node-ensure": "../src/node-ensure.cjs"},
+  "vars": {
+    "NEON_AUTH_URL": "http://localhost:3200",
+    "NEON_AUTH_SECRET": "local-e2e-only-secret-at-least-thirty-two-characters"
+  },
+  "hyperdrive": [{"binding": "HYPERDRIVE", "id": "00000000000000000000000000000000", "localConnectionString": "postgresql://postgres:local-test-only@127.0.0.1:55432/somverba_test"}]
+}

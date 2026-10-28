@@ -1,8 +1,8 @@
 "use client";
 
-import { api } from "@convex/_generated/api";
-import { useAuthActions } from "@convex-dev/auth/react";
-import { useMutation, useQuery } from "convex/react";
+import {request} from "@/lib/postgres/client";
+import {useAppAuth,usePostgresSession,useAdminAccess} from "@/lib/postgres/session";
+import {useMutation} from "@tanstack/react-query";
 import { LogOut, ShieldCheck } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
@@ -14,12 +14,10 @@ import { NotificationsMenu } from "./notifications-menu";
 export function DashboardHeader() {
   const router = useRouter();
   const pathname = usePathname();
-  const { signOut } = useAuthActions();
-  const user = useQuery(api.users.currentUser);
-  const isAdmin = useQuery(api.admin.isCurrentUserAdmin);
-  const revokeAllExtensionTokens = useMutation(
-    api.extension.revokeAllForCurrentUser,
-  );
+  const { signOut } = useAppAuth();
+  const user = usePostgresSession().data?.user;
+  const isAdmin = useAdminAccess().data?.isAdmin;
+  const {mutateAsync:revokeAllExtensionTokens}=useMutation({mutationFn:()=>request("extension/revoke-all",{})});
   const [signingOut, setSigningOut] = useState(false);
   const onAdminPage = pathname?.startsWith("/admin");
 

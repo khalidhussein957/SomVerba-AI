@@ -6,8 +6,8 @@ vi.mock("react",()=>({
  useRef:(initial:unknown)=>{const i=h.index++; if(!(i in h.cells))h.cells[i]={current:initial}; return h.cells[i];},
  useEffect:(fn:()=>void|(()=>void),deps:unknown[])=>{const i=h.index++;const old=h.cells[i] as {deps:unknown[];cleanup?:()=>void}|undefined;if(!old || deps.some((d,j)=>d!==old.deps[j])) {h.effects.push(()=>{old?.cleanup?.();const cleanup=fn();h.cells[i]={deps,cleanup};});}}
 }));
-vi.mock("convex/react",()=>({useMutation:()=>h.save}));
-vi.mock("@convex/_generated/api",()=>({api:{academicProjects:{saveProposalDraft:{}}}}));
+vi.mock("@/lib/postgres/project-api",()=>({useMutation:()=>h.save,api:{academicProjects:{saveProposalDraft:{}}}}));
+
 vi.mock("@/lib/utils",()=>({errorMessage:()=>"save error"}));
 vi.mock("@/lib/proposal-storage",async()=>await import("./proposal-storage"));
 import { useProposalAutosave } from "../app/dashboard/projects/[projectId]/_tabs/use-proposal-autosave";

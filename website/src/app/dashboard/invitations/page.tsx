@@ -1,8 +1,8 @@
 "use client";
 
-import { api } from "@convex/_generated/api";
-import type { Id } from "@convex/_generated/dataModel";
-import { useMutation, useQuery } from "convex/react";
+import { api } from "@/lib/postgres/workspace-api";
+import type { Id } from "../../../../../shared/ids";
+import {useOperationMutation as useMutation,useOperationQuery as useQuery} from "@/lib/postgres/operations";
 import { Check, Loader2, MailQuestion, X } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
@@ -29,10 +29,7 @@ const ROLE_COPY: Record<"viewer" | "editor" | "admin", string> = {
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 export default function InvitationsPage() {
-  // useNow ticks once a minute via useSyncExternalStore — a stable
-  // read the render body is allowed to consume. Also passed to the
-  // Convex query so the server-side "hide expired" filter uses the
-  // caller's clock (Convex queries can't read Date.now() themselves).
+  // Refresh invitation queries each minute so expired invitations disappear.
   const now = useNow();
   const invites = useQuery(api.workspaceInvitations.listMine, { now });
   const accept = useMutation(api.workspaceInvitations.accept);

@@ -243,7 +243,7 @@ function FloaterInner() {
   const runAction = (intent: StreamIntent) => {
     // Guard: SomVerba only works on http(s) pages. Chrome extensions
     // can inject a content script into data:, blob:, and file:// URLs
-    // but the resulting fetch to the Convex site is blocked by CSP.
+    // but the resulting fetch to the application backend is blocked by CSP.
     // Show a helpful error instead of a bewildering network failure.
     const protocol = window.location.protocol
     if (protocol !== "http:" && protocol !== "https:") {

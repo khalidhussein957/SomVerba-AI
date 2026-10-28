@@ -1,10 +1,10 @@
-import type { Id } from "@convex/_generated/dataModel";
+import type { Id } from "@/lib/postgres/ids";
 
 /**
- * Upload a .docx to Convex storage and convert it server-side
+ * Upload a .docx through the authenticated upload endpoint and convert it server-side
  * (mammoth → Tiptap JSON). Shared by the editor's "Import .docx" and
  * the documents page's "Upload .docx". The caller passes the two
- * Convex hooks' functions: api.importDocxUpload.generateImportUploadUrl
+ * PostgreSQL query adapter functions: api.importDocxUpload.generateImportUploadUrl
  * and api.importDocx.run.
  */
 export async function convertDocx(

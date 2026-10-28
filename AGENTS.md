@@ -1,13 +1,12 @@
-<!-- convex-ai-start -->
+# Project instructions
 
-This project uses [Convex](https://convex.dev) as its backend.
+The website and browser extension use PostgreSQL (Neon), Better Auth and TanStack React Query. Keep backend services in website/src/server/postgres and pure reusable code in shared. Read website/AGENTS.md before modifying the Next.js application.
 
-When working on Convex code, **always read
-`convex/_generated/ai/guidelines.md` first** for important guidelines on
-how to correctly use Convex APIs and patterns. The file contains rules that
-override what you may have learned about Convex from training data.
+The repository is a pnpm/Turborepo workspace. apps/api hosts the Hono Cloudflare
+Worker adapter; website hosts the OpenNext web adapter. packages/database owns
+the Drizzle schema and packages/ui the shared UI primitives. Preserve existing
+SQL migration checksums and transaction locks; do not replace the ledger with
+an automatic schema push. Install dependencies from the root only. See
+CLOUDFLARE.md and LOCAL-DEMO.md for deployment and isolated local development.
 
-Convex agent skills for common tasks can be installed by running
-`npx convex ai-files install`.
-
-<!-- convex-ai-end -->
+See NEON-MIGRATION.md for setup and validation, PRODUCTION.md for release checks, and POSTGRES-MAINTENANCE.md for scheduled retention. Use disposable local PostgreSQL for integration/browser tests; never point test cleanup at a remote database. Preserve all existing features and permissions when making changes.

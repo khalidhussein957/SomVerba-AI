@@ -2,17 +2,16 @@ import { useCallback, useEffect, useMemo, useState } from "react"
 
 import iconUrl from "data-base64:~assets/icon.png"
 
-import { streamChat } from "./lib/chat-stream"
+import { useChat } from "./lib/use-chat"
 import { WEB_URL } from "./lib/config"
 import {
   fetchUserForToken,
-  openChat,
+  exchangeCode,
   revokeExtensionToken,
   runRewrite,
-  type ChatMessage,
   type ExtensionUser,
   type RewriteIntent
-} from "./lib/convex"
+} from "./lib/api"
 import {
   clearStoredToken,
   getStoredToken,
@@ -245,10 +244,11 @@ function ConnectGate({
     if (!trimmed) return
     setPending(true)
     try {
-      const user = await fetchUserForToken(trimmed)
+      const {token} = await exchangeCode(trimmed)
+      const user = await fetchUserForToken(token)
       if (!user) throw new Error("This code is invalid or expired.")
-      await setStoredToken(trimmed)
-      onConnected(trimmed)
+      await setStoredToken(token)
+      onConnected(token)
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not connect.")
       setPending(false)
@@ -391,7 +391,7 @@ function HomeView({ user, token }: { user: ExtensionUser; token: string }) {
         lower.includes("api key is not set")
       ) {
         setError(
-          "The AI backend is missing its API key. Ask an admin to set the provider key on Convex."
+          "The AI backend is missing its API key. Ask an admin to configure the backend provider key."
         )
       } else {
         setError(`AI action failed: ${raw.slice(0, 200)}`)
@@ -603,50 +603,7 @@ function HomeView({ user, token }: { user: ExtensionUser; token: string }) {
 // Continues the user's latest AI Assistant conversation (shared with
 // the web app); "New chat" starts a fresh one.
 function ChatView({ token }: { token: string }) {
-  const [conversationId, setConversationId] = useState<string | null>(null)
-  const [messages, setMessages] = useState<ChatMessage[]>([])
-  const [partial, setPartial] = useState<string | null>(null)
-  const [draft, setDraft] = useState("")
-  const [error, setError] = useState<string | null>(null)
-
-  const open = useCallback(
-    async (fresh: boolean) => {
-      setError(null)
-      try {
-        const chat = await openChat(token, fresh)
-        // Dead token: clearing it drops the popup back to the connect gate.
-        if (chat === null) return void clearStoredToken()
-        setConversationId(chat.conversationId)
-        setMessages(chat.messages)
-      } catch {
-        setError("Couldn't load your chat. Check your connection.")
-      }
-    },
-    [token]
-  )
-  useEffect(() => void open(false), [open])
-
-  const send = async () => {
-    const message = draft.trim()
-    if (!message || !conversationId || partial !== null) return
-    setDraft("")
-    setError(null)
-    setMessages((m) => [...m, { role: "user", content: message }])
-    setPartial("")
-    try {
-      const reply = await streamChat({
-        token,
-        conversationId,
-        message,
-        onText: setPartial
-      })
-      setMessages((m) => [...m, { role: "assistant", content: reply }])
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "AI chat failed.")
-    } finally {
-      setPartial(null)
-    }
-  }
+  const {conversationId,messages,partial,draft,setDraft,error,loading,open,send}=useChat(token,clearStoredToken)
 
   return (
     <main className="main">
@@ -694,7 +651,7 @@ function ChatView({ token }: { token: string }) {
           type="button"
           className="send"
           aria-label="Send message"
-          disabled={!draft.trim() || !conversationId || partial !== null}
+          disabled={loading || !draft.trim() || !conversationId || partial !== null}
           onClick={() => void send()}>
           ↑
         </button>
@@ -702,7 +659,7 @@ function ChatView({ token }: { token: string }) {
       <button
         className="text-button"
         type="button"
-        disabled={partial !== null}
+        disabled={loading || partial !== null}
         onClick={() => void open(true)}>
         New chat
       </button>

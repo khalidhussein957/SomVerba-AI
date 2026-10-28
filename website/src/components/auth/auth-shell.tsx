@@ -1,6 +1,7 @@
 import { Sparkles } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
+import {AuthAlternateLink} from './auth-alternate-link';
 
 type AuthShellProps = {
   children: React.ReactNode;
@@ -98,12 +99,11 @@ export function AuthShell({
             {children}
             <p className="mt-6 text-center text-sm text-muted-foreground">
               {alternateText}{" "}
-              <Link
+              <AuthAlternateLink
                 href={alternateHref}
-                className="font-medium text-foreground underline underline-offset-4"
               >
                 {alternateLabel}
-              </Link>
+              </AuthAlternateLink>
             </p>
           </div>
         </div>

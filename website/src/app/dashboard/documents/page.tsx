@@ -1,12 +1,12 @@
 "use client";
 
-import { api } from "@convex/_generated/api";
+import { api } from "@/lib/postgres/editor-api";
 import {
   useAction,
   useMutation,
   usePaginatedQuery,
   useQuery,
-} from "convex/react";
+} from "@/lib/postgres/editor-api";
 import { FileText, Link2, Loader2, Plus, Search, Upload } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";

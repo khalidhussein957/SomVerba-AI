@@ -1,14 +1,14 @@
 "use client";
 
-import type { Id } from "@convex/_generated/dataModel";
-import { useAuthToken } from "@convex-dev/auth/react";
-import { useCallback, useRef, useState } from "react";
-import { convexSiteUrl, readSse } from "./sse";
+
+import { usePostgresSession } from "./postgres/session";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { readSse } from "./sse";
 import { errorMessage } from "@/lib/utils";
 
 /**
  * Client hook for the streaming chat endpoint at
- * <deployment>.convex.site/ai/chat/stream.
+ * /api/postgres/ai/stream.
  *
  * Same SSE wire protocol as `useStreamingRewrite`. Returns a `run`
  * function that opens the stream and updates `partial` as chunks
@@ -31,53 +31,61 @@ export type ChatStreamStatus =
   // before failing mid-stream, so resending would duplicate it.
   | { kind: "error"; message: string; sent?: boolean };
 
-export function useStreamingChat() {
-  const token = useAuthToken();
-  const [status, setStatus] = useState<ChatStreamStatus>({ kind: "idle" });
-  const [partial, setPartial] = useState("");
-  const [tool, setTool] = useState<string | null>(null);
-  const abortRef = useRef<AbortController | null>(null);
+type StreamState = {
+  status: ChatStreamStatus;
+  partial: string;
+  requestId?: string;
+  tool: string | null;
+};
+const idle: StreamState = { status: { kind: "idle" }, partial: "", tool: null };
 
-  const abort = useCallback(() => {
-    abortRef.current?.abort();
-    abortRef.current = null;
-  }, []);
+export function useStreamingChat(conversationId: string | null) {
+  const token = usePostgresSession().data?.user.id;
+  const [streams, setStreams] = useState<Record<string, StreamState>>({});
+  const controllers = useRef(new Map<string, AbortController>());
+
+  useEffect(() => {
+    const active = controllers.current;
+    return () => {
+      for (const controller of active.values()) controller.abort();
+      active.clear();
+    };
+  }, [token]);
 
   const run = useCallback(
     async (args: {
-      conversationId: Id<"conversations">;
+      conversationId: string;
       userMessage: string;
     }): Promise<ChatStreamStatus> => {
+      const id = `${token}:${args.conversationId}`;
+      controllers.current.get(id)?.abort();
+      const controller = new AbortController();
+      controllers.current.set(id, controller);
+      const update = (patch: Partial<StreamState>) => {
+        if (controllers.current.get(id) !== controller) return;
+        setStreams(previous => ({ ...previous, [id]: { ...(previous[id] ?? idle), ...patch } }));
+      };
       // Resolve to the final status too: callers awaiting `run` would
       // otherwise read a stale `status` from their render closure.
       const end = (s: ChatStreamStatus) => {
-        setStatus(s);
+        update({ status: s });
+        if (controllers.current.get(id) === controller) controllers.current.delete(id);
         return s;
       };
       if (!token) {
         return end({ kind: "error", message: "Not signed in." });
       }
-      const siteOrigin = convexSiteUrl();
-      if (!siteOrigin) {
-        return end({ kind: "error", message: "Convex URL not configured." });
-      }
-
-      abortRef.current?.abort();
-      const controller = new AbortController();
-      abortRef.current = controller;
-      setStatus({ kind: "streaming" });
-      setPartial("");
-      setTool(null);
+      update({ status: { kind: "streaming" }, partial: "", requestId: undefined, tool: null });
 
       let response: Response;
       try {
-        response = await fetch(`${siteOrigin}/ai/chat/stream`, {
+        response = await fetch("/api/postgres/ai/stream", {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
-            Authorization: `Bearer ${token}`,
+
           },
-          body: JSON.stringify(args),
+          body: JSON.stringify({requestId:crypto.randomUUID(),feature:"chat",conversationId:args.conversationId,text:args.userMessage}),
           signal: controller.signal,
         });
       } catch (err) {
@@ -114,6 +122,7 @@ export function useStreamingChat() {
       let errored = null as string | null;
       try {
         await readSse(response, (parsed) => {
+          if (parsed.requestId) update({ requestId: parsed.requestId });
           if (parsed.error) {
             errored = parsed.error;
           } else if (parsed.done) {
@@ -124,10 +133,10 @@ export function useStreamingChat() {
               latencyMs: parsed.latencyMs ?? 0,
             };
           } else if (parsed.tool) {
-            setTool(parsed.tool);
+            update({ tool: parsed.tool });
           } else if (typeof parsed.chunk === "string") {
             accumulated += parsed.chunk;
-            setPartial(accumulated);
+            update({ partial: accumulated });
           }
         });
       } catch (err) {
@@ -152,5 +161,5 @@ export function useStreamingChat() {
     [token],
   );
 
-  return { run, abort, status, partial, tool };
+  return { run, ...(conversationId ? streams[`${token}:${conversationId}`] ?? idle : idle) };
 }

@@ -1,11 +1,11 @@
 "use client";
 
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useAuthActions } from "@convex-dev/auth/react";
+import { useAppAuth } from "@/lib/postgres/session";
 import { ArrowLeft, CheckCircle2, LoaderCircle, Mail } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { useForm } from "react-hook-form";
 import { toast } from "sonner";
 import { AuthField, authInputClass } from "@/components/auth/field";
@@ -16,14 +16,18 @@ import {
   verifyEmailSchema,
   type VerifyEmailValues,
 } from "@/validations/auth";
+import {authAlternateUrl} from '@/lib/pending-plan';
 import { errorMessage } from "@/lib/utils";
 
+const subscribeToHydration=()=>()=>{};
+
 export function VerifyEmailForm() {
+  const hydrated=useSyncExternalStore(subscribeToHydration,()=>true,()=>false);
   const router = useRouter();
   const searchParams = useSearchParams();
   const emailFromUrl = searchParams.get("email") ?? "";
   const redirectTo = searchParams.get("redirect") ?? "/dashboard";
-  const { signIn } = useAuthActions();
+  const { signIn } = useAppAuth();
   const [isLoading, setIsLoading] = useState(false);
   const [resending, setResending] = useState(false);
   const [isComplete, setIsComplete] = useState(false);
@@ -74,10 +78,10 @@ export function VerifyEmailForm() {
     }
     setResending(true);
     try {
-      // Re-issuing the signUp flow re-sends the verification email for the
-      // pending account. Convex Auth returns { signingIn: false } here.
+      // The resend flow requests a new verification email for the
+      // pending account. Authentication completes after code verification.
       // We ignore the response; a fresh code is emailed regardless.
-      await signIn("resend-otp-email-verification", { email });
+      await signIn("password", { email,flow:'resend' });
       toast.success("A new code is on the way.");
     } catch (err) {
       console.error("resend verify code error:", err);
@@ -102,7 +106,8 @@ export function VerifyEmailForm() {
   }
 
   return (
-    <div className="space-y-6">
+    <fieldset disabled={!hydrated} className="space-y-6">
+      <noscript><p>Enable JavaScript to securely submit this form.</p></noscript>
       <div className="rounded-2xl border border-border bg-muted/40 p-4 text-sm text-muted-foreground">
         <div className="flex items-start gap-3">
           <Mail className="mt-0.5 size-5 flex-none text-primary" />
@@ -176,7 +181,7 @@ export function VerifyEmailForm() {
 
       <div className="flex items-center justify-between text-sm">
         <Link
-          href="/auth/sign-in"
+          href={authAlternateUrl('/auth/sign-in',new URLSearchParams(searchParams))}
           className="flex items-center gap-1.5 font-medium text-muted-foreground hover:text-foreground"
         >
           <ArrowLeft className="size-4" /> Back to sign in
@@ -190,6 +195,6 @@ export function VerifyEmailForm() {
           {resending ? "Sending…" : "Resend code"}
         </button>
       </div>
-    </div>
+    </fieldset>
   );
 }

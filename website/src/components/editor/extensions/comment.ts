@@ -3,7 +3,7 @@ import { Mark, mergeAttributes } from "@tiptap/core";
 /**
  * Inline comment mark. Carries a `threadId` string that pairs the
  * decorated range with a `commentThreads` row on the server. The
- * mark is the anchor — thread bodies live in Convex — so multiple
+ * mark is the anchor — thread bodies live in PostgreSQL — so multiple
  * ranges can point at the same thread (e.g. after copy/paste).
  *
  * Adding + removing a mark:

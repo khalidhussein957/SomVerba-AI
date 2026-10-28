@@ -46,3 +46,11 @@ next-env.d.ts
 /test-results/
 /playwright-report/
 e2e/test-results/
+e2e/postgres-test-results/
+e2e/postgres-workers-test-results/
+private-migration/
+.turbo/
+.open-next/
+.wrangler/
+.dev.vars*
+dist/

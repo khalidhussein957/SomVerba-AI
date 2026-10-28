@@ -1,8 +1,8 @@
 "use client";
 
-import { api } from "@convex/_generated/api";
-import type { Id } from "@convex/_generated/dataModel";
-import { useAction, useMutation, useQuery } from "convex/react";
+import { api } from "@/lib/postgres/editor-api";
+import type { Id } from "@/lib/postgres/ids";
+import { useAction, useMutation, useQuery } from "@/lib/postgres/editor-api";
 import type { EditorRightTab } from "@/stores/ui";
 import {
   AlertTriangle,
@@ -986,6 +986,7 @@ function CommentsTab({
 }
 
 type Thread = {
+  revision:number;
   _id: Id<"commentThreads">;
   threadId: string;
   createdAt: number;
@@ -1028,6 +1029,17 @@ const ThreadCard = memo(function ThreadCard({
   const assign = useMutation(api.comments.assignThread);
 
   const [replyDraft, setReplyDraft] = useState("");
+  const [sendingReply,setSendingReply]=useState(false);
+  const replyRequest=useRef<{body:string;id:string}|null>(null);
+  const sendReply=async()=>{
+    const body=replyDraft.trim();if(!body||sendingReply)return;
+    if(replyRequest.current?.body!==body)replyRequest.current={body,id:crypto.randomUUID()};
+    setSendingReply(true);
+    try{await addReply({threadRowId:t._id,body,requestId:replyRequest.current.id});setReplyDraft(current=>current.trim()===body?'':current);replyRequest.current=null;}
+    catch(error){toast.error(errorMessage(error,'Reply could not be saved. Your draft is preserved.'));}
+    finally{setSendingReply(false);}
+  };
+
   // Optimistic assignee override: reflects the user's picker choice
   // immediately while the mutation is in flight. Cleared in the
   // mutation's `.then/.catch` so no useEffect-based sync (which
@@ -1087,7 +1099,7 @@ const ThreadCard = memo(function ThreadCard({
             <Button
               variant="ghost"
               size="sm"
-              onClick={() => void resolve({ threadRowId: t._id })}
+              onClick={() => void resolve({ threadRowId: t._id, expectedRevision:t.revision })}
             >
               Resolve
             </Button>
@@ -1095,7 +1107,7 @@ const ThreadCard = memo(function ThreadCard({
             <Button
               variant="ghost"
               size="sm"
-              onClick={() => void reopen({ threadRowId: t._id })}
+              onClick={() => void reopen({ threadRowId: t._id, expectedRevision:t.revision })}
             >
               Reopen
             </Button>
@@ -1105,7 +1117,7 @@ const ThreadCard = memo(function ThreadCard({
             size="sm"
             onClick={() => {
               if (window.confirm("Delete this comment thread?"))
-                void remove({ threadRowId: t._id });
+                void remove({ threadRowId: t._id, expectedRevision:t.revision });
             }}
           >
             Delete
@@ -1139,7 +1151,7 @@ const ThreadCard = memo(function ThreadCard({
               // Drop the optimistic override once the server
               // responds (success OR error) so the next render
               // reads from the query result again.
-              void assign({ threadRowId: t._id, assigneeId: next }).then(
+              void assign({ threadRowId: t._id, expectedRevision:t.revision, assigneeId: next }).then(
                 () => setOptimisticAssignee(undefined),
                 () => setOptimisticAssignee(undefined),
               );
@@ -1181,22 +1193,13 @@ const ThreadCard = memo(function ThreadCard({
             workspaceId={workspaceId}
             placeholder="Reply… (type @ to mention)"
             className="flex-1"
-            onSubmit={() => {
-              const body = replyDraft.trim();
-              if (!body) return;
-              void addReply({ threadRowId: t._id, body });
-              setReplyDraft("");
-            }}
+            onSubmit={() => {void sendReply();}}
           />
           <Button
             variant="outline"
             size="sm"
-            onClick={() => {
-              const body = replyDraft.trim();
-              if (!body) return;
-              void addReply({ threadRowId: t._id, body });
-              setReplyDraft("");
-            }}
+            disabled={sendingReply}
+            onClick={() => {void sendReply();}}
           >
             Send
           </Button>

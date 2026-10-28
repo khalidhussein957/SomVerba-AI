@@ -1,8 +1,8 @@
 "use client";
 
-import { api } from "@convex/_generated/api";
-import type { Id } from "@convex/_generated/dataModel";
-import { useMutation, useQuery } from "convex/react";
+import {useInboxPage,useReadNotifications} from "@/lib/postgres/notifications-client";
+
+
 import {
   AtSign,
   Bell,
@@ -48,7 +48,7 @@ export default function InboxPage() {
   // `pages` accumulates fetched pages so "Load more" appends instead
   // of replaces. Cursor state lives here so we can reset on filter
   // change.
-  const [cursors, setCursors] = useState<(number | undefined)[]>([undefined]);
+  const [cursors, setCursors] = useState<(string | undefined)[]>([undefined]);
 
   // Reset pagination whenever the filters change.
   const resetToFirstPage = useCallback(() => {
@@ -134,14 +134,15 @@ function MarkAllReadButton() {
   // Subscribe to the lightweight unread-count query only — pulling
   // the full listWithUnread payload just to render one integer
   // would waste bandwidth on every notification write.
-  const unread = useQuery(api.notifications.unreadCount, {});
-  const markAllRead = useMutation(api.notifications.markAllRead);
+  const unread = useInboxPage().data?.unreadCount;
+  const read = useReadNotifications().mutate;
+  const markAllRead = () => read({ids:null});
   if (!unread) return null;
   return (
     <Button
       variant="outline"
       size="sm"
-      onClick={() => void markAllRead({})}
+      onClick={() => void markAllRead()}
       className="ml-auto"
     >
       <CheckCheck className="size-4" />
@@ -161,18 +162,18 @@ function InboxPageChunk({
   onLoadMore,
   isLast,
 }: {
-  cursor: number | undefined;
+  cursor: string | undefined;
   kind: KindFilter;
   readState: ReadFilter;
-  onLoadMore: (next: number) => void;
+  onLoadMore: (next: string) => void;
   isLast: boolean;
 }) {
-  const page = useQuery(api.notifications.listPaged, {
+  const page = useInboxPage({
     kind,
     readState,
     cursor,
-  });
-  const markRead = useMutation(api.notifications.markRead);
+  }).data;
+  const markRead = useReadNotifications().mutate;
   const items = useMemo(() => page?.items ?? [], [page]);
 
   if (page === undefined) {
@@ -205,7 +206,7 @@ function InboxPageChunk({
             variant="ghost"
             size="sm"
             className="mx-auto"
-            onClick={() => onLoadMore(page.nextCursor as number)}
+            onClick={() => onLoadMore(page.nextCursor as string)}
           >
             Load more
           </Button>
@@ -220,12 +221,12 @@ function NotificationRow({
   onClickMarkRead,
 }: {
   n: {
-    _id: Id<"notifications">;
+    _id: string;
     _creationTime: number;
     kind: KindFilter;
     actorName: string | null;
-    documentId: Id<"documents">;
-    threadRowId: Id<"commentThreads"> | null;
+    documentId: string;
+    threadRowId: string | null;
     preview: string;
     readAt: number | null;
   };

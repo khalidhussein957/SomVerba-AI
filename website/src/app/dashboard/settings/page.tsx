@@ -1,7 +1,8 @@
 "use client";
 
-import { api } from "@convex/_generated/api";
-import { useConvex, useMutation, useQuery } from "convex/react";
+import type {AccountProfile,WritingProfile} from "@/server/postgres/account";
+import {request} from "@/lib/postgres/client";
+import {useAccountQuery,useAccountMutation} from "@/lib/postgres/account-client";
 import {
   Download,
   Loader2,
@@ -16,7 +17,7 @@ import {
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { toast } from "sonner";
-import { useAuthActions } from "@convex-dev/auth/react";
+import {useAppAuth} from "@/lib/postgres/session";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -45,7 +46,7 @@ type DocType =
   | "other";
 
 export default function SettingsPage() {
-  const user = useQuery(api.users.currentUser);
+  const user = useAccountQuery<AccountProfile>().data;
 
   return (
     <div className="space-y-10">
@@ -89,10 +90,10 @@ export default function SettingsPage() {
  * email as a manual guard.
  */
 function PrivacySection() {
-  const convex = useConvex();
-  const user = useQuery(api.users.currentUser);
-  const deleteAccount = useMutation(api.privacy.deleteMyAccount);
-  const { signOut } = useAuthActions();
+
+  const user = useAccountQuery<AccountProfile>().data;
+  const deleteAccount = useAccountMutation("delete").mutateAsync;
+  const { signOut } = useAppAuth();
   const router = useRouter();
 
   const [exporting, setExporting] = useState(false);
@@ -103,7 +104,7 @@ function PrivacySection() {
   const onExport = async () => {
     setExporting(true);
     try {
-      const data = await convex.query(api.privacy.exportMyData, {});
+      const data = await request<Record<string,unknown>>("account/export");
       if (data === null) {
         toast.error("Not authenticated.");
         return;
@@ -182,8 +183,8 @@ function PrivacySection() {
             Delete my account
           </p>
           <p className="mt-1 text-xs text-muted-foreground">
-            Every document, file, project, chat, and billing record is
-            permanently removed. Cancel any paid subscription first.
+            Your personal workspaces, chats and identifying account data are
+            removed. Shared workspace audit records retain an anonymous identity. Cancel any paid subscription first.
           </p>
           {!confirmOpen ? (
             <Button
@@ -266,7 +267,7 @@ function Field({
  * loaded profile without an effect (which the lint rule flags).
  */
 function WritingProfileSection() {
-  const profile = useQuery(api.writingProfile.getMine);
+  const profile = useAccountQuery<WritingProfile|null>("writing").data;
 
   return (
     <section>
@@ -285,8 +286,8 @@ function WritingProfileSection() {
         </div>
       ) : (
         <WritingProfileForm
-          key={profile?._creationTime ?? "new"}
-          initial={profile}
+          key={"writing-profile"}
+          initial={profile ? {role:profile.role??undefined,academicLevel:profile.academicLevel??undefined,defaultTone:profile.defaultTone??undefined,documentType:profile.documentType??undefined,customInstructions:profile.customInstructions??undefined}:null}
         />
       )}
     </section>
@@ -304,7 +305,7 @@ function WritingProfileForm({
     customInstructions?: string;
   } | null;
 }) {
-  const upsert = useMutation(api.writingProfile.upsertMine);
+  const upsert = useAccountMutation("writing").mutateAsync;
   const [role, setRole] = useState(initial?.role ?? "");
   const [academicLevel, setAcademicLevel] = useState<AcademicLevel | "">(
     initial?.academicLevel ?? "",
@@ -324,11 +325,11 @@ function WritingProfileForm({
     setSaving(true);
     try {
       await upsert({
-        role: role.trim() || undefined,
-        academicLevel: academicLevel || undefined,
-        defaultTone: defaultTone || undefined,
-        documentType: documentType || undefined,
-        customInstructions: customInstructions.trim() || undefined,
+        role: role.trim() || null,
+        academicLevel: academicLevel || null,
+        defaultTone: defaultTone || null,
+        documentType: documentType || null,
+        customInstructions: customInstructions.trim() || null,
       });
       toast.success("Writing profile saved.");
     } catch (err) {
@@ -447,7 +448,7 @@ function WritingProfileForm({
  * ignore your profile settings.
  */
 function PreviewPreambleButton() {
-  const preamble = useQuery(api.writingProfile.previewMyPreamble, {});
+  const preamble = useAccountQuery<string>("preamble").data;
   const [open, setOpen] = useState(false);
   return (
     <div className="ms-auto flex flex-col items-end gap-2">

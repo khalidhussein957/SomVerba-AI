@@ -1,18 +1,15 @@
 "use client";
 
 import { Dialog } from "@base-ui/react/dialog";
-import { api } from "@convex/_generated/api";
-import type { Id } from "@convex/_generated/dataModel";
-import usePresence from "@convex-dev/presence/react";
-import { useTiptapSync } from "@convex-dev/prosemirror-sync/tiptap";
-import { sendableSteps } from "prosemirror-collab";
-import {
-  useAction,
-  useConvex,
-  useConvexAuth,
-  useMutation,
-  useQuery,
-} from "convex/react";
+import { api, callEditor, useQuery, useMutation, useAction } from "@/lib/postgres/editor-api";
+import {DocumentRecovery} from '@/app/postgres/document-recovery';
+import { PostgresEditor, type EditorControls } from "@/app/postgres/editor";
+import { usePostgresSession } from "@/lib/postgres/session";
+import { postgresEditorExtensions as EDITOR_EXTENSIONS } from "@/lib/postgres/editor-schema";
+import type { Id } from "@/lib/postgres/ids";
+
+
+
 import {
   AlertTriangle,
   BookOpen,
@@ -36,7 +33,9 @@ import { useDebouncedCallback } from "@/lib/debounce";
 import { useNow } from "@/hooks/use-now";
 import { useStreamingRewrite } from "@/lib/use-streaming-rewrite";
 import { convertDocx } from "@/lib/import-docx";
-import { restoreEditorContent } from "@/lib/restore-editor-content";
+
+
+
 import { useUIStore } from "@/stores/ui";
 import { CompactToolbar } from "./compact-toolbar";
 import { MarginNotes } from "./margin-notes";
@@ -52,55 +51,9 @@ import {
 } from "./editor-right-panel";
 
 import { generateHTML } from "@tiptap/core";
-import { Color } from "@tiptap/extension-color";
-import { FontFamily } from "@tiptap/extension-font-family";
-import { Highlight } from "@tiptap/extension-highlight";
-import Placeholder from "@tiptap/extension-placeholder";
-import { Subscript } from "@tiptap/extension-subscript";
-import { Superscript } from "@tiptap/extension-superscript";
-import { Table } from "@tiptap/extension-table";
-import TableCell from "@tiptap/extension-table-cell";
-import TableHeader from "@tiptap/extension-table-header";
-import TableRow from "@tiptap/extension-table-row";
-import TaskItem from "@tiptap/extension-task-item";
-import TaskList from "@tiptap/extension-task-list";
-import TextAlign from "@tiptap/extension-text-align";
-import { TextStyle } from "@tiptap/extension-text-style";
-import {
-  EditorContent,
-  type JSONContent,
-  useEditor,
-  useEditorState,
-} from "@tiptap/react";
-import StarterKit from "@tiptap/starter-kit";
+import { EditorContent, useEditorState } from "@tiptap/react";
 import { diffWordsWithSpace } from "diff";
-import {
-  Bookmark,
-  BookmarkCommands,
-  CrossReference,
-} from "./extensions/bookmarks";
-import { PageBreak, SectionBreak } from "./extensions/breaks";
-import { Columns } from "./extensions/columns";
-import { Mention } from "./extensions/mention";
 import { MentionPicker } from "./mention-picker";
-import { Claim } from "./extensions/claim";
-import { Comment } from "./extensions/comment";
-import { FindReplace } from "./extensions/find-replace";
-import { CollabCursors, collabCursorsKey } from "./extensions/collab-cursors";
-import { ImageWithResize } from "./extensions/image-resize";
-import {
-  Footnote,
-  FootnoteCommands,
-  FootnoteItem,
-  FootnoteList,
-} from "./extensions/footnotes";
-import { MathBlock, MathInline } from "./extensions/math";
-import { FontSize } from "./extensions/font-size";
-import { LineHeight } from "./extensions/line-height";
-import { ListStyle } from "./extensions/list-style";
-import { PageLayout } from "./extensions/page-layout";
-import { ParagraphSpacing } from "./extensions/paragraph-spacing";
-import { TextDecor } from "./extensions/text-decor";
 import { errorMessage } from "@/lib/utils";
 
 type SaveStatus = "idle" | "saving" | "retrying" | "saved" | "error";
@@ -184,110 +137,11 @@ function htmlToMarkdown(html: string): string {
   return walk(doc.body).trim() + "\n";
 }
 
-/** Stored doc JSON, or one empty paragraph if it doesn't parse. */
-function parseDocJson(json: string): JSONContent {
-  try {
-    return JSON.parse(json) as JSONContent;
-  } catch {
-    return { type: "doc", content: [{ type: "paragraph" }] };
-  }
-}
-
 // Shared extension list — used by the live editor and by generateHTML
 // when rendering historical versions in the preview. Kept as a module
 // constant so the two surfaces can't drift and generateHTML doesn't
 // pay for a fresh array allocation on every preview open.
-const EDITOR_EXTENSIONS = [
-  StarterKit.configure({
-    // Cap undo/redo depth so an 8-hour editing session doesn't build
-    // up an unbounded history stack (StarterKit v3 renamed the option
-    // from `history` to `undoRedo`).
-    undoRedo: { depth: 200 },
-    link: {
-      openOnClick: false,
-      autolink: true,
-      HTMLAttributes: {
-        class: "text-primary underline underline-offset-4",
-        rel: "noopener noreferrer",
-        target: "_blank",
-      },
-    },
-  }),
-  TextAlign.configure({ types: ["heading", "paragraph"] }),
-  Table.configure({
-    resizable: true,
-    HTMLAttributes: { class: "sv-table" },
-  }),
-  TableRow,
-  TableHeader,
-  TableCell,
-  Placeholder.configure({ placeholder: "Start writing…" }),
-  // Word-like typography stack:
-  //   TextStyle holds inline span styling (color / font size / family)
-  //   FontFamily binds font-family to TextStyle
-  //   FontSize (custom) adds font-size to TextStyle
-  //   Color binds text color to TextStyle
-  //   Highlight renders a background swatch on selected text
-  //   Subscript / Superscript for math + citations
-  TextStyle,
-  FontFamily.configure({ types: ["textStyle"] }),
-  FontSize,
-  Color.configure({ types: ["textStyle"] }),
-  Highlight.configure({ multicolor: true }),
-  Subscript,
-  Superscript,
-  // Task list ("checklist" in the toolbar) — StarterKit doesn't ship
-  // it. Nested support is off since it complicates keyboard shortcuts.
-  TaskList,
-  TaskItem.configure({ nested: false }),
-  // Block-level line-height for Word-style spacing controls.
-  LineHeight,
-  // Space-before / space-after / hanging-indent controls.
-  ParagraphSpacing,
-  // Small caps + letter-spacing marks piggybacking on TextStyle
-  // (Phase 7.5).
-  TextDecor,
-  // Ordered-list numbering variants (1 / a / A / i / I).
-  ListStyle,
-  // In-editor find & replace with match highlighting.
-  FindReplace,
-  // Inline + block LaTeX equations rendered via KaTeX. Both are
-  // registered so the toolbar can offer both variants.
-  MathInline,
-  MathBlock,
-  // Footnote reference + document-tail list + insertFootnote command.
-  Footnote,
-  FootnoteItem,
-  FootnoteList,
-  FootnoteCommands,
-  // Named bookmarks + cross-reference resolver.
-  Bookmark,
-  CrossReference,
-  BookmarkCommands,
-  // Doc-level page layout (paper size / orientation / margins /
-  // header + footer) driving both on-screen width and @page CSS.
-  PageLayout,
-  // Inline comment mark; threads live in convex.commentThreads.
-  Comment,
-  Claim,
-  // Manual page + section break markers.
-  PageBreak,
-  SectionBreak,
-  // Multi-column body wrapper (2 / 3 columns via CSS column-count).
-  Columns,
-  // @mention inline atom + workspace-member trigger plugin.
-  Mention,
-  // Image insertion via existing files.saveUpload pipeline. Inline
-  // toggled so images sit within paragraphs, matching Word's default.
-  // Wrapped by ImageWithResize so users can pick a width preset.
-  ImageWithResize.configure({
-    inline: false,
-    allowBase64: false,
-    HTMLAttributes: {
-      class: "sv-editor-image",
-    },
-  }),
-];
+
 
 /**
  * Extension allow-list for `generateHTML` (rendered via
@@ -304,47 +158,20 @@ const EDITOR_EXTENSIONS = [
  * to route the output through DOMPurify before rendering.
  */
 
-export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
+export function DocumentEditor({docId}:{docId:Id<"documents">}) {
+  const session=usePostgresSession();
+  const doc=useQuery(api.documents.get,{id:docId});
+  if(!session.data || doc===undefined)return <p>Loading document…</p>;
+  if(!doc)return <><p role="alert">Document not found.</p><DocumentRecovery userId={session.data.user.id} id={docId}/></>;
+  return <PostgresEditor key={docId} project={{id:docId,role:doc.role,archived:doc.archived}} userId={session.data.user.id} resource="documents"
+    renderEditor={controls=><DocumentEditorUI key={docId} docId={docId} controls={controls}/>}/>;
+}
+function DocumentEditorUI({docId,controls}:{docId:Id<"documents">;controls:EditorControls}) {
+  const {editor,pending:unsynced}=controls;
   const router = useRouter();
   const doc = useQuery(api.documents.get, { id: docId });
   const updateContent = useMutation(api.documents.updateContent);
   const remove = useMutation(api.documents.remove);
-  const [syncError, setSyncError] = useState(false);
-  const [unsynced, setUnsynced] = useState(false);
-  // Real-time co-editing (convex/collab.ts): edits sync as steps, so
-  // several editors merge instead of overwriting each other, and the
-  // server writes the merged doc back to `contentJson`.
-  const sync = useTiptapSync(api.collab, docId, {
-    onSyncError: (err) => {
-      console.error("Document sync failed", err);
-      setSyncError(true);
-    },
-  });
-  // Live cursors (convex/presence.ts) + sync status, only once synced.
-  const setCursor = useMutation(api.presence.setCursor);
-  const remoteCursors = useQuery(api.presence.cursors, { documentId: docId });
-  const collabExtensions = useMemo(
-    () =>
-      sync.extension
-        ? [
-            sync.extension,
-            CollabCursors.configure({
-              onUnsynced: (pending) => {
-                setUnsynced(pending);
-                // Cleared once everything is confirmed again.
-                if (!pending) setSyncError(false);
-              },
-              onCursor: (cursor) =>
-                void setCursor({ documentId: docId, ...cursor }).catch(() => {}),
-            }),
-          ]
-        : [],
-    [sync.extension, setCursor, docId],
-  );
-  // Streaming rewrite: hits the /ai/rewrite/stream httpAction so tokens
-  // arrive live. The non-streaming `api.ai.rewrite.run` action still
-  // exists for the extension popup + tests that need a plain JSON
-  // response; the editor gets the snappier stream instead.
   const streamingRewrite = useStreamingRewrite();
   const checkGrammar = useAction(api.ai.grammar.check);
   const recordFeedback = useMutation(api.ai.feedback.record);
@@ -460,50 +287,7 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
   );
   const createSnapshot = useMutation(api.versions.createSnapshot);
   const restoreVersion = useMutation(api.versions.restore);
-  const convex = useConvex();
-  const fetchVersion = useCallback(
-    (args: { versionId: Id<"versions"> }) =>
-      convex.query(api.versions.get, args),
-    [convex],
-  );
-
-  const editor = useEditor(
-    {
-    // StarterKit v3 already bundles Link + Underline — we configure them
-    // through StarterKit.configure({ link: {...} }) instead of registering
-    // separately, to avoid the "duplicate extension name" warning that
-    // would otherwise drop our config silently.
-    extensions: [...EDITOR_EXTENSIONS, ...collabExtensions],
-    content: sync.initialContent ?? undefined,
-    // Tiptap 3 requires this flag for SSR-safe hydration.
-    immediatelyRender: false,
-    editorProps: {
-      attributes: {
-        // `sv-editor-root` lets callers scope DOM queries to the
-        // LIVE editor node (vs. the version-preview clone that also
-        // renders `.ProseMirror` via dangerouslySetInnerHTML).
-        // Comment focus + footnote jumps use it to avoid stealing
-        // scroll targets from a stale preview.
-        class:
-          "prose prose-neutral max-w-none min-h-[60vh] focus:outline-none px-8 py-10 text-lg leading-8 sv-editor-root " +
-          "prose-headings:tracking-tight prose-a:text-primary " +
-          "prose-table:my-4 " +
-          "[&_table]:w-full [&_table]:border-collapse " +
-          "[&_th]:border [&_th]:border-border [&_th]:bg-muted [&_th]:px-2 [&_th]:py-1 [&_th]:text-left " +
-          "[&_td]:border [&_td]:border-border [&_td]:px-2 [&_td]:py-1",
-      },
-    },
-  },
-    // Rebuilt once the synced copy loads (and per document).
-    [collabExtensions],
-  );
-
-  // Hand other people's cursors to the CollabCursors plugin.
-  useEffect(() => {
-    if (!editor || editor.isDestroyed || !remoteCursors) return;
-    editor.view.dispatch(editor.state.tr.setMeta(collabCursorsKey, remoteCursors));
-  }, [editor, remoteCursors]);
-
+  const fetchVersion=useCallback((args:{versionId:Id<"versions">})=>callEditor(api.versions.get,args),[]);
   // Live plain-text extract for the Stats tab. We select the doc
   // reference (not the text!) so `useEditorState` only re-renders when
   // the doc actually mutates — selection changes leave doc identity
@@ -567,7 +351,7 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
     [currentDoc],
   );
   // Claims + support status for the margin notes (the Claims panel
-  // runs the same query; Convex shares the subscription).
+  // runs the same cached TanStack query).
   const claimRows = useQuery(
     api.claims.listForDocument,
     doc ? { documentId: docId } : "skip",
@@ -615,20 +399,20 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
   // grow unbounded over a multi-day session.
   const lastNotifiedMentionsRef = useRef<string[]>([]);
   useEffect(() => {
-    if (currentMentionIds.size === 0) return;
-    const known = new Set(lastNotifiedMentionsRef.current);
-    const fresh = Array.from(currentMentionIds).filter((id) => !known.has(id));
-    if (fresh.length === 0) return;
-    const t = setTimeout(() => {
-      const ref = lastNotifiedMentionsRef.current;
-      for (const id of fresh) ref.push(id);
-      // FIFO cap so a session that sees thousands of unique
-      // mentions doesn't retain them all in memory.
-      if (ref.length > 500) ref.splice(0, ref.length - 500);
-      void notifyMentions({ documentId: docId });
-    }, 1500);
-    return () => clearTimeout(t);
-  }, [currentMentionIds, docId, notifyMentions]);
+    if(currentMentionIds.size===0 || doc?.role==='viewer' || unsynced)return;
+    let disposed=false;let timer:ReturnType<typeof setTimeout>;
+    const notify=async()=>{
+      const known=new Set(lastNotifiedMentionsRef.current);
+      const fresh=Array.from(currentMentionIds).filter(id=>!known.has(id));
+      if(!fresh.length)return;
+      try{
+        await notifyMentions({documentId:docId});
+        if(!disposed)lastNotifiedMentionsRef.current=[...lastNotifiedMentionsRef.current,...fresh].slice(-500);
+      }catch{if(!disposed)timer=setTimeout(()=>void notify(),3000);}
+    };
+    timer=setTimeout(()=>void notify(),1500);
+    return ()=>{disposed=true;clearTimeout(timer);};
+  },[currentMentionIds,docId,notifyMentions,doc?.role,unsynced]);
 
   // Saves still on the wire; a reload/close would kill them, so the
   // beforeunload handler below warns while this is non-zero.
@@ -642,7 +426,8 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
         for (let attempt = 0; attempt < 3; attempt++) {
           try {
             setSaveStatus(attempt === 0 ? "saving" : "retrying");
-            await updateContent({ id: docId, ...patch });
+            if(patch.contentJson)await controls.flush();
+            await updateContent({ id: docId, title:patch.title, expectedRevision:doc?.revision });
             setSaveStatus("saved");
             return;
           } catch (err) {
@@ -660,7 +445,7 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
         `Save failed after 3 attempts: ${errorMessage(lastError, "unknown error")}`,
       );
     },
-    [docId, updateContent],
+    [docId, updateContent, controls, doc?.revision],
   );
 
   const debouncedSaveTitle = useDebouncedCallback(
@@ -748,7 +533,7 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
   // hidden; editors and admins get the full write surface.
   const canEdit =
     doc !== null && doc !== undefined &&
-    (doc.role === "editor" || doc.role === "admin");
+    (doc.role === "editor" || doc.role === "admin") && editor.isEditable;
 
   // Reset the "initial content loaded" flag whenever the docId
   // changes so navigating between documents re-seeds the editor.
@@ -770,56 +555,8 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
     setPanelTab("comments");
   }, [setPanelOpen, setPanelTab]);
 
-  // A document opened for the first time since sync existed has no
-  // synced copy yet: the first editor seeds it from `contentJson`.
-  // (Viewers can't; they see `contentJson` read-only until then.)
-  const syncCreate = "create" in sync ? sync.create : null;
-  const seedJson = canEdit ? doc?.contentJson : undefined;
-  useEffect(() => {
-    if (!syncCreate || seedJson === undefined) return;
-    void syncCreate(parseDocJson(seedJson)).catch((err) =>
-      console.error("Could not start document sync", err),
-    );
-  }, [syncCreate, seedJson]);
 
-  // Load document once; kick off an initial suggestion pass only if
-  // the panel is showing grammar (no point burning quota to fill a
-  // hidden tab). A synced editor already holds the latest content, so
-  // `contentJson` only fills the placeholder editor shown before that.
-  useEffect(() => {
-    if (!editor || !doc || initialized.current) return;
-    initialized.current = true;
-    if (sync.extension === null) {
-      editor.commands.setContent(parseDocJson(doc.contentJson), {
-        emitUpdate: false,
-      });
-    }
-    if (panelOpen && panelTab === "grammar") debouncedAutoCheck();
-  }, [editor, doc, debouncedAutoCheck, panelOpen, panelTab, sync.extension]);
 
-  // A sync error may be followed by a successful sync without a new
-  // transaction (e.g. a failed snapshot), so re-check until confirmed.
-  useEffect(() => {
-    // sendableSteps throws on an editor without the collab plugin.
-    if (!syncError || !editor || !sync.extension) return;
-    const t = setInterval(() => {
-      if (!editor.isDestroyed && sendableSteps(editor.state) === null) {
-        setSyncError(false);
-      }
-    }, 3000);
-    return () => clearInterval(t);
-  }, [syncError, editor, sync.extension]);
-
-  // Toggle the underlying editor's editable state whenever the role
-  // resolves. Runs after the load-content effect so the initial
-  // hydration lands regardless of role, but subsequent edits are
-  // blocked at the ProseMirror level for viewers.
-  useEffect(() => {
-    if (!editor) return;
-    // Read-only until the synced copy is live: edits made before that
-    // would be lost when the editor is rebuilt around it.
-    editor.setEditable(canEdit && sync.extension !== null);
-  }, [editor, canEdit, sync.extension]);
 
   // Debounced autosave + auto-check on every edit. The auto-check is
   // gated on the panel being open on the grammar tab — otherwise we'd
@@ -923,7 +660,7 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
 
   /**
    * Export the current document. Uses browser download of a Blob so
-   * we don't need a round-trip to Convex. DOCX / PDF need a heavier
+   * we don't need a round-trip to the server. DOCX / PDF need a heavier
    * server-side conversion pipeline — deferred to a follow-up.
    */
   const onExport = async (
@@ -1221,7 +958,7 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
     if (!editor || !canEdit) return;
     const t = toast.loading(`Importing ${file.name}…`);
     try {
-      // Upload the .docx into Convex storage, run mammoth on the
+      // Upload the .docx into authenticated PostgreSQL storage, run mammoth on the
       // server, then splice the resulting Tiptap JSON into the
       // editor. We deliberately *replace* the current content — the
       // user's expectation is "open this .docx", not "merge it".
@@ -1380,10 +1117,12 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
       // content while the user thinks they saved what's on-screen.
       if (editor) {
         debouncedSaveTitle.cancel();
-        const json = JSON.stringify(editor.getJSON());
-        await updateContent({ id: docId, contentJson: json, title });
+        await controls.flush();
+        await updateContent({ id: docId, title, expectedRevision:doc?.revision });
       }
-      await createSnapshot({ documentId: docId, ...(label ? { label } : {}) });
+      const expectedVersion=await controls.flush();
+      const latest=await callEditor(api.documents.get,{id:docId});
+      await createSnapshot({ documentId: docId, expectedVersion, expectedRevision:latest?.revision, ...(label ? { label } : {}) });
       toast.success(label ? `Saved "${label}".` : "Version saved.");
     } catch (err) {
       toast.error(errorMessage(err, "Save failed."));
@@ -1402,7 +1141,7 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
 
   const confirmRestore = async () => {
     const versionId = pendingRestoreId;
-    if (!versionId || !editor || !sync.extension) return;
+    if (!versionId || !editor) return;
     setPendingRestoreId(null);
     setRestoringVersionId(versionId);
     try {
@@ -1412,7 +1151,8 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
       // load and we don't want a stale request in flight.
       debouncedSaveTitle.cancel();
       debouncedAutoCheck.cancel();
-      await restoreVersion({ versionId });
+      const expectedVersion=await controls.flush();
+      await restoreVersion({ versionId,expectedVersion,expectedRevision:doc?.revision });
       // Rehydrate the editor directly from the version's saved
       // content instead of waiting for the reactive `doc` query to
       // trigger the load-content effect (which had a race window
@@ -1423,7 +1163,7 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
       const version = await fetchVersion({ versionId });
       if (version === null) throw new Error("Version is no longer available.");
       setTitle(version.title);
-      await restoreEditorContent(editor, JSON.parse(version.contentJson));
+      await controls.refresh();
       // Clear stale state: pending AI rewrite (whose from/to now
       // point at nonsense positions in the restored doc), cached
       // grammar text, and any expanded preview.
@@ -1601,7 +1341,7 @@ export function DocumentEditor({ docId }: { docId: Id<"documents"> }) {
           <SaveIndicator
             status={worstStatus(
               saveStatus,
-              syncError ? "error" : unsynced ? "saving" : sync.extension ? "saved" : "idle",
+              unsynced ? "saving" : "saved",
             )}
           />
           <span className="inline-flex items-center gap-1.5">
@@ -2000,16 +1740,17 @@ function findPositionForTextOffset(
   return found >= 0 ? found : 0;
 }
 
-/** Who else has this document open (convex/presence.ts), excluding you. */
+/** Collaborators with a fresh PostgreSQL cursor, excluding you. */
 function CollabPresence({ docId }: { docId: Id<"documents"> }) {
-  const { isAuthenticated } = useConvexAuth();
+  const session=usePostgresSession();
+  const isAuthenticated=!!session.data;
   // Heartbeats need auth, which lands after the first render.
   return isAuthenticated ? <PresenceAvatars docId={docId} /> : null;
 }
 
 function PresenceAvatars({ docId }: { docId: Id<"documents"> }) {
   // The server takes the user from auth, so the userId passed is unused.
-  const others = usePresence(api.presence, docId, "me") ?? [];
+  const others = useQuery(api.presence.cursors,{documentId:docId}) ?? [];
   if (others.length === 0) return null;
   return (
     <span className="flex -space-x-1.5">

@@ -1,5 +1,6 @@
 "use client";
 
+import { ExtensionInstallLink } from '@/components/extension-install-link';
 import { ArrowRight, MousePointer2, Sparkles, Wand2, Zap } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
@@ -63,12 +64,7 @@ export function LandingExtension() {
             ))}
           </div>
           <div className="mt-10 flex flex-wrap items-center gap-3">
-            <Link
-              href="/extension"
-              className="inline-flex h-11 items-center gap-2 rounded-full bg-primary px-5 text-sm font-semibold text-primary-foreground shadow-lg shadow-primary/25 transition hover:opacity-90"
-            >
-              <ChromeIcon className="size-4" /> Add to Chrome
-            </Link>
+            <ExtensionInstallLink className="inline-flex h-11 items-center rounded-full bg-primary px-5 text-sm font-semibold text-primary-foreground" />
             <Link
               href="/extension"
               className="inline-flex h-11 items-center gap-1 rounded-full border border-border bg-card px-5 text-sm font-semibold text-foreground transition hover:bg-muted"

@@ -1,13 +1,13 @@
 "use client";
 
-import { api } from "@convex/_generated/api";
+import { request } from "@/lib/postgres/client";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useAuthActions } from "@convex-dev/auth/react";
-import { useConvex } from "convex/react";
+import { useAppAuth } from "@/lib/postgres/session";
+
 import { Eye, EyeOff, LoaderCircle } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import {
   Controller,
   useForm,
@@ -26,10 +26,14 @@ import { Input } from "@/components/ui/input";
 import { PhoneInput } from "@/components/ui/phone-input";
 import { Separator } from "@/components/ui/separator";
 import { getCountry } from "@/lib/countries";
-import { safeRedirect, toastFirstError } from "@/lib/form";
+import { toastFirstError } from "@/lib/form";
 import {
   readPendingPlanFromQuery,
   stashPendingPlan,
+  authDestination,
+  peekPendingPlan,
+  takePendingPlan,
+  authAlternateUrl,
 } from "@/lib/pending-plan";
 import {
   signInSchema,
@@ -40,6 +44,7 @@ import {
 import { errorMessage } from "@/lib/utils";
 
 const DEFAULT_REDIRECT = "/dashboard";
+const subscribeToHydration=()=>()=>{};
 
 type AuthMode = "sign-in" | "sign-up";
 type FormValues = SignInValues | SignUpValues;
@@ -127,8 +132,7 @@ function PasswordField({
 
 export function AuthForm({ mode }: AuthFormProps) {
   // SSR controls must not accept edits before React Hook Form attaches them.
-  const [hydrated, setHydrated] = useState(false);
-  useEffect(() => setHydrated(true), []);
+  const hydrated=useSyncExternalStore(subscribeToHydration,()=>true,()=>false);
   const router = useRouter();
   const searchParams = useSearchParams();
   // Memoize the parsed plan so we don't re-parse on every render.
@@ -140,19 +144,14 @@ export function AuthForm({ mode }: AuthFormProps) {
   // don't mutate storage during render (React 19 double-render in
   // strict mode would otherwise fire the write twice on mount).
   useEffect(() => {
-    if (pendingFromQuery !== null) {
+    if(searchParams.get('plan')==='free')takePendingPlan();
+    else if (pendingFromQuery !== null) {
       stashPendingPlan(pendingFromQuery);
     }
-  }, [pendingFromQuery]);
-  const defaultRedirect = pendingFromQuery
-    ? `/dashboard/subscription?checkout=${pendingFromQuery.planKey}&interval=${pendingFromQuery.interval}`
-    : DEFAULT_REDIRECT;
-  const redirectTo =
-    safeRedirect(searchParams.get("redirect")) === DEFAULT_REDIRECT
-      ? defaultRedirect
-      : safeRedirect(searchParams.get("redirect"));
-  const { signIn } = useAuthActions();
-  const convex = useConvex();
+  }, [pendingFromQuery,searchParams]);
+  const destination=()=>authDestination(new URLSearchParams(searchParams),peekPendingPlan());
+  const { signIn } = useAppAuth();
+
   const isSignUp = mode === "sign-up";
   const [isLoading, setIsLoading] = useState(false);
   const [oauthLoading, setOauthLoading] = useState<"google" | "github" | null>(
@@ -174,6 +173,7 @@ export function AuthForm({ mode }: AuthFormProps) {
   const passwordValue = useWatch({ control: form.control, name: "password" });
 
   const onSubmit = form.handleSubmit(async (values) => {
+    const redirectTo=destination();
     setIsLoading(true);
     try {
       const params: Record<string, string> = {
@@ -194,13 +194,13 @@ export function AuthForm({ mode }: AuthFormProps) {
         }
         const phone = `${country.dial}${values.phoneNumber}`;
         // Uniqueness is enforced server-side at sign-up (see
-        // convex/auth.ts); the error is mapped in the catch below.
+        // server/postgres/auth.ts); the error is mapped in the catch below.
         params.phone = phone;
       }
 
       const result = await signIn("password", params);
 
-      // If Convex Auth couldn't immediately sign the user in, they need
+      // If authentication requires email verification, they need
       // to complete a verification step (the Password provider sends an
       // OTP email whenever the account isn't verified yet — same code
       // path for a fresh signup AND for a signin with an unverified
@@ -227,10 +227,10 @@ export function AuthForm({ mode }: AuthFormProps) {
 
       // If the user is an admin, land them on /admin instead of the
       // generic dashboard so they don't have to fish for the link.
-      // Query runs against the freshly authenticated Convex client.
+      // Query runs against the freshly authenticated session.
       try {
-        const isAdmin = await convex.query(api.admin.isCurrentUserAdmin);
-        router.replace(isAdmin ? "/admin" : redirectTo);
+        const {isAdmin} = await request<{isAdmin:boolean}>("admin/access");
+        router.replace(isAdmin && redirectTo===DEFAULT_REDIRECT ? "/admin" : redirectTo);
       } catch {
         router.replace(redirectTo);
       }
@@ -269,7 +269,7 @@ export function AuthForm({ mode }: AuthFormProps) {
   const onSocialLogin = async (provider: "google" | "github") => {
     setOauthLoading(provider);
     try {
-      await signIn(provider, { redirectTo });
+      await signIn(provider, { redirectTo:destination() });
     } catch {
       toast.error(`Could not start ${provider} sign-in.`);
       setOauthLoading(null);
@@ -379,7 +379,7 @@ export function AuthForm({ mode }: AuthFormProps) {
         {!isSignUp && (
           <div className="-mt-1 text-right">
             <Link
-              href="/auth/forgot-password"
+              href={authAlternateUrl('/auth/forgot-password',new URLSearchParams(searchParams))}
               className="text-xs font-semibold text-primary hover:underline"
             >
               Forgot password?
@@ -393,7 +393,7 @@ export function AuthForm({ mode }: AuthFormProps) {
       </form>
 
       <p className="text-center text-xs leading-5 text-muted-foreground">
-        By continuing, you agree to our Terms of Service and Privacy Policy.
+        By continuing, you agree to our <Link href="/terms" className="underline underline-offset-4 focus-visible:outline-2">Terms of Service</Link> and <Link href="/privacy" className="underline underline-offset-4 focus-visible:outline-2">Privacy Policy</Link>.
       </p>
     </fieldset>
   );

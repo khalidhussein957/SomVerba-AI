@@ -1,11 +1,11 @@
 "use client";
 
-import { api } from "@convex/_generated/api";
-import { useQuery } from "convex/react";
+import {request} from "@/lib/postgres/client";
+import { useQuery } from "@tanstack/react-query";
 import { PricingSection, type PricingPlan } from "@/components/ui/pricing";
 
 /**
- * Landing pricing section. Fetches plans from Convex so pricing +
+ * Landing pricing section. Fetches plans from PostgreSQL so pricing +
  * quotas stay in sync with the `plans` table (single source of
  * truth); maps them into the shape the shared `PricingSection`
  * component expects.
@@ -82,21 +82,25 @@ type PublicPlan = {
   priceMonthlyCents?: number;
   priceYearlyCents?: number;
   hasPaidCheckout: boolean;
+  hasMonthlyCheckout?: boolean;
+  hasYearlyCheckout?: boolean;
 };
 
 function toPricingPlan(plan: PublicPlan): PricingPlan {
   const isFree = plan.key === "free";
   const isPopular = plan.key === "pro";
+  const monthlyAvailable=plan.hasMonthlyCheckout??plan.hasPaidCheckout;
+  const yearlyAvailable=plan.hasYearlyCheckout??plan.hasPaidCheckout;
   const monthlyDollars = isFree ? "0" : centsToDollars(plan.priceMonthlyCents);
   const yearlyDollars = isFree ? "0" : yearlyPerMonth(plan.priceYearlyCents);
   const href = isFree
-    ? "/auth/sign-up"
-    : plan.hasPaidCheckout
+    ? "/auth/sign-up?plan=free"
+    : monthlyAvailable
       ? `/auth/sign-up?plan=${plan.key}&interval=month`
       : "/contact";
   const buttonText = isFree
     ? "Start free"
-    : plan.hasPaidCheckout
+    : monthlyAvailable
       ? `Start ${plan.displayName}`
       : "Contact sales";
   return {
@@ -108,12 +112,14 @@ function toPricingPlan(plan: PublicPlan): PricingPlan {
     description: DESCRIPTIONS[plan.key] ?? "",
     buttonText,
     href,
+    yearlyHref:isFree?href:yearlyAvailable?`/auth/sign-up?plan=${encodeURIComponent(plan.key)}&interval=year`:'/contact',
+    yearlyButtonText:isFree?'Start free':yearlyAvailable?`Start ${plan.displayName}`:'Contact sales',
     isPopular,
   };
 }
 
-function PricingFallback() {
-  // Used before Convex resolves (or if the deployment isn't reachable).
+function fallbackPlans(): PricingPlan[] {
+  // Used before the plans query resolves (or if the deployment isn't reachable).
   // Keeps the marketing page rendering something instead of a blank
   // slot; the visible amounts still come from the seed defaults so
   // the landing page never looks empty.
@@ -125,7 +131,7 @@ function PricingFallback() {
       period: "month",
       description: DESCRIPTIONS.free,
       buttonText: "Start free",
-      href: "/auth/sign-up",
+      href: "/auth/sign-up?plan=free",
       features: [
         "50 standard AI actions / mo",
         "5 documents",
@@ -139,8 +145,9 @@ function PricingFallback() {
       yearlyPrice: "10",
       period: "month",
       description: DESCRIPTIONS.pro,
-      buttonText: "Start Pro",
-      href: "/auth/sign-up?plan=pro&interval=month",
+      buttonText: "Contact sales",
+      href: "/contact",
+      yearlyHref: "/contact",
       isPopular: true,
       features: [
         "500 standard AI actions / mo",
@@ -156,8 +163,9 @@ function PricingFallback() {
       yearlyPrice: "21",
       period: "month",
       description: DESCRIPTIONS.academic,
-      buttonText: "Start Academic",
-      href: "/auth/sign-up?plan=academic&interval=month",
+      buttonText: "Contact sales",
+      href: "/contact",
+      yearlyHref: "/contact",
       features: [
         "2,000 standard AI actions / mo",
         "800 premium AI actions / mo",
@@ -167,20 +175,14 @@ function PricingFallback() {
       ],
     },
   ];
-  return (
-    <PricingSection
-      plans={staticPlans}
-      title="Start free. Grow when you need to."
-      description="Every plan includes the writing editor, AI assistance, and research tools. Upgrade for higher limits and premium models."
-    />
-  );
+  return staticPlans;
 }
 
 export function LandingPricing() {
-  const plans = useQuery(api.billing.publicPlans);
-  if (plans === undefined) return <PricingFallback />;
+  const {data:plans} = useQuery({queryKey:["public-plans"],queryFn:()=>request<PublicPlan[]>("billing/plans"),retry:false});
 
-  const marketingPlans = plans
+
+  const marketingPlans = plans === undefined ? fallbackPlans() : plans
     .filter((p) => p.key !== "team") // 3-column marketing grid
     .sort((a, b) => {
       if (a.key === "free") return -1;

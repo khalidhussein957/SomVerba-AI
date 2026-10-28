@@ -2,9 +2,9 @@
 
 import { proposalInputKey, type ProposalDraft } from "@/lib/proposal-form";
 import { useState } from "react";
-import { useAction } from "convex/react";
-import { api } from "@convex/_generated/api";
-import type { Id } from "@convex/_generated/dataModel";
+import { useAction } from "@/lib/postgres/project-api";
+import { api } from "@/lib/postgres/project-api";
+import type { Id } from "@/lib/postgres/ids";
 import { Button } from "@/components/ui/button";
 import { errorMessage } from "@/lib/utils";
 

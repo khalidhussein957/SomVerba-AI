@@ -1,22 +1,22 @@
 "use client";
 
-import type { Id } from "@convex/_generated/dataModel";
-import { useAuthToken } from "@convex-dev/auth/react";
-import { useCallback, useRef, useState } from "react";
-import { convexSiteUrl, readSse } from "./sse";
+
+import { usePostgresSession } from "./postgres/session";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { readSse } from "./sse";
 import { errorMessage } from "@/lib/utils";
 
 /**
  * Client hook for the streaming rewrite endpoint at
- * <deployment>.convex.site/ai/rewrite/stream.
+ * /api/postgres/ai/stream.
  *
  * Returns a `run` function that opens an SSE-style stream, appends
  * each chunk to `partial`, and resolves `state` to "done" (with
  * metadata) or "error" (with a friendly message). Callers can
  * `abort()` to cancel a request mid-stream.
  *
- * The endpoint is authenticated: we grab the Convex Auth JWT via
- * useAuthToken and pass it in the Authorization header. If auth
+ * The endpoint is authenticated with the current PostgreSQL session.
+ * If authentication
  * isn't ready yet we return an error immediately rather than
  * silently failing on the server side.
  */
@@ -56,7 +56,7 @@ export type RewriteIntent =
   | "abstract";
 
 export function useStreamingRewrite() {
-  const token = useAuthToken();
+  const token = usePostgresSession().data?.user.id;
   const [status, setStatus] = useState<StreamStatus>({ kind: "idle" });
   const [partial, setPartial] = useState("");
   const abortRef = useRef<AbortController | null>(null);
@@ -64,27 +64,23 @@ export function useStreamingRewrite() {
   const abort = useCallback(() => {
     abortRef.current?.abort();
     abortRef.current = null;
+    setStatus({kind:"idle"});
   }, []);
 
+  useEffect(() => () => { abortRef.current?.abort(); abortRef.current = null; }, [token]);
   const run = useCallback(
     async (args: {
       text: string;
       intent: RewriteIntent;
       hint?: string;
-      documentId?: Id<"documents">;
-      workspaceId?: Id<"workspaces">;
+      documentId?: string;
+      workspaceId?: string;
       includeResearch?: boolean;
     }) => {
       if (!token) {
         setStatus({ kind: "error", message: "Not signed in." });
         return;
       }
-      const siteOrigin = convexSiteUrl();
-      if (!siteOrigin) {
-        setStatus({ kind: "error", message: "Convex URL not configured." });
-        return;
-      }
-
       abortRef.current?.abort();
       const controller = new AbortController();
       abortRef.current = controller;
@@ -94,16 +90,17 @@ export function useStreamingRewrite() {
 
       let response: Response;
       try {
-        response = await fetch(`${siteOrigin}/ai/rewrite/stream`, {
+        response = await fetch("/api/postgres/ai/stream", {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
-            Authorization: `Bearer ${token}`,
+
           },
-          body: JSON.stringify(args),
+          body: JSON.stringify({requestId:crypto.randomUUID(),feature:args.intent,text:args.text,hint:args.hint,documentId:args.documentId,workspaceId:args.workspaceId,includeResearch:args.includeResearch}),
           signal: controller.signal,
         });
       } catch (err) {
+        if (abortRef.current !== controller) return;
         if ((err as { name?: string })?.name === "AbortError") {
           setStatus({ kind: "idle" });
           return;
@@ -115,6 +112,7 @@ export function useStreamingRewrite() {
         return;
       }
 
+      if (abortRef.current !== controller) return;
       if (!response.ok || !response.body) {
         // Server-side JSON error (auth, quota, validation) surfaces here.
         try {
@@ -142,6 +140,7 @@ export function useStreamingRewrite() {
       let errored = null as string | null;
       try {
         await readSse(response, (parsed) => {
+          if (abortRef.current !== controller) return;
           if (parsed.error) {
             errored = parsed.error;
           } else if (parsed.done) {
@@ -158,6 +157,7 @@ export function useStreamingRewrite() {
           }
         });
       } catch (err) {
+        if (abortRef.current !== controller) return;
         if ((err as { name?: string })?.name === "AbortError") {
           setStatus({ kind: "idle" });
           return;
@@ -169,6 +169,7 @@ export function useStreamingRewrite() {
         return;
       }
 
+      if (abortRef.current !== controller) return;
       if (errored) {
         setStatus({ kind: "error", message: errored });
       } else if (final) {

@@ -13,74 +13,146 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
-# No secrets anywhere: e2e runs against a throwaway LOCAL anonymous
-# Convex backend that lives only for the duration of the job.
+# No deployment credentials: every browser job has its own disposable PostgreSQL.
 jobs:
+  postgres:
+    runs-on: ubuntu-latest
+    # Includes dependency/browser installation, OpenNext build and a full profile.
+    # Per-test timeouts remain unchanged in the Playwright configuration.
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, firefox, webkit, mobile-chromium, mobile-webkit]
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: local-test-only
+          POSTGRES_DB: somverba_test
+        ports:
+          - 55432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d somverba_test"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.16.0
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run test:postgres
+        if: matrix.browser == 'chromium'
+      - run: pnpm run e2e:setup
+        if: matrix.browser == 'chromium'
+      - run: node test/runtime.mjs
+        working-directory: apps/api
+        if: matrix.browser == 'chromium'
+      - run: pnpm exec playwright install --with-deps chromium firefox webkit
+      - run: pnpm --filter website build:worker
+        env:
+          NEON_DATABASE_URL: postgresql://postgres:local-test-only@127.0.0.1:55432/somverba_test
+          NEON_AUTH_URL: http://localhost:3200
+          NEON_AUTH_SECRET: local-e2e-only-secret-at-least-thirty-two-characters
+      # Exercise both production Worker boundaries, including frontend SSR auth.
+      - run: pnpm exec playwright test -c e2e/postgres-workers.config.ts --project=${{ matrix.browser }}
+      - run: pnpm exec playwright test -c e2e/postgres.config.ts --project=chromium --grep "authentication rejects unauthenticated API reads and sign-out clears access"
+        if: matrix.browser == 'chromium'
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: postgres-browser-results-${{ matrix.browser }}
+          path: |
+            e2e/postgres-workers-test-results/
+            e2e/postgres-test-results/
+          retention-days: 7
+
   unit:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - uses: oven-sh/setup-bun@v2
-      - run: bun install --frozen-lockfile
-      - run: bun install --frozen-lockfile
-        working-directory: website
-      - run: bun run test
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.16.0
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run test
+      - run: node --test scripts/local-dev.test.mjs
 
   typecheck:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - uses: oven-sh/setup-bun@v2
-      # website tsconfig maps @convex/* to ../convex, which needs root deps.
-      - run: bun install --frozen-lockfile
-      - run: bun install --frozen-lockfile
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.16.0
+      - run: pnpm install --frozen-lockfile
+        working-directory: .
+      - run: pnpm exec tsc --noEmit -p .
         working-directory: website
-      - run: npx tsc --noEmit -p .
+      - run: pnpm run lint
         working-directory: website
 
-  e2e:
+  workers:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: local-test-only
+          POSTGRES_DB: somverba_test
+        ports:
+          - 55432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d somverba_test"
+          --health-interval 5s --health-timeout 5s --health-retries 12
     steps:
       - uses: actions/checkout@v4
-      - uses: oven-sh/setup-bun@v2
-      - run: bun install --frozen-lockfile
-      - run: bun install --frozen-lockfile
-        working-directory: website
-
-      # Long-running `convex dev` in agent mode: downloads the local backend
-      # binary, writes .env.local with CONVEX_DEPLOYMENT=anonymous:..., and
-      # keeps the backend (its child process) alive on 3210/3211. `--once`
-      # would push and then stop the backend, so it can't be used here.
-      - name: Start local Convex backend
-        run: |
-          nohup node e2e/start-backend.mjs > convex-dev.log 2>&1 &
-          for i in $(seq 1 120); do
-            grep -q "Convex functions ready" convex-dev.log && exit 0
-            sleep 2
-          done
-          echo "Convex backend did not become ready"
-          exit 1
-
-      - run: node e2e/setup-backend.mjs
-
-      - name: Point website at the local backend
-        run: |
-          printf '%s\n' \
-            NEXT_PUBLIC_CONVEX_URL=http://127.0.0.1:3210 \
-            NEXT_PUBLIC_CONVEX_SITE_URL=http://127.0.0.1:3211 > website/.env.local
-
-      - run: npx playwright install --with-deps chromium firefox webkit
-      - run: npx playwright test -c e2e
-
-      - name: Backend log tail
-        if: failure()
-        run: tail -n 200 convex-dev.log || true
-      - uses: actions/upload-artifact@v4
-        if: failure()
+      - uses: actions/setup-node@v4
         with:
-          name: playwright-results
-          path: e2e/test-results/
-          retention-days: 7
+          node-version: 24
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.16.0
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @somverba/api typecheck
+      - run: pnpm --filter @somverba/api build
+      - run: pnpm --filter website build:worker
+        env:
+          NEON_DATABASE_URL: postgresql://postgres:local-test-only@127.0.0.1:55432/somverba_test
+          NEON_AUTH_URL: http://localhost:3200
+          NEON_AUTH_SECRET: local-e2e-only-secret-at-least-thirty-two-characters
+      - run: pnpm run e2e:setup
+      - run: pnpm --filter website exec node test/worker-preview.mjs
+
+  extension:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: som-verba-ai
+    env:
+      PLASMO_PUBLIC_WEB_URL: http://localhost:3000
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.16.0
+      - run: pnpm install --frozen-lockfile
+        working-directory: .
+      - run: pnpm exec tsc --noEmit
+      - run: pnpm build

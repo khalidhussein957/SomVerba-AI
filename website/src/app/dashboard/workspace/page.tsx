@@ -1,7 +1,7 @@
 "use client";
 
-import { api } from "@convex/_generated/api";
-import { useMutation, useQuery } from "convex/react";
+import { api } from "@/lib/postgres/workspace-api";
+import {useOperationMutation as useMutation,useOperationQuery as useQuery} from "@/lib/postgres/operations";
 import { FileText, Loader2, Plus, Sparkles } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";

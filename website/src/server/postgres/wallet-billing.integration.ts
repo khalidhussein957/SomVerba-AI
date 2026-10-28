@@ -1,0 +1,60 @@
+import {dropTestDatabase} from "./test-database";
+import {afterAll,beforeAll,expect,test,vi} from 'vitest';
+import {Pool} from 'pg';
+import {getMigrations} from 'better-auth/db/migration';
+import {createPostgresAuth} from './auth';
+import {migrateSchema} from './schema';
+import {walletBilling} from './wallet-billing';
+import {billingAccount,effectivePlanKey} from './entitlements';
+import {assertAccountDeletable,billingService} from './billing';
+import {workspaceService} from './workspaces';
+import {aiService} from './ai';
+const url=new URL(process.env.POSTGRES_TEST_URL??'postgresql://postgres:local-test-only@127.0.0.1:55432/somverba_test');
+if(!['localhost','127.0.0.1'].includes(url.hostname)||url.port!=='55432'||url.pathname!=='/somverba_test')throw Error('Only disposable local PostgreSQL tests are allowed');
+const admin=new Pool({connectionString:url.toString()}),name=`sv_wallet_test_${crypto.randomUUID().replaceAll('-','')}`;url.pathname=`/${name}`;
+const db=new Pool({connectionString:url.toString()});
+beforeAll(async()=>{await admin.query(`CREATE DATABASE "${name}"`);const auth=createPostgresAuth(db,{url:'http://localhost:3200',secret:'test-secret-at-least-thirty-two-characters',sendOtp:async()=>{}});await(await getMigrations(auth.options)).runMigrations();await migrateSchema(db);for(const id of ['paid','unknown','pending','plan','outsider','operator'])await db.query('INSERT INTO sv_auth_user(id,name,email,"emailVerified","createdAt","updatedAt") VALUES($1,$1,$2,true,now(),now())',[id,`${id}@test.example`]);await db.query("INSERT INTO sv_user_admins(user_id) VALUES('operator')");for(const [key,value] of Object.entries({WAAFIPAY_API_URL:'https://wallet.example',WAAFIPAY_MERCHANT_UID:'merchant',WAAFIPAY_API_USER_ID:'api',WAAFIPAY_API_KEY:'key',PREMIER_WALLET_API_URL:'https://premier.example',PREMIER_WALLET_USERNAME:'merchant',PREMIER_WALLET_PASSWORD:'password',PREMIER_WALLET_MERCHANT_ID:'id'}))vi.stubEnv(key,value);});
+afterAll(async()=>{vi.unstubAllEnvs();await db.end();await dropTestDatabase(admin,name);await admin.end();});
+const input=()=>({requestId:crypto.randomUUID(),provider:'waafipay',phone:'+252611234567',kind:'credits',packKey:'credits_100'});
+test('concurrent replay charges and credits exactly once; mismatched and foreign retries are denied',async()=>{
+ const charge=vi.fn(async()=>({status:'paid' as const,transactionId:crypto.randomUUID()})),service=walletBilling(db,{charge,check:vi.fn()});const request=input();
+ await Promise.all([service.purchase('paid',request),service.purchase('paid',request)]);
+ expect(charge).toHaveBeenCalledTimes(1);expect((await billingAccount(db,'paid')).credits).toBe(100);
+ expect((await db.query("SELECT count(*)::int AS n FROM sv_credit_ledger WHERE account_id='user:paid'")).rows[0].n).toBe(1);
+ await expect(service.purchase('outsider',request)).rejects.toMatchObject({status:409});await expect(service.purchase('paid',{...request,packKey:'credits_500'})).rejects.toMatchObject({status:409});
+});
+test('unknown response persists and blocks new charge and privacy deletion; only audited reconciliation settles',async()=>{
+ const charge=vi.fn(async()=>{throw Error('lost response')}),service=walletBilling(db,{charge,check:vi.fn()}),request=input();
+ expect((await service.purchase('unknown',request)).status).toBe('unknown');await service.purchase('unknown',request);expect(charge).toHaveBeenCalledTimes(1);
+ await expect(service.purchase('unknown',input())).rejects.toMatchObject({status:409});await expect(assertAccountDeletable(db,'unknown')).rejects.toMatchObject({status:409});
+ const settlement={requestId:request.requestId,status:'paid',transactionId:'verified-merchant-receipt',confirmedInMerchantPortal:true,note:'Verified exact amount and payer in merchant portal'};
+ await expect(service.reconcile('unknown',settlement)).rejects.toMatchObject({status:403});await expect(service.reconcile('operator',settlement)).rejects.toMatchObject({status:409});
+ await db.query("UPDATE sv_wallet_orders SET created_at=now()-interval '11 minutes' WHERE id=$1",[request.requestId]);await service.reconcile('operator',settlement);await service.reconcile('operator',settlement);
+ expect((await billingAccount(db,'unknown')).credits).toBe(100);expect((await db.query('SELECT reconciliation FROM sv_wallet_orders WHERE id=$1',[request.requestId])).rows[0].reconciliation.adminId).toBe('operator');
+});
+test('Premier status replay grants credits once and cannot be checked by another account',async()=>{
+ const charge=vi.fn(async()=>({status:'pending' as const,transactionId:'premier-transaction'})),check=vi.fn(async()=>({status:'paid' as const,transactionId:'premier-transaction'})),service=walletBilling(db,{charge,check}),request={...input(),provider:'premier'};
+ await service.purchase('pending',request);await expect(service.check('outsider',{requestId:request.requestId})).rejects.toMatchObject({status:404});
+ await Promise.all([service.check('pending',{requestId:request.requestId}),service.check('pending',{requestId:request.requestId})]);expect((await billingAccount(db,'pending')).credits).toBe(100);expect(charge).toHaveBeenCalledTimes(1);
+});
+test('prepaid plans expire and manual renewal extends access without a recurring subscription',async()=>{
+ const service=walletBilling(db,{charge:vi.fn(async()=>({status:'paid' as const,transactionId:crypto.randomUUID()})),check:vi.fn()}),request={...input(),kind:'plan',packKey:undefined,planKey:'pro',interval:'month'};
+ await service.purchase('plan',request);const account=await billingAccount(db,'plan');expect(effectivePlanKey(account)).toBe('pro');expect(account.subscription_id).toBeNull();
+ await expect(billingService(db).change('plan','free',{})).rejects.toMatchObject({status:409});
+ await service.purchase('plan',{...request,requestId:crypto.randomUUID()});expect((await billingAccount(db,'plan')).current_period_end!.getTime()).toBeGreaterThan(account.current_period_end!.getTime());
+ await db.query("UPDATE sv_billing_accounts SET current_period_end=now()-interval '1 minute' WHERE id='user:plan'");expect(effectivePlanKey(await billingAccount(db,'plan'))).toBe('free');
+});
+test('prepaid team seats and AI use the workspace entitlement and deny viewer payments',async()=>{
+ const workspace=await workspaceService(db).create('paid',{name:'Prepaid team',requestId:crypto.randomUUID()});
+ await db.query("INSERT INTO sv_memberships(workspace_id,user_id,role) VALUES($1,'outsider','viewer')",[workspace.id]);
+ const charge=vi.fn(async()=>({status:'paid' as const,transactionId:crypto.randomUUID()})),service=walletBilling(db,{charge,check:vi.fn()});
+ const purchase={...input(),kind:'plan',packKey:undefined,workspaceId:workspace.id,planKey:'team',interval:'month',seatCount:3};
+ await expect(service.purchase('outsider',purchase)).rejects.toMatchObject({status:403});expect(charge).not.toHaveBeenCalled();
+ await db.query(`UPDATE sv_plans SET config=config || '{"perSeatMonthlyCents":500,"perSeatYearlyCents":5000}'::jsonb WHERE key='team'`);
+ await service.purchase('paid',purchase);
+ await service.purchase('paid',{...purchase,requestId:crypto.randomUUID(),kind:'seats',seatCount:4});
+ expect((await db.query('SELECT seat_count FROM sv_billing_accounts WHERE workspace_id=$1',[workspace.id])).rows[0].seat_count).toBe(4);
+ await expect(service.purchase('paid',{...purchase,requestId:crypto.randomUUID(),kind:'seats',seatCount:3})).rejects.toMatchObject({status:400});
+ const requestId=crypto.randomUUID();await aiService(db,async()=>({text:'Team answer',model:'gpt-4o-mini',provider:'openai',inputTokens:1,outputTokens:1,attempts:[]})).rewrite('paid',{requestId,workspaceId:workspace.id,text:'Rewrite a sentence',intent:'improve'});
+ expect((await db.query('SELECT account_id FROM sv_ai_requests WHERE id=$1',[requestId])).rows[0].account_id).toBe(`workspace:${workspace.id}`);
+});

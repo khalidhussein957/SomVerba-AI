@@ -1,7 +1,7 @@
 "use client";
 
-import { api } from "@convex/_generated/api";
-import { useMutation } from "convex/react";
+import { api } from "@/lib/postgres/workspace-api";
+import {useOperationMutation as useMutation} from "@/lib/postgres/operations";
 import { useEffect, type ReactNode } from "react";
 import { InvitationsBadge } from "@/components/dashboard/invitations-badge";
 import { AppSidebar } from "@/components/nav/app-sidebar";
@@ -46,7 +46,7 @@ export function AppShell({ children, section }: Props) {
   // network is down or the mutation fails, the user's next explicit
   // action (create doc, open editor) will retry via its own code path.
   useEffect(() => {
-    void ensureMinePersonal().catch(() => {
+    void ensureMinePersonal({}).catch(() => {
       /* provisioning is best-effort on mount */
     });
   }, [ensureMinePersonal]);

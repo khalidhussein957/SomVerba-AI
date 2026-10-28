@@ -1,6 +1,6 @@
 "use client";
 
-import type { Id } from "@convex/_generated/dataModel";
+import type { Id } from "@/lib/postgres/ids";
 import { use } from "react";
 import { DocumentEditor } from "@/components/editor/document-editor";
 

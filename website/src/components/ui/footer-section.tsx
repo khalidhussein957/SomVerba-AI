@@ -34,8 +34,8 @@ const footerLinks: FooterSection[] = [
     links: [
       { title: "About", href: "/about" },
       { title: "Contact", href: "/contact" },
-      { title: "Privacy", href: "#" },
-      { title: "Terms", href: "#" },
+      { title: "Privacy", href: "/privacy" },
+      { title: "Terms", href: "/terms" },
     ],
   },
   {

@@ -1,33 +1,11 @@
-import {
-  convexAuthNextjsMiddleware,
-  createRouteMatcher,
-  nextjsMiddlewareRedirect,
-} from "@convex-dev/auth/nextjs/server";
+import { NextResponse, type NextRequest } from 'next/server';
 
-const isProtectedRoute = createRouteMatcher(["/dashboard(.*)", "/admin(.*)"]);
-const isAuthPage = createRouteMatcher([
-  "/auth/sign-in",
-  "/auth/sign-up",
-  "/auth/forgot-password",
-  "/auth/reset-password",
-  "/auth/verify-email",
-]);
-
-export default convexAuthNextjsMiddleware(async (request, { convexAuth }) => {
-  const isAuthed = await convexAuth.isAuthenticated();
-
-  if (isAuthPage(request) && isAuthed) {
-    return nextjsMiddlewareRedirect(request, "/dashboard");
-  }
-  if (isProtectedRoute(request) && !isAuthed) {
-    return nextjsMiddlewareRedirect(request, "/auth/sign-in");
-  }
-});
-
-export const config = {
-  matcher: [
-    "/((?!_next|.*\\..*).*)",
-    "/",
-    "/(api|trpc)(.*)",
-  ],
-};
+/** Authentication is checked in server layouts and every API handler. */
+export default function proxy(request:NextRequest) {
+  const headers=new Headers(request.headers);
+  headers.set('x-somverba-path',request.nextUrl.pathname);
+  headers.set('x-somverba-search',request.nextUrl.search);
+  headers.delete('x-somverba-backend');
+  return NextResponse.next({request:{headers}});
+}
+export const config={matcher:['/((?!_next|.*\\..*).*)','/','/(api|trpc)(.*)','/dashboard/:path*','/admin/:path*','/auth/:path*']};

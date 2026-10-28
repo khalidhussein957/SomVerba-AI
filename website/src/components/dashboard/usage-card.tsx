@@ -1,21 +1,19 @@
 "use client";
 
-import { api } from "@convex/_generated/api";
-import { useQuery } from "convex/react";
+import {request} from "@/lib/postgres/client";
+import {usePostgresSession} from "@/lib/postgres/session";
+import {useQuery} from "@tanstack/react-query";
 import { Gauge } from "lucide-react";
-import { useNow } from "@/hooks/use-now";
+
 
 /**
  * Compact "this month" usage summary for the dashboard. Reads
  * users.myUsage which returns plan + limits + counters in one call.
  */
-export function UsageCard() {
-  const usage = useQuery(api.users.myUsage, {
-    // Client clock (queries can't read it); hourly tick is plenty for
-    // the month key.
-    now: useNow(3_600_000),
-  });
-
+export function UsageCard({workspaceId}:{workspaceId?:string}={}) {
+  const user=usePostgresSession().data?.user.id;
+  const {data:usage,error}=useQuery({queryKey:['postgres',user,'usage',workspaceId],enabled:!!user,queryFn:()=>request<{planName:string;smallCount:number;largeCount:number;smallQuota:number;largeQuota:number;maxInputChars:number}>(`billing/usage${workspaceId?`?workspaceId=${encodeURIComponent(workspaceId)}`:''}`),refetchInterval:5000});
+  if(error)return <p role="alert">{error.message}</p>;
   if (usage === undefined) {
     return (
       <div className="rounded-2xl border border-border bg-card p-6">

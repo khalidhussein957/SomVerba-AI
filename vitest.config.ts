@@ -1,10 +1,20 @@
 import { defineConfig } from "vitest/config";
+import { fileURLToPath } from "node:url";
 
 export default defineConfig({
+  resolve: {
+    dedupe: ["react", "react-dom"],
+    alias: {
+      "@": fileURLToPath(new URL("./website/src", import.meta.url)),
+    },
+  },
   test: {
+    // Bound memory use when jsdom and provider SDK suites run together.
+    maxWorkers: 2,
+    // Transform the website dependency so resolve.dedupe shares the renderer's React.
+    server: { deps: { inline: ["react-hook-form"] } },
     environment: "edge-runtime",
-    include: ["e2e/**/*.test.ts", "convex/**/*.test.ts", "website/src/**/*.test.ts"],
-    server: { deps: { inline: ["convex-test"] } },
+    include: ["e2e/**/*.test.ts", "shared/**/*.test.ts", "website/src/**/*.test.ts"],
     // Tests that run "use node" actions load the provider SDKs, which
     // can exceed the 5s default on a cold run.
     testTimeout: 30_000,

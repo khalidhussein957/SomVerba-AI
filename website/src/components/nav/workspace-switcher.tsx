@@ -1,8 +1,8 @@
 "use client";
 
-import { api } from "@convex/_generated/api";
-import type { Id } from "@convex/_generated/dataModel";
-import { useQuery } from "convex/react";
+import { api } from "@/lib/postgres/workspace-api";
+import type { Id } from "../../../../shared/ids";
+import {useOperationQuery as useQuery} from "@/lib/postgres/operations";
 import { Building2, Check, ChevronsUpDown, Plus, Settings } from "lucide-react";
 import Link from "next/link";
 import { useEffect } from "react";

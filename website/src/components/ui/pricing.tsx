@@ -21,7 +21,7 @@ import { cn } from "@/lib/utils";
  * animated price counter, confetti on annual toggle, and a
  * highlighted "most popular" plan. Data is passed in via `plans`;
  * the caller decides how to source it (static list for marketing
- * pages, or Convex `publicPlans` query for a live source of truth).
+ * pages, or PostgreSQL public plans endpoint for a live source of truth).
  */
 
 export type PricingPlan = {
@@ -35,6 +35,8 @@ export type PricingPlan = {
   description: string;
   buttonText: string;
   href: string;
+  yearlyHref?: string;
+  yearlyButtonText?: string;
   isPopular?: boolean;
 };
 
@@ -404,7 +406,7 @@ function PricingCard({ plan, index }: { plan: PricingPlan; index: number }) {
         </ul>
         <div className="mt-auto pt-8">
           <Link
-            href={plan.href}
+            href={!isMonthly&&plan.yearlyHref?plan.yearlyHref:plan.href}
             className={cn(
               buttonVariants({
                 variant: plan.isPopular ? "default" : "outline",
@@ -413,7 +415,7 @@ function PricingCard({ plan, index }: { plan: PricingPlan; index: number }) {
               "w-full",
             )}
           >
-            {plan.buttonText}
+            {!isMonthly&&plan.yearlyButtonText?plan.yearlyButtonText:plan.buttonText}
           </Link>
         </div>
       </div>

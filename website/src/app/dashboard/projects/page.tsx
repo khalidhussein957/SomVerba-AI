@@ -1,7 +1,7 @@
 "use client";
 
-import { api } from "@convex/_generated/api";
-import { useMutation, useQuery } from "convex/react";
+import { api } from "@/lib/postgres/project-api";
+import { useMutation, useQuery } from "@/lib/postgres/project-api";
 import {
   Archive,
   ArchiveRestore,
