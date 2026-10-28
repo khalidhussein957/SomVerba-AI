@@ -1,0 +1,130 @@
+# Cloudflare deployment preparation
+
+This checkout is being migrated to a pnpm workspace with Turborepo. Local source
+paths remain stable to preserve imports and existing tooling:
+
+| Workspace | Responsibility |
+| --- | --- |
+| `website` | Next.js web app and OpenNext web Worker |
+| `apps/api` | Hono API Worker, Hyperdrive connections and scheduled maintenance |
+| `packages/database` | Drizzle schema and adapter for the existing PostgreSQL transactions |
+| `packages/ui` | Shared UI primitives |
+| `shared` | Shared application code |
+| `som-verba-ai` | Browser extension |
+
+The web Worker forwards `/api/postgres/*` through its `API` service binding.
+Cookies, Origin validation and streaming responses retain the public web origin.
+Server-rendered auth/dashboard/admin pages also resolve sessions through that
+binding. The browser keeps using TanStack React Query and same-origin URLs.
+
+Standard Next.js development continues to support embedded API routes. To test
+the separate API locally, set `SOMVERBA_API_ORIGIN=http://localhost:8787` for Next.js
+and run the API Worker with local Hyperdrive PostgreSQL configuration. Keep
+`NEON_AUTH_URL` equal to the browser's web origin in both services.
+
+## Commands
+
+Use Node.js 24 and pnpm 11.16.0. Run `pnpm install --frozen-lockfile` at the root.
+`pnpm bootstrap:dev` creates an isolated disposable local Docker PostgreSQL database,
+applies migrations and seeds a verified demo account; it does not install dependencies.
+`pnpm dev:demo` serves that demo and removes its owned database on normal exit.
+Use `pnpm demo:stop` after an interrupted process. See LOCAL-DEMO.md.
+
+Build the OpenNext deployment artifact on Linux (as CI does) or WSL. Windows
+can run the application and tests, but OpenNext packaging may fail with `EPERM`
+when its traced-file copy needs symbolic-link privileges.
+
+```sh
+pnpm dev:web
+pnpm dev:api
+pnpm --filter @somverba/api build
+pnpm --filter website build:worker
+pnpm test
+pnpm test:postgres
+pnpm exec playwright test -c e2e/postgres-workers.config.ts
+```
+
+The Worker browser command runs the generated OpenNext frontend and private API
+locally against disposable PostgreSQL. Rebuild the Worker artifact after frontend
+changes. `pnpm e2e:postgres` remains the embedded Node fallback; CI runs its focused
+authentication smoke test in addition to the full two-Worker browser matrix.
+
+For browser coverage of the deployment runtime, start the disposable PostgreSQL
+test database on port 55432 as described in NEON-MIGRATION.md, then run:
+
+```sh
+pnpm --filter website build:worker
+pnpm run e2e:setup
+pnpm --filter website exec node test/worker-preview.mjs
+pnpm exec playwright test -c e2e/postgres-workers.config.ts --project=chromium --project=firefox --project=webkit
+```
+
+The Worker browser configuration runs the generated OpenNext frontend on port
+3200 and Hono API on port 8787, with an actual service binding between them.
+It uses only synthetic local configuration and an explicit empty secrets file.
+The separate `e2e/postgres.config.ts` continues to check the Node fallback.
+
+Windows can run this Worker suite using an artifact built from the same source
+on Linux. Package `website/.open-next` with `tar --dereference` on Linux, then
+extract it into the Windows checkout's `website/.open-next` directory. This
+avoids Windows symbolic-link privileges while preserving generated JavaScript,
+Wasm and assets. Do not copy Linux `node_modules` over the Windows installation.
+Rebuild the artifact whenever application source changes; the browser launcher
+does not rebuild it automatically.
+
+Do not use schema push to bypass the established migration ledger. Review the
+target using `pnpm --filter website db:migrate`, then explicitly apply using
+`pnpm --filter website db:migrate --apply`. See packages/database/README.md.
+
+## Release gates
+
+The owner has deferred domain/account configuration. No Worker has been deployed
+and no production database or payment credentials have been verified.
+
+Before deployment:
+
+1. Create the Neon environments and Hyperdrive binding. Replace the API's zero
+   placeholder Hyperdrive ID with the actual ID in a reviewed deployment config.
+2. Configure the public HTTPS origin and route for the web Worker. Both workers
+   intentionally have `workers_dev: false`; choose the hostname explicitly.
+3. Configure secrets in the API Worker: authentication, email, enabled OAuth and
+   AI providers, maintenance authorization, and the chosen wallet providers.
+   The web Worker needs `NEON_AUTH_URL` and its `API` service binding. Never put
+   secrets in committed Wrangler configs or public Next.js variables.
+4. Apply migrations explicitly, then deploy API before web. Verify the configured
+   service name matches the web binding. Keep old artifacts for rollback.
+5. Run full automated checks and staging acceptance, including real email,
+   OAuth, wallet reconciliation, imports/exports and installed extension access.
+   A bundle build alone does not prove Worker runtime compatibility.
+6. Verify scheduled cleanup, monitoring and backup restoration before launch.
+7. Verify Cloudflare Images is available for the deployment account and review
+   its transformation pricing. The production web config binds `IMAGES` so
+   Next's image endpoint can resize and optimize images. In staging, request
+   `/_next/image?url=%2Flogo.png&w=64&q=75` and confirm a successful image response
+   with width at most 64 pixels and a smaller payload than the original logo.
+   Also verify normal page images render and repeated requests use expected
+   caching. Adding the binding locally does not activate an account service,
+   deploy a Worker or perform a billable transformation.
+
+The isolated browser/preview config intentionally omits `IMAGES`. OpenNext then
+serves the original image bytes, so those tests verify image delivery rather
+than production optimization. See [OpenNext image optimization](https://opennext.js.org/cloudflare/howtos/image)
+and [Cloudflare Images bindings](https://developers.cloudflare.com/images/optimization/binding/).
+
+Earlier GitHub CI runs were blocked by the account's billing/spending restriction.
+Verify that restriction is resolved and obtain successful hosted checks for the
+release revision. Local test passes do not substitute for those checks.
+Do not claim production readiness until these gates have evidence.
+
+Authentication rate limiting trusts only Cloudflare's cf-connecting-ip header inside the private API Worker. Keep the API reachable through the web Worker's service binding (workers_dev is disabled); only trusted Workers in this account should receive that binding. Web SSR forwards this header alongside the session cookie. Do not enable the Remove visitor IP headers transform on the web hostname. Node development intentionally trusts no forwarded IP headers; it uses Better Auth's development fallback, or a shared fail-closed bucket in production-mode local tests. A separate Node production deployment would need its own verified proxy boundary before accepting client IP headers. Cloudflare header behavior: https://developers.cloudflare.com/fundamentals/reference/http-headers/
+
+## Local validation — 2026-10-28
+
+- Unit suite: 290 tests across 47 files passed.
+- Disposable PostgreSQL integration suite: 116 tests passed, including schema parity and rollback.
+- Actual OpenNext web Worker plus Hono API Worker: all 390 scenarios have passing results across Chromium, Firefox, WebKit, Pixel 7 emulation and iPhone 13 emulation. These are not physical-device tests.
+- The initial full matrix passed 384 and failed six. Three failures involved WebKit reload-cancellation assertions, corrected with strict request/response matching and regression tests. Three were local timing/hydration failures that passed unchanged on rerun. The final 16-case focused run passed; the two desktop WebKit timing cases also passed separately. No per-test timeouts were increased and automatic retries remained disabled. Local host memory pressure was observed; hosted CI and staging still need validation.
+- Node fallback authentication/sign-out browser smoke: one test passed.
+- Website/API TypeScript, extension typecheck/build, Linux OpenNext build, actual Worker session/SSR smoke and Wrangler dry runs passed. Final scoped lint and Git whitespace checks passed.
+
+Original failure traces and subsequent run logs are retained locally under the ignored `e2e/postgres-test-results/` directory. No remote database migration, real wallet charge, deployment, commit or push was performed. `NEON_DATABASE_URL` was not configured in `website/.env.local` at validation time. Existing application SQL remains in place behind the new Drizzle schema/adapter; this is not a rewrite of every query into Drizzle.

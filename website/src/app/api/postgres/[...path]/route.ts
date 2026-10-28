@@ -1,3 +1,4 @@
+import {serverEnvironment} from '../../../../../../shared/server-environment';
 import { postgresAuth } from "@/server/postgres/auth";
 import { ApiError, database } from "@/server/postgres/db";
 import { jsonBody, response } from "@/server/postgres/http";
@@ -28,7 +29,7 @@ async function handle(request: Request, context: { params: Promise<{ path: strin
           if(path.length===3)return research.list(userId,path[1],url.searchParams.get('cursor'));
           if(path.length===4 && path[3]==='citations')return research.citations(userId,path[1],url.searchParams.get('style')??'apa',url.searchParams.get('cursor'));
         } else {
-          const body=await jsonBody(request,process.env.NEON_AUTH_URL!);
+          const body=await jsonBody(request,serverEnvironment().NEON_AUTH_URL!);
           if(path.length===3)return research.save(userId,path[1],body);
           if(path.length===4 && path[3]==='search')return research.search(userId,path[1],body);
           if(path.length===5 && path[4]==='remove')return research.remove(userId,path[1],path[3]);
@@ -40,7 +41,7 @@ async function handle(request: Request, context: { params: Promise<{ path: strin
         if(path.length===2 && path[1]==='invitations')return workspaces.invitations(userId);
         if(path.length===3 && path[2]==='members')return workspaces.members(userId,path[1]);
       } else {
-        const body=await jsonBody(request,process.env.NEON_AUTH_URL!);
+        const body=await jsonBody(request,serverEnvironment().NEON_AUTH_URL!);
         if(path.length===1)return workspaces.create(userId,body);
         if(path.length===2 && path[1]==='personal')return workspaces.personal(userId);
         if(path.length===3 && path[1]==='invitations')return workspaces.respond(userId,path[2],body);
@@ -52,7 +53,7 @@ async function handle(request: Request, context: { params: Promise<{ path: strin
     }
     if(path.length===1 && path[0]==="notifications") {
       if(request.method==="GET")return discussions.inbox(userId,new URL(request.url).searchParams.get("cursor"));
-      if(request.method==="POST")return discussions.markRead(userId,await jsonBody(request,process.env.NEON_AUTH_URL!));
+      if(request.method==="POST")return discussions.markRead(userId,await jsonBody(request,serverEnvironment().NEON_AUTH_URL!));
     }
     if (path[0] === "documents") {
       const documents = documentService(database());
@@ -70,7 +71,7 @@ async function handle(request: Request, context: { params: Promise<{ path: strin
         if (path.length === 3 && path[2] === "steps") return service.changes(userId,path[1],Number(new URL(request.url).searchParams.get("version")));
         if (path.length === 3 && path[2] === "cursors") return service.cursors(userId,path[1]);
       } else if (request.method === "POST") {
-        const body = await jsonBody(request,process.env.NEON_AUTH_URL!);
+        const body = await jsonBody(request,serverEnvironment().NEON_AUTH_URL!);
         if(path.length===3 && path[2]==="comments")return discussions.write(userId,path[1],body);
         if (path.length === 3 && path[2] === "members") return documents.updateMember(userId,path[1],body);
         if (path.length === 3 && path[2] === "versions") return history.save(userId,path[1],body);
@@ -93,7 +94,7 @@ async function handle(request: Request, context: { params: Promise<{ path: strin
       if (path.length === 3 && path[2] === "steps") return service.changes(userId, path[1], Number(new URL(request.url).searchParams.get("version")));
       if (path.length === 3 && path[2] === "cursors") return service.cursors(userId, path[1]);
     } else if (request.method === "POST") {
-      const body = await jsonBody(request, process.env.NEON_AUTH_URL!);
+      const body = await jsonBody(request, serverEnvironment().NEON_AUTH_URL!);
       if (path.length === 1) return service.create(userId, body);
       if (path.length === 3) {
         if (path[2] === "confirm-plan") return defence.confirm(userId, path[1], body);

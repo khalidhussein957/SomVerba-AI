@@ -1,4 +1,8 @@
 {
+  "name": "somverba",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@11.16.0",
   "dependencies": {
     "@anthropic-ai/sdk": "0.60.0",
     "@google/genai": "^2.13.0",
@@ -14,14 +18,32 @@
     "pdf-parse": "1.1.1"
   },
   "scripts": {
+    "build": "turbo run build",
+    "typecheck": "turbo run typecheck",
+    "lint": "turbo run lint",
+    "dev:web": "pnpm --filter website dev",
+    "dev:api": "pnpm --filter @somverba/api dev",
+    "bootstrap:dev": "node scripts/local-dev.mjs bootstrap",
+    "dev:demo": "node scripts/local-dev.mjs demo",
+    "demo:stop": "node scripts/local-dev.mjs stop",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:postgres": "vitest run -c vitest.postgres.config.ts",
     "e2e:postgres": "playwright test -c e2e/postgres.config.ts",
-    "e2e:setup": "bun website/scripts/setup-postgres-e2e.ts",
+    "e2e:setup": "tsx website/scripts/setup-postgres-e2e.ts",
     "e2e": "playwright test -c e2e/postgres.config.ts"
   },
   "devDependencies": {
+    "@tiptap/pm": "^3.29.0",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "@types/node": "^24",
+    "react": "19.2.4",
+    "react-dom": "19.2.4",
+    "turbo": "2.11.10",
+    "tsx": "^4.20.0",
+    "drizzle-orm": "0.45.4",
+    "drizzle-kit": "0.31.11",
     "@edge-runtime/vm": "^5.0.0",
     "@playwright/test": "^1.63.0",
     "@types/canvas-confetti": "^1.9.0",

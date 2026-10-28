@@ -1,3 +1,4 @@
+import {dropTestDatabase} from "./test-database";
 import {afterAll,beforeAll,expect,test,vi} from 'vitest';
 import {Pool} from 'pg';
 import {getMigrations} from 'better-auth/db/migration';
@@ -14,7 +15,7 @@ const db=new Pool({connectionString:url.toString()});
 const auth=createPostgresAuth(db,{url:'http://localhost:3200',secret:'test-secret-at-least-thirty-two-characters',sendOtp:async()=>{}});
 let workspaceId:string;
 beforeAll(async()=>{await admin.query(`CREATE DATABASE "${name}"`);await (await getMigrations(auth.options)).runMigrations();await migrateSchema(db);await seedPlans(db);await db.query("UPDATE sv_plans SET config=jsonb_set(config,'{maxDocuments}','100'::jsonb) WHERE key='free'");for(const id of ['owner','viewer','outsider'])await db.query('INSERT INTO sv_auth_user(id,name,email,"emailVerified","createdAt","updatedAt") VALUES($1,$1,$2,true,now(),now())',[id,`${id}@test.example`]);workspaceId=(await workspaceService(db).personal('owner')).id;await db.query("INSERT INTO sv_memberships(workspace_id,user_id,role) VALUES($1,'viewer','viewer')",[workspaceId]);});
-afterAll(async()=>{await db.end();await admin.query(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`);await admin.end();});
+afterAll(async()=>{await db.end();await dropTestDatabase(admin,name);await admin.end();});
 const call=(operation:string,args:Record<string,unknown>,user='owner')=>projectOperation(db,user,operation,args);
 const create=(guided=true)=>call('academicProjects.create',{workspaceId,title:'Study of student access',...(guided?{defence:{chapters:5,rules:'Follow the five required chapters'}}:{})}) as Promise<string>;
 const plan=(projectId:string,expectedRevision=0)=>({projectId,expectedRevision,studyType:'literature',objectives:['Understand access'],questions:['What affects access?'],methodology:'Analyze published studies',chapterTitles:['Introduction','Literature','Methodology','Results','Conclusion']});

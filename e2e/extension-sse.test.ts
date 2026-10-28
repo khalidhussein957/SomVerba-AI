@@ -1,5 +1,5 @@
 import {expect,test} from 'vitest';
-import {readSse} from '../../../../som-verba-ai/lib/sse';
+import {readSse} from '../som-verba-ai/lib/sse';
 const stream=(...chunks:string[])=>new ReadableStream<Uint8Array>({start(controller){for(const chunk of chunks)controller.enqueue(new TextEncoder().encode(chunk));controller.close();}});
 test('extension streaming replaces partial text with the committed full answer',async()=>{
   const values:string[]=[];

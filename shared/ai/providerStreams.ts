@@ -1,3 +1,4 @@
+import {serverEnvironment} from '../server-environment';
 /** Streaming helpers for the four AI providers, using fetch against their REST
  * APIs. Shared provider routing and generation configuration live here so SDK
  * requests and streaming responses choose models consistently.
@@ -90,7 +91,7 @@ export function fallbackModels(
     if (c === primary) return false;
     if (c.endsWith(":free") && planKey !== "free") return false;
     const p = safeProviderForModel(c);
-    return p !== null && p !== skipProvider && !!process.env[PROVIDER_KEY_ENV[p]];
+    return p !== null && p !== skipProvider && !!serverEnvironment()[PROVIDER_KEY_ENV[p]];
   });
 }
 
@@ -101,7 +102,7 @@ export function fallbackModels(
  * follows the prompt's expected JSON.
  */
 export function fakeReply(system: string, input: string): string | null {
-  if (!process.env.AI_FAKE) return null;
+  if (!serverEnvironment().AI_FAKE) return null;
   if (system.includes("Help a student develop a research proposal")) {
     return JSON.stringify({
       objectives: ["Describe attendance patterns", "Explore links with learning"],
@@ -142,7 +143,7 @@ export function fakeReply(system: string, input: string): string | null {
 
 export function requireKey(provider: Provider): string {
   const envName = PROVIDER_KEY_ENV[provider];
-  const value = process.env[envName];
+  const value = serverEnvironment()[envName];
   if (!value) {
     throw new Error(
       `${envName} is not set. Configure it in the application server environment.`,
@@ -204,7 +205,7 @@ export function streamRewrite(args: {
   model?: string;
 }): StreamHandle {
   const model =
-    args.model ?? process.env.AI_DEFAULT_MODEL ?? HARDCODED_DEFAULT_MODEL;
+    args.model ?? serverEnvironment().AI_DEFAULT_MODEL ?? HARDCODED_DEFAULT_MODEL;
   return streamChat({
     model,
     system: args.system,

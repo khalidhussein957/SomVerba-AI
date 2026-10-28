@@ -17,7 +17,9 @@ concurrency:
 jobs:
   postgres:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # Includes dependency/browser installation, OpenNext build and a full profile.
+    # Per-test timeouts remain unchanged in the Playwright configuration.
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -35,19 +37,37 @@ jobs:
           --health-interval 5s --health-timeout 5s --health-retries 12
     steps:
       - uses: actions/checkout@v4
-      - uses: oven-sh/setup-bun@v2
-      - run: bun install --frozen-lockfile
-      - run: bun install --frozen-lockfile
-        working-directory: website
-      - run: bun run test:postgres
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.16.0
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run test:postgres
         if: matrix.browser == 'chromium'
-      - run: npx playwright install --with-deps chromium firefox webkit
-      - run: bun run e2e:postgres --project=${{ matrix.browser }}
+      - run: pnpm run e2e:setup
+        if: matrix.browser == 'chromium'
+      - run: node test/runtime.mjs
+        working-directory: apps/api
+        if: matrix.browser == 'chromium'
+      - run: pnpm exec playwright install --with-deps chromium firefox webkit
+      - run: pnpm --filter website build:worker
+        env:
+          NEON_DATABASE_URL: postgresql://postgres:local-test-only@127.0.0.1:55432/somverba_test
+          NEON_AUTH_URL: http://localhost:3200
+          NEON_AUTH_SECRET: local-e2e-only-secret-at-least-thirty-two-characters
+      # Exercise both production Worker boundaries, including frontend SSR auth.
+      - run: pnpm exec playwright test -c e2e/postgres-workers.config.ts --project=${{ matrix.browser }}
+      - run: pnpm exec playwright test -c e2e/postgres.config.ts --project=chromium --grep "authentication rejects unauthenticated API reads and sign-out clears access"
+        if: matrix.browser == 'chromium'
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
           name: postgres-browser-results-${{ matrix.browser }}
-          path: e2e/postgres-test-results/
+          path: |
+            e2e/postgres-workers-test-results/
+            e2e/postgres-test-results/
           retention-days: 7
 
   unit:
@@ -55,25 +75,66 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - uses: oven-sh/setup-bun@v2
-      - run: bun install --frozen-lockfile
-      - run: bun install --frozen-lockfile
-        working-directory: website
-      - run: bun run test
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.16.0
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run test
+      - run: node --test scripts/local-dev.test.mjs
 
   typecheck:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - uses: oven-sh/setup-bun@v2
-      - run: bun install --frozen-lockfile
-      - run: bun install --frozen-lockfile
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.16.0
+      - run: pnpm install --frozen-lockfile
+        working-directory: .
+      - run: pnpm exec tsc --noEmit -p .
         working-directory: website
-      - run: npx tsc --noEmit -p .
+      - run: pnpm run lint
         working-directory: website
-      - run: bun run lint
-        working-directory: website
+
+  workers:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: local-test-only
+          POSTGRES_DB: somverba_test
+        ports:
+          - 55432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d somverba_test"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.16.0
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @somverba/api typecheck
+      - run: pnpm --filter @somverba/api build
+      - run: pnpm --filter website build:worker
+        env:
+          NEON_DATABASE_URL: postgresql://postgres:local-test-only@127.0.0.1:55432/somverba_test
+          NEON_AUTH_URL: http://localhost:3200
+          NEON_AUTH_SECRET: local-e2e-only-secret-at-least-thirty-two-characters
+      - run: pnpm run e2e:setup
+      - run: pnpm --filter website exec node test/worker-preview.mjs
 
   extension:
     runs-on: ubuntu-latest
@@ -92,5 +153,6 @@ jobs:
         with:
           version: 11.16.0
       - run: pnpm install --frozen-lockfile
+        working-directory: .
       - run: pnpm exec tsc --noEmit
       - run: pnpm build

@@ -1,8 +1,11 @@
+import {serverEnvironment} from '../../../../shared/server-environment';
 import { Pool, type PoolClient } from "pg";
+import {postgresRequestContext} from './request-context';
 
 let pool: Pool | undefined;
 export function database() {
-  const connectionString = process.env.NEON_DATABASE_URL;
+  const scoped=postgresRequestContext();if(scoped)return scoped.pool;
+  const connectionString = serverEnvironment().NEON_DATABASE_URL;
   if (!connectionString) throw new Error("NEON_DATABASE_URL is not configured");
   return pool ??= createDatabasePool(connectionString);
 }
@@ -13,7 +16,10 @@ export function createDatabasePool(connectionString: string) {
   // pg removes the failed idle client itself. Handle its notification so an
   // idle disconnect cannot become an uncaught exception; subsequent queries
   // can acquire a replacement connection. Do not log connection credentials.
-  result.on("error", () => console.error("PostgreSQL idle connection failed; the pool will reconnect."));
+  result.on("error", () => {
+    // Workers may report a closed socket while pool.end() is tearing it down.
+    if(!result.ending)console.error("PostgreSQL idle connection failed; the pool will reconnect.");
+  });
   return result;
 }
 

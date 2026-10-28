@@ -1,3 +1,4 @@
+import {serverEnvironment} from '../../../../../shared/server-environment';
 
 import type { BillingEvent } from "./events";
 import { snap } from "./providers/snap";
@@ -13,7 +14,7 @@ import { snap } from "./providers/snap";
  *
  * Adding a second provider: implement `PaymentProvider` in
  * `providers/<name>.ts` and switch on an env var here, e.g.
- * `process.env.BILLING_PROVIDER === "stripe" ? stripe : snap`. Its
+ * `serverEnvironment().BILLING_PROVIDER === "stripe" ? stripe : snap`. Its
  * `normalizeEvent` maps its webhook payloads to `BillingEvent`s; no code
  * outside `providers/` reads a raw provider payload.
  */
@@ -107,7 +108,7 @@ export function getProvider(): PaymentProvider {
  * Accepts absolute URLs or site-relative paths; returns the absolute URL.
  */
 export function requireSiteUrl(url: string): string {
-  const siteUrl = (process.env.NEON_AUTH_URL ?? process.env.SITE_URL);
+  const siteUrl = (serverEnvironment().NEON_AUTH_URL ?? serverEnvironment().SITE_URL);
   if (siteUrl === undefined || siteUrl.length === 0) {
     throw new Error(
       "Missing environment variable SITE_URL. Set SITE_URL or NEON_AUTH_URL in the application server environment.",

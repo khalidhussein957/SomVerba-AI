@@ -1,10 +1,11 @@
+import {newClientContext} from './postgres-fixtures';
 import {recordPageErrors} from './page-errors';
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Page } from "./postgres-fixtures";
 
 test('main dashboard uses PostgreSQL authentication and preserves navigation with the PostgreSQL backend',async({page,browserName})=>{
   const errors=recordPageErrors(page,browserName);
   const subnet=crypto.randomUUID().slice(0,8).match(/.{4}/g)!.join(':');
-  await page.context().setExtraHTTPHeaders({'x-forwarded-for':`2001:db8:${subnet}::1`});
+  await page.context().setExtraHTTPHeaders({'x-forwarded-for':`2001:db8:${subnet}::1`,'cf-connecting-ip':`2001:db8:${subnet}::1`});
   await page.goto('/dashboard');await expect(page).toHaveURL(/\/auth\/sign-in/);
   await page.getByLabel('Email address',{exact:true}).fill('postgres-e2e-0@example.test');
   await page.getByLabel('Password',{exact:true}).fill('Postgres-e2e-password-123!');
@@ -37,7 +38,7 @@ test('PostgreSQL teams share documents and research, then revoke inherited acces
   await selected.getByLabel('DOI (optional)',{exact:true}).fill('10.1234/team-reference');
   await selected.getByRole('button',{name:'Add reference',exact:true}).click();
   await expect(selected.getByText('Source saved.',{exact:true})).toBeVisible();
-  const otherContext=await browser.newContext();
+  const otherContext=await newClientContext(browser);
   try {
     const other=await otherContext.newPage();await login(other,1);await other.goto('/postgres/teams');
     const invitation=other.getByRole('region',{name:'Workspace invitations'}).locator('div').filter({hasText:name});
@@ -75,7 +76,7 @@ async function login(page: Page, index = 0) {
   // Better Auth groups IPv6 clients by /64, so vary the subnet, not its host.
   // This models separate clients without disabling the production limiter.
   const subnet = crypto.randomUUID().slice(0, 8).match(/.{4}/g)!.join(":");
-  await page.context().setExtraHTTPHeaders({ "x-forwarded-for": `2001:db8:${subnet}::1` });
+  await page.context().setExtraHTTPHeaders({ "x-forwarded-for": `2001:db8:${subnet}::1`,'cf-connecting-ip':`2001:db8:${subnet}::1` });
   await page.goto("/postgres");
   await page.getByLabel("Email", { exact: true }).fill(`postgres-e2e-${index}@example.test`);
   await page.getByLabel("Password", { exact: true }).fill("Postgres-e2e-password-123!");
@@ -97,7 +98,7 @@ async function create(page: Page, chapters = 5) {
 
 test("dashboard PostgreSQL documents authenticate, collaborate, and resume independently", async ({ page,browser }) => {
   const subnet = crypto.randomUUID().slice(0,8).match(/.{4}/g)!.join(":");
-  await page.context().setExtraHTTPHeaders({"x-forwarded-for":`2001:db8:${subnet}::1`});
+  await page.context().setExtraHTTPHeaders({"x-forwarded-for":`2001:db8:${subnet}::1`,'cf-connecting-ip':`2001:db8:${subnet}::1`});
   await page.goto("/dashboard/postgres-documents");
   expect((await page.request.get("/api/postgres/documents")).status()).toBe(401);
   await page.getByLabel("Email",{exact:true}).fill("postgres-e2e-0@example.test");
@@ -114,7 +115,7 @@ test("dashboard PostgreSQL documents authenticate, collaborate, and resume indep
   await page.getByLabel("Collaborator email").fill("postgres-e2e-1@example.test");
   await page.getByRole("button",{name:"Share document",exact:true}).click();
   await expect(page.getByText("Document shared.",{exact:true})).toBeVisible();
-  const otherContext = await browser.newContext();
+  const otherContext = await newClientContext(browser);
   try {
     const other = await otherContext.newPage();
     await login(other,1);
@@ -617,7 +618,7 @@ test("corrected retry preserves a collaborator edit committed before its rebase"
   await page.getByLabel("Collaborator email").fill("postgres-e2e-1@example.test");
   await page.getByRole("button", { name: "Share", exact: true }).click();
   await expect(page.getByText("Shared with collaborator.")).toBeVisible();
-  const otherContext = await browser.newContext({ baseURL: "http://localhost:3200" });
+  const otherContext = await newClientContext(browser,{ baseURL: "http://localhost:3200" });
   try {
     const other = await otherContext.newPage(); await login(other, 1);
     const id = new URL(url).searchParams.get("project")!;
@@ -686,7 +687,7 @@ test("collaborators merge simultaneous edits and show remote caret labels", asyn
   await page.getByLabel("Collaborator email").fill("postgres-e2e-1@example.test");
   await page.getByRole("button", { name: "Share", exact: true }).click();
   await expect(page.getByText("Shared with collaborator.")).toBeVisible();
-  const otherContext = await browser.newContext({ baseURL: "http://localhost:3200" });
+  const otherContext = await newClientContext(browser,{ baseURL: "http://localhost:3200" });
   try {
     const other = await otherContext.newPage(); await login(other, 1); await other.goto(url);
     const a = page.locator(".sv-postgres-editor"), b = other.locator(".sv-postgres-editor");
@@ -789,7 +790,7 @@ async function memoryOnly(page: Page) {
 test('standalone document access changes revoke a connected collaborator while preserving pending recovery',async({page,browser})=>{
   await standalone(page);
   const id=new URL(page.url()).searchParams.get('document');
-  const context=await browser.newContext();
+  const context=await newClientContext(browser);
   try {
     await page.getByLabel('Collaborator email').fill('postgres-e2e-1@example.test');
     await page.getByRole('button',{name:'Share document',exact:true}).click();
@@ -869,7 +870,7 @@ for(const lostRole of ['viewer',null] as const) test(`standalone access recovery
   expect((await page.request.post(`/api/postgres/documents/${id}/share`,{headers,data:{email:'postgres-e2e-1@example.test',role:'editor'}})).ok()).toBe(true);
   const members=await (await page.request.get(`/api/postgres/documents/${id}/members`)).json();
   const member=members.items.find((m:{email:string})=>m.email==='postgres-e2e-1@example.test');
-  const context=await browser.newContext();
+  const context=await newClientContext(browser);
   try {
     const other=await context.newPage();await login(other,1);await other.goto(page.url());
     const remote=other.locator('.sv-postgres-editor');
@@ -935,7 +936,7 @@ test('standalone discussions preserve retries, replies, mentions and revoked not
   await expect(comments.getByRole('region',{name:'Selected comment',exact:true})).toContainText('Please review this argument');
   await expect(editor.locator('[data-comment]')).toContainText('The selected argument');
   expect((await (await page.request.get(`/api/postgres/documents/${id}/comments`)).json()).items).toHaveLength(1);
-  const contexts=await Promise.all([browser.newContext(),browser.newContext()]);
+  const contexts=await Promise.all([newClientContext(browser),newClientContext(browser)]);
   try {
     const editorPage=await contexts[0].newPage();await login(editorPage,1);await editorPage.goto(page.url());
     await editorPage.getByRole('button',{name:/Comment by Student 0/}).click();
@@ -952,11 +953,13 @@ test('standalone discussions preserve retries, replies, mentions and revoked not
     const notices=await (await viewerPage.request.get('/api/postgres/notifications')).json();
     expect(notices.items.filter((n:{document_id:string})=>n.document_id===id)).toHaveLength(1);
     await viewerPage.getByText('Document notifications',{exact:true}).click();
-    await viewerPage.getByRole('link',{name:/mention: Please review this argument/}).click();
+    const mentionLink=viewerPage.getByRole('link',{name:/mention: Please review this argument/}).and(viewerPage.locator(`a[href*="document=${id}&"]`));
+    await mentionLink.click();
     await expect(viewerPage.getByRole('region',{name:'Selected comment',exact:true})).toContainText('Second opinion');
     await viewerPage.getByText('Document notifications',{exact:true}).click();
-    await viewerPage.getByRole('button',{name:'Mark notification read',exact:true}).click();
-    await expect(viewerPage.getByRole('button',{name:'Mark notification read',exact:true})).toHaveCount(0);
+    const notification=viewerPage.locator('p').filter({has:mentionLink});
+    await notification.getByRole('button',{name:'Mark notification read',exact:true}).click();
+    await expect(notification.getByRole('button',{name:'Mark notification read',exact:true})).toHaveCount(0);
     const members=await (await page.request.get(`/api/postgres/documents/${id}/members`)).json();
     const viewer=members.items.find((m:{email:string})=>m.email==='postgres-e2e-2@example.test');
     expect((await page.request.post(`/api/postgres/documents/${id}/members`,{headers,data:{userId:viewer.userId,expectedRole:'viewer',role:null}})).ok()).toBe(true);
@@ -1019,7 +1022,7 @@ for(const kind of ['create','reply'] as const)test(`standalone uncertain ${kind}
   await share('editor');
   const initial=await page.request.post(endpoint,{headers,data:{kind:'create',requestId:crypto.randomUUID(),body:'Initial discussion',quote:'Original thread'}});
   expect(initial.ok()).toBe(true);const initialId=(await initial.json()).id;
-  const context=await browser.newContext();
+  const context=await newClientContext(browser);
   try {
     const other=await context.newPage();await login(other,1);await other.goto(page.url());
     if(kind==='reply')await other.getByRole('button',{name:'Comment by Student 0: Original thread',exact:true}).click();
@@ -1146,7 +1149,7 @@ test('standalone rich toolbar persists tables, tasks and marks for collaborators
   expect((await (await page.request.get(`/api/postgres/documents/${id}/document`)).json()).content).toEqual(content);
   const headers={origin:'http://localhost:3200'};
   expect((await page.request.post(`/api/postgres/documents/${id}/share`,{headers,data:{email:'postgres-e2e-1@example.test',role:'editor'}})).ok()).toBe(true);
-  const context=await browser.newContext();
+  const context=await newClientContext(browser);
   try {
     const other=await context.newPage();await login(other,1);await other.goto(page.url());
     const remote=other.locator('.sv-postgres-editor');
@@ -1214,7 +1217,7 @@ test('standalone remote row deletion preserves unsaved collaborator cell edits',
   await standalone(page);const id=new URL(page.url()).searchParams.get('document');const editor=page.locator('.sv-postgres-editor');
   await page.getByRole('button',{name:'Insert table',exact:true}).click();await expect(page.getByTestId('editor-status')).toHaveText('Shared notes saved.');
   expect((await page.request.post(`/api/postgres/documents/${id}/share`,{headers:{origin:'http://localhost:3200'},data:{email:'postgres-e2e-1@example.test',role:'editor'}})).ok()).toBe(true);
-  const context=await browser.newContext();
+  const context=await newClientContext(browser);
   try {
     const other=await context.newPage();await login(other,1);await other.goto(page.url());const remote=other.locator('.sv-postgres-editor');
     await other.route('**/steps',route=>route.request().method()==='POST'?route.abort():route.continue());
@@ -1386,7 +1389,7 @@ test('standalone history restores connected editors and rejects a stale restore'
   await expect(page.getByText('Document shared.',{exact:true})).toBeVisible();
   await editor.fill('Later collaborative text');
   await expect(page.getByTestId('editor-status')).toHaveText('Shared notes saved.');
-  const context=await browser.newContext();
+  const context=await newClientContext(browser);
   try {
     const other=await context.newPage();
     await login(other,1); await other.goto(page.url());
@@ -1455,7 +1458,7 @@ for (const quota of [false,true]) test(`standalone restore preserves unsaved col
   const versions=await (await page.request.get(`/api/postgres/documents/${id}/versions`)).json();
   const target=versions.items.find((item:{label:string})=>item.label==='Restore target');
   expect((await page.request.post(`/api/postgres/documents/${id}/share`,{headers,data:{email:'postgres-e2e-1@example.test',role:'editor'}})).ok()).toBe(true);
-  const context=await browser.newContext();
+  const context=await newClientContext(browser);
   try {
     const other=await context.newPage();await login(other,1);await other.goto(page.url());
     const remote=other.locator('.sv-postgres-editor');

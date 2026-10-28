@@ -1,6 +1,6 @@
 import {recordPageErrors} from './page-errors';
-import {test,expect,type Page} from '@playwright/test';
-async function login(page:Page){const subnet=crypto.randomUUID().slice(0,8).match(/.{4}/g)!.join(':');await page.context().setExtraHTTPHeaders({'x-forwarded-for':`2001:db8:${subnet}::1`});await page.goto('/postgres');await page.getByLabel('Email',{exact:true}).fill('postgres-e2e-0@example.test');await page.getByLabel('Password',{exact:true}).fill('Postgres-e2e-password-123!');await page.getByRole('button',{name:'Continue',exact:true}).click();await expect(page.getByText('Signed in as Student 0')).toBeVisible();}
+import {test,expect,type Page} from './postgres-fixtures';
+async function login(page:Page){const subnet=crypto.randomUUID().slice(0,8).match(/.{4}/g)!.join(':');await page.context().setExtraHTTPHeaders({'x-forwarded-for':`2001:db8:${subnet}::1`,'cf-connecting-ip':`2001:db8:${subnet}::1`});await page.goto('/postgres');await page.getByLabel('Email',{exact:true}).fill('postgres-e2e-0@example.test');await page.getByLabel('Password',{exact:true}).fill('Postgres-e2e-password-123!');await page.getByRole('button',{name:'Continue',exact:true}).click();await expect(page.getByText('Signed in as Student 0')).toBeVisible();}
 async function operation(page:Page,name:string,args:unknown){const response=await page.request.post(`/api/postgres/editor/${name}`,{headers:{origin:'http://localhost:3200'},data:args});expect(response.ok(),await response.text()).toBeTruthy();return response.json();}
 test('full main editor renders rich content and saves edits through refresh',async({page,browserName})=>{
  const errors=recordPageErrors(page,browserName);await login(page);

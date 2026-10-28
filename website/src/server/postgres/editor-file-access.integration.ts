@@ -1,3 +1,4 @@
+import {dropTestDatabase} from "./test-database";
 import {afterAll,beforeAll,expect,test,vi} from 'vitest';
 import {Pool} from 'pg';
 import {getMigrations} from 'better-auth/db/migration';
@@ -17,7 +18,7 @@ beforeAll(async()=>{
  await (await getMigrations(auth.options)).runMigrations();await migrateSchema(db);
  for(const id of ['owner','editor'])await db.query('INSERT INTO sv_auth_user(id,name,email,"emailVerified","createdAt","updatedAt") VALUES($1,$1,$2,true,now(),now())',[id,`${id}@test.example`]);
 });
-afterAll(async()=>{await db.end();await admin.query(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`);await admin.end();});
+afterAll(async()=>{await db.end();await dropTestDatabase(admin,name);await admin.end();});
 
 async function report() {
  const workspace=await workspaceService(db).create('owner',{requestId:crypto.randomUUID(),name:'Research'});

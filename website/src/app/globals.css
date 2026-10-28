@@ -1,5 +1,6 @@
 @import "tailwindcss";
 @import "tw-animate-css";
+@source "../../../packages/ui/src";
 /* KaTeX styles ship in every page's CSS bundle (~24 kB). Nested
    layouts (e.g. `dashboard/documents/[docId]/layout.tsx`) CAN
    import their own global CSS in the App Router — we just haven't

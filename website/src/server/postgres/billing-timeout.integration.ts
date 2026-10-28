@@ -1,3 +1,4 @@
+import {dropTestDatabase} from "./test-database";
 import {afterAll,afterEach,beforeAll,expect,test,vi} from 'vitest';
 import {Pool} from 'pg';
 import {getMigrations} from 'better-auth/db/migration';
@@ -17,7 +18,7 @@ beforeAll(async()=>{
  for(const user of ['subscription','credits'])await db.query('INSERT INTO sv_auth_user(id,name,email,"emailVerified","createdAt","updatedAt") VALUES($1,$1,$2,true,now(),now())',[user,`${user}@test.example`]);
 });
 afterEach(()=>{vi.unstubAllGlobals();vi.unstubAllEnvs();});
-afterAll(async()=>{await db.end();await admin.query(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`);await admin.end();});
+afterAll(async()=>{await db.end();await dropTestDatabase(admin,name);await admin.end();});
 
 test.each(['subscription','credits'] as const)('%s checkout recovers provider acceptance after a response timeout without duplicate purchases',async kind=>{
  vi.stubEnv('SNAP_API_BASE_URL','https://snap.test');vi.stubEnv('SNAP_SECRET_KEY','test');

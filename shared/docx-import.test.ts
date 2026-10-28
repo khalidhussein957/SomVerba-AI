@@ -1,11 +1,22 @@
 // @vitest-environment node
 import {Document,HeadingLevel,Packer,Paragraph} from "docx";
 import {afterEach,describe,expect,test,vi} from "vitest";
-import {importGoogleDoc} from "./docx-import";
+import {convertDocxBuffer,importGoogleDoc} from "./docx-import";
+import mammoth from 'mammoth';
 const DOC_URL =
   "https://docs.google.com/document/d/1AbCdEfGhIjKlMnOpQrStUvWxYz_-012345/edit?usp=sharing";
 
 afterEach(() => vi.unstubAllGlobals());
+
+test('DOCX conversion supplies the exact Buffer view to the Worker ArrayBuffer parser',async()=>{
+ const bytes=await Packer.toBuffer(new Document({sections:[{children:[new Paragraph('Worker input')]}]}));
+ const backing=Buffer.concat([Buffer.from('prefix'),bytes,Buffer.from('suffix')]),view=backing.subarray(6,6+bytes.length);
+ const convert=vi.spyOn(mammoth,'convertToHtml').mockImplementationOnce(async input=>{
+  const options=input as {buffer:Buffer;arrayBuffer:ArrayBuffer};expect(options.buffer).toBe(view);
+  expect(new Uint8Array(options.arrayBuffer)).toEqual(new Uint8Array(bytes));return {value:'<p>Worker input</p>',messages:[]};
+ });
+ try{expect((await convertDocxBuffer(view)).json).toContain('Worker input');}finally{convert.mockRestore();}
+});
 
 describe("importDocx.fromGoogleDocs", () => {
   test("imports a public doc into a new document", async () => {

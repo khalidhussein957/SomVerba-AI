@@ -1,3 +1,4 @@
+import {serverEnvironment} from '../../../../shared/server-environment';
 import {createHash,randomBytes} from 'node:crypto';
 import type {Pool} from 'pg';
 import {z} from 'zod';
@@ -5,7 +6,7 @@ import {ApiError,transaction} from './db';
 const secret=z.string().regex(/^[a-f0-9]{64}$/);
 const extensionId=z.string().regex(/^[a-p]{32}$/).nullable().default(null);
 const digest=(value:string)=>createHash('sha256').update(value).digest('hex');
-export function allowedExtensionIds(){return (process.env.NEXT_PUBLIC_EXTENSION_IDS??'').split(',').map(s=>s.trim()).filter(Boolean);}
+export function allowedExtensionIds(){return (serverEnvironment().NEXT_PUBLIC_EXTENSION_IDS??'').split(',').map(s=>s.trim()).filter(Boolean);}
 export function extensionService(db:Pool) {
   return {
     async mint(userId:string,raw:unknown) {

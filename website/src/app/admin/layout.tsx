@@ -3,10 +3,10 @@ import { AdminGate } from "@/components/nav/admin-gate";
 import { AppShell } from "@/components/nav/app-shell";
 import {headers} from 'next/headers';
 import {redirect} from 'next/navigation';
-import {postgresAuth} from '@/server/postgres/auth';
+import {serverSession} from '@/server/postgres/server-session';
 
 export default async function AdminLayout({ children }: { children: ReactNode }) {
-  const session=await postgresAuth().api.getSession({headers:await headers()});
+  const session=await serverSession(await headers());
   if(!session?.user.emailVerified)redirect('/auth/sign-in');
   return (
     <AppShell section="admin">

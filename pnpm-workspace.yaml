@@ -1,0 +1,30 @@
+packages:
+  - website
+  - som-verba-ai
+  - shared
+  - apps/*
+  - packages/*
+
+# Keep the extension's React 18 isolated from the website's React 19.
+nodeLinker: isolated
+hoistPattern:
+  - '*'
+  - '!@types/react'
+  - '!@types/react-dom'
+allowBuilds:
+  '@parcel/watcher': true
+  '@swc/core': true
+  esbuild: true
+  lmdb: true
+  msgpackr-extract: true
+  sharp: true
+  workerd: true
+  unrs-resolver: true
+  '@google/genai': false
+  core-js: false
+  protobufjs: false
+  rclone.js: false
+minimumReleaseAgeExclude:
+  - '@cloudflare/workers-types@5.20261028.1'
+  - miniflare@5.20261023.1-beta
+  - wrangler@4.154.0

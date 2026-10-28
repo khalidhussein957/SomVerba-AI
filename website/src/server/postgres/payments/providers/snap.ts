@@ -1,3 +1,4 @@
+import {serverEnvironment} from '../../../../../../shared/server-environment';
 import type { BillingEvent, SubscriptionStatus } from "../events";
 import {
   type PaymentProvider,
@@ -40,7 +41,7 @@ import {
 type SnapCheckoutSession = { id: string; url: string; expires_at: number };
 
 function requireEnv(name: string): string {
-  const value = process.env[name];
+  const value = serverEnvironment()[name];
   if (value === undefined || value.length === 0) {
     throw new Error(
       `Missing environment variable ${name}. Set it in the application server environment.`,
@@ -299,7 +300,7 @@ export const snap: PaymentProvider = {
   async verifyWebhook(rawBody, headers) {
     const signature = headers.get("x-snap-signature");
     if (signature === null) throw new WebhookError(400, "Missing signature");
-    const secret = process.env.SNAP_WEBHOOK_SECRET;
+    const secret = serverEnvironment().SNAP_WEBHOOK_SECRET;
     if (secret === undefined || secret.length === 0) {
       console.error("SNAP_WEBHOOK_SECRET not set");
       throw new WebhookError(500, "Server misconfigured");

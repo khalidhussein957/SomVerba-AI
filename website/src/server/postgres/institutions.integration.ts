@@ -1,3 +1,4 @@
+import {dropTestDatabase} from "./test-database";
 import {afterAll,beforeAll,expect,test} from 'vitest';
 import {Pool} from 'pg';
 import {getMigrations} from 'better-auth/db/migration';
@@ -20,7 +21,7 @@ beforeAll(async()=>{
   await (await getMigrations(auth.options)).runMigrations();await migrateSchema(db);
   for(const user of ['admin','faculty','other-faculty','supervisor','student','outsider'])await db.query('INSERT INTO sv_auth_user(id,name,email,"emailVerified","createdAt","updatedAt") VALUES($1,$1,$2,true,now(),now())',[user,`${user}@school.example`]);
 });
-afterAll(async()=>{await db.end();await admin.query(`DROP DATABASE IF EXISTS "${database}" WITH (FORCE)`);await admin.end();});
+afterAll(async()=>{await db.end();await dropTestDatabase(admin,database);await admin.end();});
 
 async function organization(){return await run('admin','organizations.createOrganization',{name:'School'}) as string;}
 async function member(org:string,user:string,role:string){

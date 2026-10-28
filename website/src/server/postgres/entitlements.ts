@@ -1,3 +1,4 @@
+import {serverEnvironment} from '../../../../shared/server-environment';
 import type {Pool,PoolClient} from 'pg';
 import {z} from 'zod';
 import {SEED_PLANS} from '../../../../shared/plans';
@@ -7,7 +8,7 @@ export const planSchema=z.object({key:z.string().min(1).max(80),displayName:z.st
 export type Plan=z.infer<typeof planSchema>;
 export type BillingAccount={id:string;user_id:string|null;workspace_id:string|null;plan_key:string;customer_id:string|null;subscription_id:string|null;status:string|null;interval:'month'|'year'|null;current_period_end:Date|null;cancel_at_period_end:boolean;credits:number;latest_invoice_url:string|null;last_event_at:Date|null};
 export const monthKey=()=>new Date().toISOString().slice(0,7);
-export const effectivePlanKey=(account:BillingAccount)=>account.status==='active'||account.status==='trialing'||(!account.status&&!account.subscription_id)?account.plan_key:'free';
+export const effectivePlanKey=(account:BillingAccount)=>account.status==='active'||account.status==='trialing'||(account.status==='prepaid'&&!!account.current_period_end&&account.current_period_end.getTime()>Date.now())||(!account.status&&!account.subscription_id)?account.plan_key:'free';
 export async function seedPlans(db:Pool|PoolClient) {
   for(const plan of SEED_PLANS)await db.query('INSERT INTO sv_plans(key,config) VALUES($1,$2) ON CONFLICT DO NOTHING',[plan.key,plan]);
   for(const [key,credits,cents] of [['credits_100',100,200],['credits_500',500,800],['credits_1000',1000,1500]])await db.query('INSERT INTO sv_credit_packs(key,credits,price_cents) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',[key,credits,cents]);
@@ -27,7 +28,7 @@ export async function loadPlan(db:Pool|PoolClient,account:BillingAccount):Promis
   return planSchema.parse(row.config);
 }
 export async function adminAccess(db:Pool|PoolClient,userId:string) {
-  const emails=(process.env.NEON_ADMIN_EMAILS??'').split(',').map(value=>value.trim().toLowerCase()).filter(Boolean);
+  const emails=(serverEnvironment().NEON_ADMIN_EMAILS??'').split(',').map(value=>value.trim().toLowerCase()).filter(Boolean);
   const row=(await db.query('SELECT email,"emailVerified" FROM sv_auth_user WHERE id=$1',[userId])).rows[0];
   if(!row?.emailVerified)return false;
   return emails.includes(row.email.toLowerCase()) || !!(await db.query('SELECT 1 FROM sv_user_admins WHERE user_id=$1',[userId])).rowCount;

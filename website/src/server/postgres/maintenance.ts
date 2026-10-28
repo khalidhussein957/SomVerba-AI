@@ -1,10 +1,11 @@
+import {serverEnvironment} from '../../../../shared/server-environment';
 import {createHash,timingSafeEqual} from 'node:crypto';
 import type {Pool} from 'pg';
 import {z} from 'zod';
 import {ApiError,transaction} from './db';
 import {expirePending} from './ai';
 
-export function authorizeMaintenance(header:string|null,secret=process.env.NEON_MAINTENANCE_SECRET){
+export function authorizeMaintenance(header:string|null,secret=serverEnvironment().NEON_MAINTENANCE_SECRET){
  if(!secret||secret.length<32)throw new ApiError(503,'Maintenance is not configured');
  const supplied=header?.startsWith('Bearer ')?header.slice(7):'';
  const digest=(value:string)=>createHash('sha256').update(value).digest();

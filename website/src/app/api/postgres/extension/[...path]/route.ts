@@ -1,3 +1,5 @@
+import {trackRequestWork} from '@/server/postgres/request-context';
+import {serverEnvironment} from '../../../../../../../shared/server-environment';
 import {extensionBody} from "@/server/postgres/extension-http";
 import {aiService} from '@/server/postgres/ai';
 import {z} from 'zod';
@@ -19,8 +21,8 @@ async function handle(request:Request,context:{params:Promise<{path:string[]}>})
       return {userId:user.id,input:{requestId:input.requestId,text:input.text,feature:path==='chat/stream'?'chat':input.intent,hint:input.hint,conversationId:input.conversationId}};
     });
     if(!prepared.ok){for(const [key,value] of Object.entries(cors))prepared.headers.set(key,value);return prepared;}
-    const {userId,input}=await prepared.json();const encoder=new TextEncoder();let disconnected=false;
-    return new Response(new ReadableStream({async start(controller){const send=(event:Record<string,unknown>)=>{if(!disconnected)controller.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`));};try{await aiService(database()).stream(userId,input,send);}catch(error){send({error:error instanceof ApiError?error.message:'AI request failed'});}finally{if(!disconnected)controller.close();}},cancel(){disconnected=true;}}),{headers:{...cors,'Content-Type':'text/event-stream','X-Accel-Buffering':'no'}});
+    const {userId,input}=await prepared.json() as {userId:string;input:unknown};const encoder=new TextEncoder();let disconnected=false;
+    return new Response(new ReadableStream({async start(controller){const send=(event:Record<string,unknown>)=>{if(!disconnected)controller.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`));};try{await trackRequestWork(aiService(database()).stream(userId,input,send));}catch(error){send({error:error instanceof ApiError?error.message:'AI request failed'});}finally{if(!disconnected)controller.close();}},cancel(){disconnected=true;}}),{headers:{...cors,'Content-Type':'text/event-stream','X-Accel-Buffering':'no'}});
   }
   const result=await response(async()=>{
     const service=extensionService(database());
@@ -28,7 +30,7 @@ async function handle(request:Request,context:{params:Promise<{path:string[]}>})
       if(request.method!=='POST')throw new ApiError(405,'POST required');
       const session=await postgresAuth().api.getSession({headers:request.headers});
       if(!session?.user.emailVerified)throw new ApiError(401,'Verified account required');
-      const body=await jsonBody(request,process.env.NEON_AUTH_URL!);
+      const body=await jsonBody(request,serverEnvironment().NEON_AUTH_URL!);
       return path==='mint'?service.mint(session.user.id,body):service.revokeAll(session.user.id);
     }
     if(path==='exchange' && request.method==='POST')return service.exchange(await extensionBody(request));

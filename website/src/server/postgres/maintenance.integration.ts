@@ -1,3 +1,4 @@
+import {dropTestDatabase} from "./test-database";
 import {beforeAll,afterAll,expect,test} from 'vitest';
 import {Pool} from 'pg';
 import {getMigrations} from 'better-auth/db/migration';
@@ -14,7 +15,7 @@ if(!['localhost','127.0.0.1'].includes(url.hostname)||url.port!=='55432'||url.pa
 const admin=new Pool({connectionString:url.toString()}),name=`sv_maintenance_test_${crypto.randomUUID().replaceAll('-','')}`;url.pathname=`/${name}`;const db=new Pool({connectionString:url.toString()});
 const auth=createPostgresAuth(db,{url:'http://localhost:3200',secret:'test-secret-at-least-thirty-two-characters',sendOtp:async()=>{}});
 beforeAll(async()=>{await admin.query(`CREATE DATABASE "${name}"`);await(await getMigrations(auth.options)).runMigrations();await migrateSchema(db);for(const user of ['owner','other'])await db.query('INSERT INTO sv_auth_user(id,name,email,"emailVerified","createdAt","updatedAt") VALUES($1,$1,$2,true,now(),now())',[user,`${user}@test.example`]);});
-afterAll(async()=>{await db.end();await admin.query(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`);await admin.end();});
+afterAll(async()=>{await db.end();await dropTestDatabase(admin,name);await admin.end();});
 test('maintenance requires a configured long bearer secret and compares exact credentials',()=>{
  const secret='maintenance-secret-longer-than-thirty-two-characters';expect(()=>authorizeMaintenance(null,secret)).toThrow();expect(()=>authorizeMaintenance(`Bearer ${secret}wrong`,secret)).toThrow();expect(()=>authorizeMaintenance(`Basic ${secret}`,secret)).toThrow();expect(()=>authorizeMaintenance(`Bearer ${secret}`,'')).toThrow();expect(()=>authorizeMaintenance(`Bearer ${secret}`,secret)).not.toThrow();
 });

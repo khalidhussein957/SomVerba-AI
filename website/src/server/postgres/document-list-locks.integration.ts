@@ -1,3 +1,4 @@
+import {dropTestDatabase} from "./test-database";
 import {afterAll,beforeAll,expect,test} from 'vitest';
 import {Pool,type PoolClient} from 'pg';
 import {getMigrations} from 'better-auth/db/migration';
@@ -20,7 +21,7 @@ beforeAll(async()=>{
  const auth=createPostgresAuth(db,{url:'http://localhost:3200',secret:'test-secret-at-least-thirty-two-characters',sendOtp:async()=>{}});
  await (await getMigrations(auth.options)).runMigrations();await migrateSchema(db);await seedPlans(db);
 });
-afterAll(async()=>{await db.end();await admin.query(`DROP DATABASE IF EXISTS "${name}"`);await admin.end();});
+afterAll(async()=>{await db.end();await dropTestDatabase(admin,name);await admin.end();});
 async function fixture(){
  const user=crypto.randomUUID();
  await db.query('INSERT INTO sv_auth_user(id,name,email,"emailVerified","createdAt","updatedAt") VALUES($1,$1,$2,true,now(),now())',[user,`${user}@test.example`]);

@@ -12,6 +12,7 @@ vi.mock('./postgres/client',()=>({request:vi.fn()}));
 vi.mock('./postgres/session',()=>({usePostgresSession:()=>({data:{user:{id:'student'}}})}));
 vi.mock('../components/dashboard/usage-card',()=>({UsageCard:()=>null}));
 vi.mock('../components/dashboard/credits-card',()=>({CreditsCard:()=>null}));
+vi.mock('../components/dashboard/wallet-billing',()=>({WalletBilling:()=>null}));
 vi.mock('@tanstack/react-query',()=>({
  useQuery:({queryKey}:{queryKey:string[]})=>({data:queryKey[0]==='public-plans'?(plansPending?undefined:plans):queryKey.at(-1)==='status'?{planKey:'free',planName:'Free',status:null}:[],error:null}),
  useQueryClient:()=>({invalidateQueries:async()=>{}}),

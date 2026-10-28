@@ -17,7 +17,10 @@ export async function convertDocxBuffer(
   ) {
     throw new Error("File isn't a valid .docx (missing ZIP signature).");
   }
-  const conversion = await mammoth.convertToHtml({ buffer });
+  // Node Mammoth reads buffer; its Worker/browser build reads arrayBuffer.
+  // Copy the exact view so pooled Buffer backing bytes never enter the ZIP.
+  const input = { buffer, arrayBuffer: new Uint8Array(buffer).buffer };
+  const conversion = await mammoth.convertToHtml(input);
   const html = conversion.value;
   const mammothWarnings = conversion.messages
     .filter((m) => m.type === "warning")

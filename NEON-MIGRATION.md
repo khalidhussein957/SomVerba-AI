@@ -18,28 +18,28 @@ Queries and mutations use TanStack React Query over authenticated Next.js API ro
 
 ## Local setup
 
-Install dependencies in the repository root and `website`; the extension uses its existing pnpm workflow. Copy `website/.env.example` to `website/.env.local`, then set the PostgreSQL connection, auth origin/secret, email delivery, and provider credentials needed for enabled integrations. Never commit credentials.
+Use Node.js 24 and pnpm 11.16.0. Install all workspace dependencies once with `pnpm install --frozen-lockfile` in the repository root. If `website/.env.local` does not already exist, copy `website/.env.example` there, then set the PostgreSQL connection, auth origin/secret, email delivery, and provider credentials needed for enabled integrations. Never commit credentials.
 
 From `website`:
 
 ```sh
-bun run db:migrate
-bun run db:migrate --apply
-bun run dev
+pnpm run db:migrate
+pnpm run db:migrate --apply
+pnpm run dev
 ```
 
 The first command prints the target without applying migrations. The second creates Better Auth tables and runs the ordered SQL migrations. Application schema changes use a checksum ledger and a transaction/advisory lock; modifying an already-applied migration fails rather than silently changing deployed state.
 
-No secondary backend deployment or migration feature flag is needed. Compatibility routes `/postgres`, `/postgres/teams`, and `/dashboard/postgres-documents` remain available on the same PostgreSQL backend.
+Embedded Next.js API routes remain available for local development. Cloudflare production uses a separate Hono API Worker and Hyperdrive; follow [CLOUDFLARE.md](CLOUDFLARE.md) for deployment configuration. No migration feature flag is needed. Compatibility routes `/postgres`, `/postgres/teams`, and `/dashboard/postgres-documents` remain available on the same PostgreSQL backend.
 
 ## Tests
 
 From the repository root:
 
 ```sh
-bun run test
-bun run test:postgres
-bun run e2e:postgres
+pnpm run test
+pnpm run test:postgres
+pnpm run e2e:postgres
 ```
 
 Integration and browser setup use only disposable `127.0.0.1:55432/somverba_test`; integration suites create/drop their own databases. They refuse a remote production database. Browser tests run the production build on port 3200, leaving the developer server on port 3000 untouched. Chromium, Firefox, WebKit, Pixel emulation and iPhone emulation are configured. Emulation is not physical-device certification.
@@ -73,7 +73,7 @@ Production has NOT been deployed or certified. The user has not yet created a Ne
 2. Configure `AUTH_RESEND_KEY` and `NEON_EMAIL_FROM`; verify actual signup, verification and password-reset delivery. Configure and test Google/GitHub OAuth callbacks under `/api/postgres/auth/callback/<provider>`.
 3. Set AI provider keys for the configured plan models. Verify live generation and failure/refund behavior. Configure payment provider credentials, plan/seat/credit price IDs and the signed webhook; exercise checkout, renewal, cancellation and duplicate delivery in the provider sandbox before enabling real purchases.
 4. Set `NEON_ADMIN_EMAILS` to explicitly authorized verified administrator emails. Configure `NEXT_PUBLIC_EXTENSION_IDS` and the extension website/API origin. Test an installed extension's connect, rewrite, sign-out and token revocation.
-5. Run `bun run db:audit-migration` for static configuration checks. This command never prints credentials and does not certify live integrations.
+5. Run `pnpm run db:audit-migration` for static configuration checks. This command never prints credentials and does not certify live integrations.
 6. Back up the target database, apply migrations once, run the complete regression suite against a separate staging database, and verify real-browser authentication, collaboration, exports, invitations and billing in staging.
 7. Deploy the tested application revision with its matching migrations. Monitor server errors, database connection limits and external provider failures. Rehearse restoring a database backup to a separate Neon branch before launch.
 

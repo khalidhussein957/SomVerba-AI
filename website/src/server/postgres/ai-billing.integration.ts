@@ -1,3 +1,4 @@
+import {dropTestDatabase} from "./test-database";
 import {afterAll,beforeAll,expect,test,vi} from 'vitest';
 import {Pool} from 'pg';
 import {getMigrations} from 'better-auth/db/migration';
@@ -19,7 +20,7 @@ const db=new Pool({connectionString:url.toString()});
 const auth=createPostgresAuth(db,{url:'http://localhost:3200',secret:'test-secret-at-least-thirty-two-characters',sendOtp:async()=>{}});
 const result={text:'A useful answer',model:'gpt-4o-mini',provider:'openai' as const,inputTokens:20,outputTokens:10,attempts:[]};
 beforeAll(async()=>{await admin.query(`CREATE DATABASE "${name}"`);await (await getMigrations(auth.options)).runMigrations();await migrateSchema(db);for(const id of ['owner','outsider','failed','credit'])await db.query('INSERT INTO sv_auth_user(id,name,email,"emailVerified","createdAt","updatedAt") VALUES($1,$1,$2,true,now(),now())',[id,`${id}@test.example`]);});
-afterAll(async()=>{vi.unstubAllEnvs();await db.end();await admin.query(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`);await admin.end();});
+afterAll(async()=>{vi.unstubAllEnvs();await db.end();await dropTestDatabase(admin,name);await admin.end();});
 test('chat retries save one pair, charge once and reject reused identities or foreign conversations',async()=>{
  const generate=vi.fn(async()=>result),ai=aiService(db,generate),conversation=await ai.createConversation('owner',{requestId:crypto.randomUUID()});
  const input={requestId:crypto.randomUUID(),conversationId:conversation.id,feature:'chat',text:'Hello'};

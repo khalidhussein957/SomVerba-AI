@@ -1,31 +1,44 @@
-import type {Page} from '@playwright/test';
-export type RecordedPageError={message:string;stack?:string;reload?:{start:number;end?:number;origin:string}};
-export type SuccessfulRequest={url:string;started:number};
-// WebKit can report an aborted old-document cursor poll as a page error during
-// reload. Require both the explicit reload window and a successful fresh poll.
+import type {Page,Request} from '@playwright/test';
+type PollRequest={url:string;method:string;body?:string|null};
+export type RecordedPageError={message:string;stack?:string;reload?:{start:number;end?:number;origin:string;committed?:boolean;inFlight?:PollRequest[]}};
+export type SuccessfulRequest={url:string;started:number;method?:string;body?:string|null;status?:number};
+// WebKit can report an aborted old-document poll as a page error during reload.
+// Steps additionally require a matching old-document GET before reload commits.
 export function isReloadedCursorCancellation(error:RecordedPageError,browser:string,successes:SuccessfulRequest[]){
  if(browser!=='webkit'||!error.reload?.end)return false;
  const match=/Fetch API cannot load (https?:\/\/\S+) due to access control checks\./.exec(error.stack??error.message);
  if(!match)return false;
  let url:URL;try{url=new URL(match[1]);}catch{return false;}
- if(url.origin!==error.reload.origin||url.search||!/^\/api\/postgres\/(documents|projects)\/[^/]+\/cursors$/.test(url.pathname))return false;
- return successes.some(request=>request.url===url.href&&request.started>error.reload!.end!);
+ if(url.origin!==error.reload.origin)return false;
+ const cursor=!url.search&&/^\/api\/postgres\/(documents|projects)\/[^/]+\/cursors$/.test(url.pathname);
+ const steps=/^\?version=\d+$/.test(url.search)&&/^\/api\/postgres\/(documents|projects)\/[^/]+\/steps$/.test(url.pathname);
+ const readRpc=!url.search&&/^\/api\/postgres\/editor\/(documents\.get|versions\.list|workspaces\.listMembers|claims\.listForDocument|users\.myUsage)$/.test(url.pathname);
+ if(readRpc)return error.reload.inFlight?.some(old=>old.url===url.href&&old.method==='POST'&&typeof old.body==='string'&&successes.some(fresh=>fresh.url===old.url&&fresh.method==='POST'&&fresh.body===old.body&&fresh.status===200&&fresh.started>error.reload!.end!))??false;
+ if(!cursor&&(!steps||!error.reload.inFlight?.some(request=>request.url===url.href&&request.method==='GET')))return false;
+ return successes.some(request=>request.url===url.href&&request.started>error.reload!.end!&&(!steps||request.method==='GET'));
 }
 export function isSuccessfulDocumentPoll(input:{url:string;status:number;method:string;documentId:unknown},expectedId:string){
  return input.status>=200&&input.status<300&&input.method==='POST'&&new URL(input.url).pathname==='/api/postgres/editor/documents.get'&&input.documentId===expectedId;
 }
 export function recordPageErrors(page:Page,browser:string){
  const errors:RecordedPageError[]=[],successes:SuccessfulRequest[]=[];
- const started=new WeakMap<object,number>();let reload:RecordedPageError['reload'];
- page.on('request',request=>started.set(request,Date.now()));
- page.on('response',response=>{if(response.ok())successes.push({url:response.url(),started:started.get(response.request())??0});});
+ const started=new WeakMap<object,number>(),inFlight=new Map<Request,PollRequest>();let reload:RecordedPageError['reload'];
+ page.on('request',request=>{
+  started.set(request,Date.now());const entry={url:request.url(),method:request.method(),body:request.postData()};inFlight.set(request,entry);
+  // A poll may start between asking Playwright to reload and navigation commit.
+  if(reload&&!reload.committed)reload.inFlight?.push(entry);
+ });
+ page.on('framenavigated',frame=>{if(reload&&frame===page.mainFrame())reload.committed=true;});
+ page.on('requestfinished',request=>inFlight.delete(request));
+ page.on('requestfailed',request=>inFlight.delete(request));
+ page.on('response',response=>{if(response.ok())successes.push({url:response.url(),started:started.get(response.request())??0,method:response.request().method(),body:response.request().postData(),status:response.status()});});
  page.on('pageerror',error=>errors.push({message:error.message,stack:error.stack,...(reload?{reload}: {})}));
  return {unexpected:()=>errors.filter(error=>!isReloadedCursorCancellation(error,browser,successes)).map(error=>error.message),
   reload:async()=>{
    const documentId=/^\/dashboard\/documents\/([^/]+)$/.exec(new URL(page.url()).pathname)?.[1];
    if(documentId){
     // Reload just after this document's metadata poll finishes, rather than
-    // aborting that RPC mid-flight. Keep the error classifier cursor-only.
+    // aborting that RPC mid-flight. Only verified read polls can be classified.
     const poll=await page.waitForResponse(response=>{
      if(new URL(response.url()).pathname!=='/api/postgres/editor/documents.get')return false;
      const request=response.request();
@@ -33,5 +46,5 @@ export function recordPageErrors(page:Page,browser:string){
     });
     await poll.finished();
    }
-   const window={start:Date.now(),origin:new URL(page.url()).origin,end:undefined as number|undefined};reload=window;try{await page.reload();}finally{window.end=Date.now();reload=undefined;}}};
+   const window={start:Date.now(),origin:new URL(page.url()).origin,end:undefined as number|undefined,inFlight:[...inFlight.values()]};reload=window;try{await page.reload();}finally{window.end=Date.now();reload=undefined;}}};
 }

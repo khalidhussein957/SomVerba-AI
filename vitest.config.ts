@@ -9,6 +9,8 @@ export default defineConfig({
     },
   },
   test: {
+    // Bound memory use when jsdom and provider SDK suites run together.
+    maxWorkers: 2,
     // Transform the website dependency so resolve.dedupe shares the renderer's React.
     server: { deps: { inline: ["react-hook-form"] } },
     environment: "edge-runtime",

@@ -42,7 +42,8 @@ export function DocumentDiscussions({id,userId,editor,editable}:{id:string;userI
       }
       if(input.kind==="reply")setReplies(previous=>previous[input.threadId]===input.body?{...previous,[input.threadId]:""}:previous);
       if(input.kind==="delete" && selected===input.threadId)setSelected("");
-      void cache.invalidateQueries({queryKey:key});
+      // Keep revision-dependent controls pending until both thread queries refresh.
+      return cache.invalidateQueries({queryKey:key});
     },onError:(error,input)=>{
       // A transport/server failure may have committed. Keep its exact payload.
       const rejected=error instanceof HttpError && error.status>=400 && error.status<500 && error.status!==408;

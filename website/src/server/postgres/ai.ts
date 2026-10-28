@@ -59,7 +59,7 @@ export function aiService(db:Pool,generate=generateTextWithFallback,streamer=str
       if((await tx.query(`SELECT count(*)::int AS n FROM sv_ai_requests WHERE user_id=$1 AND created_at>now()-interval '1 minute'`,[userId])).rows[0].n>=20)throw new ApiError(429,'Too many AI requests; try again in a minute');
       let account=await billingAccount(tx,userId,undefined,false,true);
       // Team billing is selected only when a configured team account is entitled.
-      if(workspaceId){const team=(await tx.query<BillingAccount>(`SELECT * FROM sv_billing_accounts WHERE workspace_id=$1 AND plan_key='team' AND (status IN ('active','trialing') OR (status IS NULL AND subscription_id IS NULL)) FOR UPDATE`,[workspaceId])).rows[0];if(team)account=team;}
+      if(workspaceId){const team=(await tx.query<BillingAccount>(`SELECT * FROM sv_billing_accounts WHERE workspace_id=$1 AND plan_key='team' AND (status IN ('active','trialing') OR (status='prepaid' AND current_period_end>now()) OR (status IS NULL AND subscription_id IS NULL)) FOR UPDATE`,[workspaceId])).rows[0];if(team)account=team;}
       const plan=await loadPlan(tx,account);const intent=specific[input.feature]?.intent??input.feature;
       if(!plan.allowedIntents.includes(intent))throw new ApiError(403,`This action is not included in the ${plan.displayName} plan`);
       if(input.text.length>plan.maxInputChars)throw new ApiError(400,`This plan supports up to ${plan.maxInputChars} input characters`);

@@ -1,9 +1,9 @@
 import {openSubscription} from './app-navigation';
-import {test,expect,type Page} from '@playwright/test';
+import {test,expect,type Page} from './postgres-fixtures';
 
 async function login(page:Page){
  const subnet=crypto.randomUUID().slice(0,8).match(/.{4}/g)!.join(':');
- await page.context().setExtraHTTPHeaders({'x-forwarded-for':`2001:db8:${subnet}::1`});
+ await page.context().setExtraHTTPHeaders({'x-forwarded-for':`2001:db8:${subnet}::1`,'cf-connecting-ip':`2001:db8:${subnet}::1`});
  await page.goto('/auth/sign-in');await page.getByLabel('Email address',{exact:true}).fill('postgres-e2e-0@example.test');
  await page.getByLabel('Password',{exact:true}).fill('Postgres-e2e-password-123!');await page.getByRole('button',{name:'Sign in',exact:true}).click();await expect(page).toHaveURL(/\/dashboard/);
 }

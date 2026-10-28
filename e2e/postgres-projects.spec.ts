@@ -1,7 +1,7 @@
 import {recordPageErrors} from './page-errors';
 import {clickAppLink} from './app-navigation';
-import {test,expect,type Page} from '@playwright/test';
-async function login(page:Page){const subnet=crypto.randomUUID().slice(0,8).match(/.{4}/g)!.join(':');await page.context().setExtraHTTPHeaders({'x-forwarded-for':`2001:db8:${subnet}::1`});await page.goto('/postgres');await page.getByLabel('Email',{exact:true}).fill('postgres-e2e-0@example.test');await page.getByLabel('Password',{exact:true}).fill('Postgres-e2e-password-123!');await page.getByRole('button',{name:'Continue',exact:true}).click();await expect(page.getByText('Signed in as Student 0')).toBeVisible();}
+import {test,expect,type Page} from './postgres-fixtures';
+async function login(page:Page){const subnet=crypto.randomUUID().slice(0,8).match(/.{4}/g)!.join(':');await page.context().setExtraHTTPHeaders({'x-forwarded-for':`2001:db8:${subnet}::1`,'cf-connecting-ip':`2001:db8:${subnet}::1`});await page.goto('/postgres');await page.getByLabel('Email',{exact:true}).fill('postgres-e2e-0@example.test');await page.getByLabel('Password',{exact:true}).fill('Postgres-e2e-password-123!');await page.getByRole('button',{name:'Continue',exact:true}).click();await expect(page.getByText('Signed in as Student 0')).toBeVisible();}
 // Activate the native disclosure by keyboard: confirmation collapses the plan
 // above it, so touch coordinates can move during the resulting mobile relayout.
 async function openFirstChapter(page:Page){

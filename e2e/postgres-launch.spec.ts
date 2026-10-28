@@ -1,4 +1,5 @@
-import {expect,test,type Page} from '@playwright/test';
+import {newClientContext} from './postgres-fixtures';
+import {expect,test,type Page} from './postgres-fixtures';
 // Keep automated scrolling deterministic around the sticky marketing header.
 test.use({reducedMotion:'reduce'});
 
@@ -53,7 +54,7 @@ test('contact form validates fields and composes the complete email without clai
 });
 
 test('contact fields cannot submit private data when JavaScript is unavailable',async({browser})=>{
-  const context=await browser.newContext({javaScriptEnabled:false});
+  const context=await newClientContext(browser,{javaScriptEnabled:false});
   try{
     const page=await context.newPage();
     await page.goto('http://localhost:3200/contact');
@@ -92,7 +93,7 @@ test('annual plan survives marketing, sign-in, refresh and an already authentica
   let checkoutRequests=0;
   await page.route('**/api/postgres/billing/checkout',route=>{checkoutRequests++;return route.fulfill({status:503,json:{error:'No payment should be initiated in this test'}});});
   const subnet=crypto.randomUUID().slice(0,8).match(/.{4}/g)!.join(':');
-  await page.context().setExtraHTTPHeaders({'x-forwarded-for':`2001:db8:${subnet}::1`});
+  await page.context().setExtraHTTPHeaders({'x-forwarded-for':`2001:db8:${subnet}::1`,'cf-connecting-ip':`2001:db8:${subnet}::1`});
   await page.goto('/');
   await page.getByRole('button',{name:/^Annual/}).click();
   // Resolving the catalog must not remount the toggle and erase this choice.
@@ -124,7 +125,7 @@ test('annual plan survives marketing, sign-in, refresh and an already authentica
 
 test('billing readiness waits for delayed responses and rejects a late server failure',async({page})=>{
   const subnet=crypto.randomUUID().slice(0,8).match(/.{4}/g)!.join(':');
-  const login=await page.request.post('/api/postgres/auth/sign-in/email',{headers:{origin:'http://localhost:3200','x-forwarded-for':`2001:db8:${subnet}::1`},data:{email:'postgres-e2e-0@example.test',password:'Postgres-e2e-password-123!'}});
+  const login=await page.request.post('/api/postgres/auth/sign-in/email',{headers:{origin:'http://localhost:3200','x-forwarded-for':`2001:db8:${subnet}::1`,'cf-connecting-ip':`2001:db8:${subnet}::1`},data:{email:'postgres-e2e-0@example.test',password:'Postgres-e2e-password-123!'}});
   expect(login.ok()).toBe(true);
   let release!:()=>void;
   const gate=new Promise<void>(resolve=>{release=resolve;});

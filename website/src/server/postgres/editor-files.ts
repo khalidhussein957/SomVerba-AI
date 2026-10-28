@@ -87,7 +87,7 @@ export function editorFiles(db:Pool) {
    try {
     let text:string;
     if(row.content_type==='application/pdf' && row.bytes.toString('ascii',0,5)==='%PDF-')text=(await pdf(row.bytes)).text;
-    else if(row.content_type===docxMime)text=(await mammoth.extractRawText({buffer:row.bytes})).value;
+    else if(row.content_type===docxMime)text=(await mammoth.extractRawText({buffer:row.bytes,arrayBuffer:new Uint8Array(row.bytes).buffer})).value;
     else throw new ApiError(400,'Upload a PDF or DOCX research report');
     if(!text.trim())throw new ApiError(400,'No readable text found. Upload a text-based PDF or DOCX.');
     if(text.length>1_000_000)throw new ApiError(413,'Extracted file exceeds one million characters');

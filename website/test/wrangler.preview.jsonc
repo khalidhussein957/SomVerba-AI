@@ -1,0 +1,11 @@
+{
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  "name": "somverba-web-local-smoke",
+  "main": "../cloudflare-worker.ts",
+  "compatibility_date": "2026-10-28",
+  "compatibility_flags": ["nodejs_compat"],
+  "assets": {"directory": "../.open-next/assets", "binding": "ASSETS"},
+  "services": [{"binding": "API", "service": "somverba-api-local-browser-tests"}],
+  "vars": {"NEON_AUTH_URL": "http://localhost:3200"},
+  "workers_dev": false
+}

@@ -2,6 +2,21 @@ import type { NextConfig } from "next";
 import path from "node:path";
 
 const nextConfig: NextConfig = {
+  transpilePackages: ['@somverba/ui', '@somverba/shared', '@somverba/database'],
+  // Node tracing misses pg's Worker-only socket implementation. OpenNext must
+  // still resolve it when bundling the shared server modules for workerd.
+  outputFileTracingIncludes: {
+    '/*': ['../node_modules/.pnpm/pg-cloudflare@*/node_modules/pg-cloudflare/dist/**/*'],
+  },
+  async rewrites() {
+    const apiOrigin = process.env.SOMVERBA_API_ORIGIN;
+    if (!apiOrigin) return [];
+    const target = new URL(apiOrigin);
+    if (!['http:', 'https:'].includes(target.protocol) || target.username || target.password || target.pathname !== '/' || target.search || target.hash) {
+      throw new Error('SOMVERBA_API_ORIGIN must be an HTTP(S) origin without credentials');
+    }
+    return { beforeFiles: [{ source: '/api/postgres/:path*', destination: `${target.origin}/api/postgres/:path*` }], afterFiles: [], fallback: [] };
+  },
   turbopack: {
     root: path.resolve(__dirname, ".."),
   },

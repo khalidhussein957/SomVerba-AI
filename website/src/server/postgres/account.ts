@@ -51,7 +51,8 @@ export function accountService(db:Pool) {
       const chats=(await db.query(`SELECT c.id,c.title,m.role,m.content,m.created_at FROM sv_conversations c LEFT JOIN sv_chat_messages m ON m.conversation_id=c.id WHERE c.user_id=$1 ORDER BY c.id,m.id`,[userId])).rows;
       const invoices=(await db.query('SELECT i.id,i.amount_cents,i.currency,i.status,i.paid_at FROM sv_invoices i JOIN sv_billing_accounts a ON a.id=i.account_id WHERE a.user_id=$1 ORDER BY i.id',[userId])).rows;
       const aiRequestSummary=(await db.query('SELECT count(*)::int AS "totalRequests",coalesce(sum(input_tokens),0)::text AS "totalInputTokens",coalesce(sum(output_tokens),0)::text AS "totalOutputTokens",coalesce(sum(cost_micro_usd),0)::text AS "totalCostMicroUsd" FROM sv_ai_requests WHERE user_id=$1',[userId])).rows[0];
-      return {exportedAt:new Date().toISOString(),user,writingProfile:await this.writing(userId),documents,projects,sources,files,chats,invoices,aiRequestSummary,truncated:false};
+      const walletOrders=(await db.query('SELECT id,provider,kind,phone,amount_cents,status,transaction_id,created_at,paid_at FROM sv_wallet_orders WHERE user_id=$1 ORDER BY created_at',[userId])).rows;
+      return {walletOrders,exportedAt:new Date().toISOString(),user,writingProfile:await this.writing(userId),documents,projects,sources,files,chats,invoices,aiRequestSummary,truncated:false};
     },
     async remove(userId:string,raw:unknown) {
       const {emailConfirmation}=z.object({emailConfirmation:z.email()}).strict().parse(raw);
@@ -89,6 +90,7 @@ export function accountService(db:Pool) {
         await tx.query('DELETE FROM sv_editor_uploads WHERE user_id=$1 AND workspace_id IS NULL',[userId]);
         await tx.query("DELETE FROM sv_auth_verification WHERE identifier=$1 OR right(identifier,length($1)+1)='-'||$1",[user.email]);
         // Keep an anonymous audit identity for other members' shared records.
+        await tx.query("UPDATE sv_wallet_orders SET phone='' WHERE user_id=$1",[userId]);
         await tx.query(`UPDATE sv_auth_user SET name='Deleted user',email=$2,phone=NULL,image=NULL,"emailVerified"=false,"updatedAt"=now() WHERE id=$1`,[userId,`deleted-${crypto.randomUUID()}@invalid.example`]);
         return {deleted:true};
       });

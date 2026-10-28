@@ -1,3 +1,4 @@
+import {dropTestDatabase} from "./test-database";
 import { migrateSchema } from "./schema";
 import {seedPlans} from './entitlements';
 import { defenceService } from "./defence";
@@ -30,7 +31,7 @@ url.pathname = `/${name}`;
 const db = new Pool({ connectionString: url.toString() });
 const codes = new Map<string, string>();
 const origin = "http://localhost:3200";
-const auth = createPostgresAuth(db, { url: origin, secret: "integration-only-secret-at-least-thirty-two-characters",
+const auth = createPostgresAuth(db, { url: origin, secret: "integration-only-secret-at-least-thirty-two-characters", cloudflare: true,
   sendOtp: async value => { codes.set(`${value.email}:${value.type}`, value.otp); } });
 const service = projectService(db);
 const documents = documentService(db);
@@ -290,7 +291,8 @@ test("pool handles terminated idle connections and reconnects without exposing c
 let requestIp = 0;
 async function authCall(path: string, body?: unknown, cookie = "", ip = `192.0.2.${++requestIp}`) {
   return auth.handler(new Request(`${origin}/api/postgres/auth/${path}`, { method: body ? "POST" : "GET",
-    headers: { origin, "Content-Type": "application/json", cookie, "x-forwarded-for": ip }, body: body ? JSON.stringify(body) : undefined }));
+    // Model the private Worker ingress; arbitrary XFF is not an authenticated client IP.
+    headers: { origin, "Content-Type": "application/json", cookie, "cf-connecting-ip": ip }, body: body ? JSON.stringify(body) : undefined }));
 }
 async function account(prefix: string) {
   const email = `${prefix}-${crypto.randomUUID()}@example.test`;
@@ -311,7 +313,7 @@ beforeAll(async () => {
   await db.query(`INSERT INTO sv_plans(key,config) SELECT 'migration-regression',config || '{"key":"migration-regression","displayName":"Migration regression","maxDocuments":10000}'::jsonb FROM sv_plans WHERE key='free'`);
   for(const user of [owner,editor,viewer,outsider])await db.query("INSERT INTO sv_billing_accounts(id,user_id,plan_key) VALUES($1,$2,'migration-regression')",[`user:${user.id}`,user.id]);
 });
-afterAll(async () => { await db.end(); await admin.query(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`); await admin.end(); });
+afterAll(async () => { await db.end(); await dropTestDatabase(admin,name); await admin.end(); });
 const draft = { baseRevision: 0, context: "Original context", studyType: "empirical" as const,
   pairs: [{ objective: "First objective", question: "First question?" }, { objective: "Second objective", question: "Second question?" }],
   methodology: "Real methodology", chapterTitles: ["One", "Two", "Three", "Four", "Five"] };

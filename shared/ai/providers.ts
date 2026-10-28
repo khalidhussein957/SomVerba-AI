@@ -1,3 +1,4 @@
+import {serverEnvironment} from '../server-environment';
 "use node";
 
 import Anthropic from "@anthropic-ai/sdk";
@@ -77,7 +78,7 @@ export async function generateTextWithFallback(args: {
   planKey: string;
 }): Promise<GenerateResult & { attempts: FallbackAttempt[] }> {
   const primary =
-    args.model ?? process.env.AI_DEFAULT_MODEL ?? HARDCODED_DEFAULT_MODEL;
+    args.model ?? serverEnvironment().AI_DEFAULT_MODEL ?? HARDCODED_DEFAULT_MODEL;
   const attempts: FallbackAttempt[] = [];
   try {
     const res = await generateText({ ...args, model: primary });
@@ -124,7 +125,7 @@ export async function generateText(args: {
   model?: string;
 }): Promise<GenerateResult> {
   const model =
-    args.model ?? process.env.AI_DEFAULT_MODEL ?? HARDCODED_DEFAULT_MODEL;
+    args.model ?? serverEnvironment().AI_DEFAULT_MODEL ?? HARDCODED_DEFAULT_MODEL;
   const messages: ChatMessage[] =
     args.messages ?? [{ role: "user", content: args.prompt ?? "" }];
   const maxTokens = args.maxTokens ?? 1024;
