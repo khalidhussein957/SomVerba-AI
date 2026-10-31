@@ -1,12 +1,17 @@
 "use client";
 
+
+import {stripLocale,localePath,type Locale} from "@/i18n/paths";
+import {useLocale} from "next-intl";
+import {useUiText} from "@/i18n/use-ui-text";
 import { request } from "@/lib/postgres/client";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useAppAuth } from "@/lib/postgres/session";
 
 import { Eye, EyeOff, LoaderCircle } from "lucide-react";
-import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
+import {Link as Link} from "@/i18n/navigation";
+import {useRouter} from "@/i18n/navigation";
+import {useSearchParams} from "next/navigation";
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import {
   Controller,
@@ -98,6 +103,8 @@ function PasswordField({
   showStrength?: boolean;
   autoComplete?: string;
 }) {
+  const ui = useUiText();
+
   const [showPassword, setShowPassword] = useState(false);
   const error = errors[name as keyof FormValues]?.message;
   return (
@@ -115,7 +122,7 @@ function PasswordField({
         <button
           type="button"
           onClick={() => setShowPassword((v) => !v)}
-          aria-label={showPassword ? "Hide password" : "Show password"}
+          aria-label={showPassword ? ui("Hide password") : ui("Show password")}
           className="absolute inset-y-0 end-0 flex items-center px-3 text-muted-foreground hover:text-foreground"
         >
           {showPassword ? (
@@ -131,6 +138,8 @@ function PasswordField({
 }
 
 export function AuthForm({ mode }: AuthFormProps) {
+  const ui = useUiText();
+
   // SSR controls must not accept edits before React Hook Form attaches them.
   const hydrated=useSyncExternalStore(subscribeToHydration,()=>true,()=>false);
   const router = useRouter();
@@ -149,7 +158,8 @@ export function AuthForm({ mode }: AuthFormProps) {
       stashPendingPlan(pendingFromQuery);
     }
   }, [pendingFromQuery,searchParams]);
-  const destination=()=>authDestination(new URLSearchParams(searchParams),peekPendingPlan());
+  const locale=useLocale() as Locale;
+  const destination=()=>stripLocale(authDestination(new URLSearchParams(searchParams),peekPendingPlan()));
   const { signIn } = useAppAuth();
 
   const isSignUp = mode === "sign-up";
@@ -188,7 +198,7 @@ export function AuthForm({ mode }: AuthFormProps) {
       if (isSignUp && "phoneNumber" in values && "phoneCountry" in values) {
         const country = getCountry(values.phoneCountry);
         if (!country) {
-          toast.error("Select a valid country.");
+          toast.error(ui("Select a valid country."));
           setIsLoading(false);
           return;
         }
@@ -220,9 +230,9 @@ export function AuthForm({ mode }: AuthFormProps) {
       }
 
       if (isSignUp) {
-        toast.success("Welcome to SomVerba!");
+        toast.success(ui("Welcome to SomVerba!"));
       } else {
-        toast.success("Signed in.");
+        toast.success(ui("Signed in."));
       }
 
       // If the user is an admin, land them on /admin instead of the
@@ -260,16 +270,16 @@ export function AuthForm({ mode }: AuthFormProps) {
         friendly = `Could not sign in: ${raw}`;
       }
       console.error("auth error:", err);
-      toast.error(friendly);
+      toast.error(ui(friendly));
     } finally {
       setIsLoading(false);
     }
-  }, toastFirstError);
+  }, errors=>toastFirstError(errors,ui));
 
   const onSocialLogin = async (provider: "google" | "github") => {
     setOauthLoading(provider);
     try {
-      await signIn(provider, { redirectTo:destination() });
+      await signIn(provider, { redirectTo:localePath(destination(),locale) });
     } catch {
       toast.error(`Could not start ${provider} sign-in.`);
       setOauthLoading(null);
@@ -291,8 +301,7 @@ export function AuthForm({ mode }: AuthFormProps) {
           ) : (
             <GoogleIcon />
           )}
-          Google
-        </Button>
+          {ui("Google")}</Button>
         <Button
           type="button"
           variant="outline"
@@ -305,19 +314,17 @@ export function AuthForm({ mode }: AuthFormProps) {
           ) : (
             <GitHubIcon />
           )}
-          GitHub
-        </Button>
+          {ui("GitHub")}</Button>
       </div>
 
       <div className="flex items-center gap-3 text-xs text-muted-foreground">
-        <Separator className="flex-1" /> or continue with email
-        <Separator className="flex-1" />
+        <Separator className="flex-1" />{ui(" or continue with email")}<Separator className="flex-1" />
       </div>
 
       <form className="space-y-4" onSubmit={onSubmit} noValidate>
         {isSignUp && (
           <Field
-            label="Full name"
+            label={ui("Full name")}
             name="name"
             autoComplete="name"
             register={form.register as UseFormRegister<FormValues>}
@@ -325,7 +332,7 @@ export function AuthForm({ mode }: AuthFormProps) {
           />
         )}
         <Field
-          label="Email address"
+          label={ui("Email address")}
           name="email"
           type="email"
           autoComplete="email"
@@ -348,7 +355,7 @@ export function AuthForm({ mode }: AuthFormProps) {
                     errors.phoneCountry?.message;
                   return (
                     <AuthField
-                      label="Phone number"
+                      label={ui("Phone number")}
                       error={err ? String(err) : undefined}
                     >
                       <PhoneInput
@@ -368,7 +375,7 @@ export function AuthForm({ mode }: AuthFormProps) {
         )}
 
         <PasswordField
-          label="Password"
+          label={ui("Password")}
           name="password"
           autoComplete={isSignUp ? "new-password" : "current-password"}
           register={form.register as UseFormRegister<FormValues>}
@@ -382,18 +389,17 @@ export function AuthForm({ mode }: AuthFormProps) {
               href={authAlternateUrl('/auth/forgot-password',new URLSearchParams(searchParams))}
               className="text-xs font-semibold text-primary hover:underline"
             >
-              Forgot password?
-            </Link>
+              {ui("Forgot password?")}</Link>
           </div>
         )}
         <Button type="submit" className="w-full" disabled={isLoading}>
           {isLoading && <LoaderCircle className="size-4 animate-spin" />}
-          {isSignUp ? "Create account" : "Sign in"}
+          {isSignUp ? ui("Create account") : ui("Sign in")}
         </Button>
       </form>
 
       <p className="text-center text-xs leading-5 text-muted-foreground">
-        By continuing, you agree to our <Link href="/terms" className="underline underline-offset-4 focus-visible:outline-2">Terms of Service</Link> and <Link href="/privacy" className="underline underline-offset-4 focus-visible:outline-2">Privacy Policy</Link>.
+        {ui("By continuing, you agree to our ")}<Link href="/terms" className="underline underline-offset-4 focus-visible:outline-2">{ui("Terms of Service")}</Link>{ui(" and ")}<Link href="/privacy" className="underline underline-offset-4 focus-visible:outline-2">{ui("Privacy Policy")}</Link>.
       </p>
     </fieldset>
   );

@@ -68,9 +68,10 @@ export function documentService(db: Pool) {
           after = z.object({ time: z.iso.datetime({precision:6}), id: z.uuid() }).strict().parse(JSON.parse(cursor));
         } catch { throw new ApiError(400,"Invalid document cursor"); }
       }
-      const rows = (await db.query<PostgresDocument & { cursor_time: string }>(`SELECT d.id,d.title,d.revision,d.archived,m.role,
+      const rows = (await db.query<PostgresDocument & { cursor_time: string }>(`SELECT d.id,d.title,d.revision,(d.archived OR coalesce(p.archived,false)) AS archived,m.role,
         to_char(d.updated_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_time FROM sv_documents d
-        JOIN sv_effective_memberships m ON m.workspace_id=d.workspace_id WHERE m.user_id=$1
+        LEFT JOIN sv_projects p ON p.id=d.project_id
+        JOIN sv_effective_memberships m ON m.workspace_id=coalesce(d.workspace_id,p.workspace_id) WHERE m.user_id=$1
         AND ($2::timestamptz IS NULL OR d.updated_at < $2 OR (d.updated_at = $2 AND d.id > $3::text))
         ORDER BY d.updated_at DESC,d.id LIMIT 101`, [userId,after?.time ?? null,after?.id ?? null])).rows;
       const items = rows.slice(0,100);

@@ -1,9 +1,11 @@
 "use client";
 
+
+import {useUiText} from "@/i18n/use-ui-text";
 import { ExtensionInstallLink } from '@/components/extension-install-link';
 import { ArrowRight, MousePointer2, Sparkles, Wand2, Zap } from "lucide-react";
 import Image from "next/image";
-import Link from "next/link";
+import {Link as Link} from "@/i18n/navigation";
 import { SectionTitle } from "@/components/landing/section-title";
 import { AnimatedContainer } from "@/components/ui/animated-container";
 
@@ -36,6 +38,8 @@ const perks = [
 ];
 
 export function LandingExtension() {
+  const ui = useUiText();
+
   return (
     <section
       id="extension"
@@ -45,8 +49,8 @@ export function LandingExtension() {
         <AnimatedContainer>
           <SectionTitle
             eyebrow="Browser extension"
-            title="Write everywhere with SomVerba."
-            description="The extension brings the same grammar, tone, and rewrite tools to every text field in your browser, without copy-pasting between tabs."
+            title={ui("Write everywhere with SomVerba.")}
+            description={ui("The extension brings the same grammar, tone, and rewrite tools to every text field in your browser, without copy-pasting between tabs.")}
           />
           <div className="mt-8 space-y-4">
             {perks.map(({ icon: Icon, title, body }) => (
@@ -55,9 +59,9 @@ export function LandingExtension() {
                   <Icon className="size-4" />
                 </span>
                 <div>
-                  <p className="font-semibold text-foreground">{title}</p>
+                  <p className="font-semibold text-foreground">{ui(title)}</p>
                   <p className="mt-1 text-sm leading-6 text-muted-foreground">
-                    {body}
+                    {ui(body)}
                   </p>
                 </div>
               </div>
@@ -69,7 +73,7 @@ export function LandingExtension() {
               href="/extension"
               className="inline-flex h-11 items-center gap-1 rounded-full border border-border bg-card px-5 text-sm font-semibold text-foreground transition hover:bg-muted"
             >
-              Learn more <ArrowRight className="size-4" />
+              {ui("Learn more ")}<ArrowRight className="size-4" />
             </Link>
           </div>
         </AnimatedContainer>
@@ -84,6 +88,8 @@ export function LandingExtension() {
 
 /** Simplified visual mock of the extension popup, rendered with tokens. */
 export function ExtensionMock() {
+  const ui = useUiText();
+
   return (
     <div className="relative mx-auto max-w-sm">
       <div
@@ -105,46 +111,38 @@ export function ExtensionMock() {
               height={28}
               className="size-7 rounded-md object-cover"
             />
-            SomVerba <span className="font-normal text-primary">AI</span>
+            {ui("SomVerba ")}<span className="font-normal text-primary">{ui("AI")}</span>
           </div>
           <span className="inline-flex items-center gap-1.5 rounded-full bg-primary/10 px-2.5 py-1 text-[10px] font-semibold text-primary">
             <span className="size-1.5 rounded-full bg-primary" />
-            Signed in
-          </span>
+            {ui("Signed in")}</span>
         </div>
 
         {/* Greeting */}
         <div className="p-4">
           <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-primary">
-            Good morning
-          </p>
+            {ui("Good morning")}</p>
           <p className="mt-1 text-lg font-semibold tracking-tight text-foreground">
-            Ready to sharpen your writing?
-          </p>
+            {ui("Ready to sharpen your writing?")}</p>
         </div>
 
         {/* Selected text card */}
         <div className="mx-4 rounded-xl border border-border bg-background p-3">
           <div className="flex items-center gap-2 text-[11px] font-semibold text-foreground">
             <span className="size-1.5 rounded-full bg-primary" />
-            Selected text detected
-          </div>
+            {ui("Selected text detected")}</div>
           <p className="mt-2 text-xs leading-5 text-muted-foreground">
-            &ldquo;The results were very important and revealed several
-            meaningful findings.&rdquo;
-          </p>
+            {ui("“The results were very important and revealed several meaningful findings.”")}</p>
         </div>
 
         {/* Ask panel */}
         <div className="m-4 rounded-xl border border-primary/30 bg-primary/5 p-3">
           <div className="flex items-center gap-2 text-[11px] font-semibold text-foreground">
             <Sparkles className="size-3 text-primary" />
-            Ask SomVerba
-          </div>
+            {ui("Ask SomVerba")}</div>
           <div className="mt-2 flex items-center gap-1.5 rounded-lg border border-primary/30 bg-card px-2 py-1.5">
             <span className="flex-1 text-xs text-muted-foreground">
-              Make this more professional
-            </span>
+              {ui("Make this more professional")}</span>
             <span className="grid size-6 place-items-center rounded-md bg-primary text-xs font-bold text-primary-foreground">
               ↑
             </span>
@@ -159,7 +157,7 @@ export function ExtensionMock() {
                 key={label}
                 className="rounded-lg border border-border bg-card px-2 py-1.5 text-center text-[10px] font-semibold text-foreground"
               >
-                {label}
+                {ui(label)}
               </div>
             ),
           )}

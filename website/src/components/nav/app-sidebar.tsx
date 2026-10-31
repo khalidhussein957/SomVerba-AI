@@ -1,8 +1,13 @@
 "use client";
 
-import {request} from "@/lib/postgres/client";
-import {useAppAuth,usePostgresSession,useAdminAccess} from "@/lib/postgres/session";
-import {useMutation} from "@tanstack/react-query";
+import { useUiText } from "@/i18n/use-ui-text";
+import { request } from "@/lib/postgres/client";
+import {
+  useAppAuth,
+  usePostgresSession,
+  useAdminAccess,
+} from "@/lib/postgres/session";
+import { useMutation } from "@tanstack/react-query";
 import {
   ChevronsUpDown,
   CreditCard,
@@ -14,8 +19,9 @@ import {
   UserRound,
 } from "lucide-react";
 import Image from "next/image";
-import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { Link as Link } from "@/i18n/navigation";
+import { usePathname, useRouter } from "@/i18n/navigation";
+
 import { useState } from "react";
 import { WorkspaceSwitcher } from "@/components/nav/workspace-switcher";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
@@ -44,6 +50,13 @@ import {
   useSidebar,
 } from "@/components/ui/sidebar";
 import { adminNavGroups, userNavGroups } from "@/lib/nav-items";
+import {
+  SidebarNewMenu,
+  SidebarDocuments,
+  SidebarSetup,
+  SidebarSupport,
+  SidebarAllowance,
+} from "./sidebar-tools";
 
 /**
  * Dashboard sidebar built on the shadcn Sidebar primitive.
@@ -62,10 +75,13 @@ type Props = {
 };
 
 export function AppSidebar({ section }: Props) {
+  const ui = useUiText();
+
   const pathname = usePathname();
   const groups = section === "admin" ? adminNavGroups : userNavGroups;
   const homeHref = section === "admin" ? "/admin" : "/dashboard";
   const isAdmin = useAdminAccess().data?.isAdmin;
+  const { setOpenMobile } = useSidebar();
 
   return (
     <Sidebar collapsible="icon">
@@ -81,7 +97,7 @@ export function AppSidebar({ section }: Props) {
                 <div className="flex aspect-square size-8 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground">
                   <Image
                     src="/logo.png"
-                    alt="SomVerba"
+                    alt={ui("SomVerba")}
                     width={32}
                     height={32}
                     className="size-8 rounded-lg object-cover"
@@ -89,10 +105,13 @@ export function AppSidebar({ section }: Props) {
                 </div>
                 <div className="grid flex-1 text-left text-sm leading-tight">
                   <span className="truncate font-semibold tracking-tight text-foreground">
-                    SomVerba <span className="font-normal text-primary">AI</span>
+                    {ui("SomVerba ")}
+                    <span className="font-normal text-primary">{ui("AI")}</span>
                   </span>
                   <span className="truncate text-[10px] uppercase tracking-[0.14em] text-muted-foreground">
-                    {section === "admin" ? "Admin console" : "Writing suite"}
+                    {section === "admin"
+                      ? ui("Admin console")
+                      : ui("Writing suite")}
                   </span>
                 </div>
               </Link>
@@ -100,12 +119,13 @@ export function AppSidebar({ section }: Props) {
           </SidebarMenuItem>
         </SidebarMenu>
         {section === "user" && <WorkspaceSwitcher />}
+        {section === "user" && <SidebarNewMenu />}
       </SidebarHeader>
 
       <SidebarContent>
         {groups.map((group) => (
           <SidebarGroup key={group.label}>
-            <SidebarGroupLabel>{group.label}</SidebarGroupLabel>
+            <SidebarGroupLabel>{ui(group.label)}</SidebarGroupLabel>
             <SidebarGroupContent>
               <SidebarMenu>
                 {group.items.map((item) => {
@@ -113,17 +133,25 @@ export function AppSidebar({ section }: Props) {
                     item.href === homeHref
                       ? pathname === item.href
                       : pathname === item.href ||
-                        pathname?.startsWith(`${item.href}/`);
+                        pathname?.startsWith(`${item.href}/`) ||
+                        (item.href === "/dashboard/library" &&
+                          [
+                            "/dashboard/research",
+                            "/dashboard/citations",
+                          ].includes(pathname));
                   return (
                     <SidebarMenuItem key={item.href}>
                       <SidebarMenuButton
                         asChild
                         isActive={active}
-                        tooltip={item.label}
+                        tooltip={ui(item.label)}
                       >
-                        <Link href={item.href}>
+                        <Link
+                          href={item.href}
+                          onClick={() => setOpenMobile(false)}
+                        >
                           <item.icon />
-                          <span>{item.label}</span>
+                          <span>{ui(item.label)}</span>
                         </Link>
                       </SidebarMenuButton>
                     </SidebarMenuItem>
@@ -133,9 +161,23 @@ export function AppSidebar({ section }: Props) {
             </SidebarGroupContent>
           </SidebarGroup>
         ))}
+        {section === "user" && (
+          <>
+            <SidebarDocuments />
+            <div className="mt-auto px-2 py-3">
+              <SidebarSetup />
+            </div>
+          </>
+        )}
       </SidebarContent>
 
       <SidebarFooter>
+        {section === "user" && (
+          <>
+            <SidebarSupport />
+            <SidebarAllowance />
+          </>
+        )}
         <UserMenu section={section} isAdmin={isAdmin ?? false} />
       </SidebarFooter>
       <SidebarRail />
@@ -150,10 +192,14 @@ function UserMenu({
   section: "user" | "admin";
   isAdmin: boolean;
 }) {
+  const ui = useUiText();
+
   const user = usePostgresSession().data?.user;
   const { signOut } = useAppAuth();
   const router = useRouter();
-  const {mutateAsync:revokeAllExtensionTokens}=useMutation({mutationFn:()=>request("extension/revoke-all",{})});
+  const { mutateAsync: revokeAllExtensionTokens } = useMutation({
+    mutationFn: () => request("extension/revoke-all", {}),
+  });
   const { isMobile } = useSidebar();
   const [signingOut, setSigningOut] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
@@ -177,12 +223,11 @@ function UserMenu({
     }
   };
 
-  const name = user?.name ?? "Signed in";
+  const name = user?.name ?? ui("Signed in");
   const email = user?.email ?? "";
   const initial = (user?.name?.[0] ?? user?.email?.[0] ?? "?").toUpperCase();
   const oppositeHref = section === "admin" ? "/dashboard?stay=1" : "/admin";
-  const oppositeLabel =
-    section === "admin" ? "Writer view" : "Admin console";
+  const oppositeLabel = section === "admin" ? "Writer view" : "Admin console";
 
   return (
     <SidebarMenu>
@@ -195,9 +240,7 @@ function UserMenu({
               disabled={signingOut}
             >
               <Avatar>
-                {user?.image && (
-                  <AvatarImage src={user.image} alt={name} />
-                )}
+                {user?.image && <AvatarImage src={user.image} alt={name} />}
                 <AvatarFallback>{initial}</AvatarFallback>
               </Avatar>
               <div className="grid flex-1 text-left text-sm leading-tight">
@@ -222,9 +265,7 @@ function UserMenu({
             <DropdownMenuLabel className="p-0 font-normal">
               <div className="flex items-center gap-2 px-2 py-2 text-left text-sm">
                 <Avatar>
-                  {user?.image && (
-                    <AvatarImage src={user.image} alt={name} />
-                  )}
+                  {user?.image && <AvatarImage src={user.image} alt={name} />}
                   <AvatarFallback>{initial}</AvatarFallback>
                 </Avatar>
                 <div className="grid flex-1 text-left leading-tight">
@@ -242,26 +283,26 @@ function UserMenu({
               <DropdownMenuItem asChild>
                 <Link href="/dashboard/profile">
                   <UserRound />
-                  <span>Profile</span>
+                  <span>{ui("Profile")}</span>
                 </Link>
               </DropdownMenuItem>
               <DropdownMenuItem asChild>
                 <Link href="/dashboard/subscription">
                   <CreditCard />
-                  <span>Subscription</span>
+                  <span>{ui("Subscription")}</span>
                 </Link>
               </DropdownMenuItem>
               <DropdownMenuItem asChild>
                 <Link href="/dashboard/settings">
                   <Settings />
-                  <span>Settings</span>
+                  <span>{ui("Settings")}</span>
                 </Link>
               </DropdownMenuItem>
               {isAdmin && (
                 <DropdownMenuItem asChild>
                   <Link href={oppositeHref}>
                     {section === "admin" ? <SparklesIcon /> : <ShieldCheck />}
-                    <span>{oppositeLabel}</span>
+                    <span>{ui(oppositeLabel)}</span>
                   </Link>
                 </DropdownMenuItem>
               )}
@@ -278,7 +319,7 @@ function UserMenu({
               disabled={signingOut}
             >
               <LogOut />
-              <span>Sign out</span>
+              <span>{ui("Sign out")}</span>
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
@@ -306,6 +347,8 @@ function SignOutDialog({
   onCancel: () => void;
   onConfirm: () => void;
 }) {
+  const ui = useUiText();
+
   return (
     <div
       role="dialog"
@@ -318,26 +361,23 @@ function SignOutDialog({
     >
       <div className="w-full max-w-sm rounded-2xl border border-border bg-card p-6 shadow-xl">
         <p id="sign-out-title" className="text-lg font-semibold">
-          Sign out?
+          {ui("Sign out?")}
         </p>
         <p className="mt-2 text-sm text-muted-foreground">
-          You&apos;ll be signed out from this browser and any active browser
-          extension sessions
-          {name && name !== "Signed in" ? ` for ${name}` : ""}. You can
-          sign back in any time.
+          {ui(
+            "You'll be signed out from this browser and any active browser extension sessions",
+          )}
+          {name && name !== "Signed in" ? ` for ${name}` : ""}
+          {ui(". You can sign back in any time.")}
         </p>
         <div className="mt-6 flex justify-end gap-2">
           <Button variant="outline" onClick={onCancel} disabled={busy}>
-            Stay signed in
+            {ui("Stay signed in")}
           </Button>
-          <Button
-            variant="destructive"
-            onClick={onConfirm}
-            disabled={busy}
-          >
+          <Button variant="destructive" onClick={onConfirm} disabled={busy}>
             {busy && <Loader2 className="size-4 animate-spin" />}
             <LogOut className="size-4" />
-            {busy ? "Signing out…" : "Sign out"}
+            {busy ? ui("Signing out…") : ui("Sign out")}
           </Button>
         </div>
       </div>

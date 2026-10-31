@@ -1,0 +1,45 @@
+# Website design
+
+## Purpose
+The landing page helps a first-time visitor understand SomVerba and start a writing request. The user requested an uncluttered page that anyone can understand, while retaining the AI textarea and paid plans.
+
+## Direction
+A quiet writing desk: warm off-white paper, white input surfaces, dark ink, and restrained green. Lora headlines introduce the academic context; DM Sans handles controls and body text. Both fonts are self-hosted with their licenses. Typography and simple rules establish hierarchy without decorative imagery or animated entrances.
+
+The grounded directions considered were a thesis title page, a research notebook, a university writing centre, an academic journal, a quiet writing desk, a library catalogue, and a supervisor's annotated draft. The writing desk carries the form and reading order with the fewest unfamiliar conventions. A dense editorial or decorative interface would conflict with the user's explicit request for simplicity.
+
+## First viewport
+A short statement of purpose, one explanation, and a working composer. Write, Research, and Improve change the input's example and placeholder without discarding typed text. Continue saves the prompt in tab-scoped storage and opens sign-in. The payment requirement is visible before submission; no generation starts automatically.
+
+## Page structure
+- Compact navigation with How it works, Pricing, and Sign in.
+- Composer with one main action and one optional example.
+- Four animated product demonstrations covering paper search, grammar and citations, uploaded reports as AI context, and review comments.
+- Paid pricing with optional expanded usage limits.
+- Four native disclosure questions and a static footer.
+
+Prices come from the public API. Seed defaults are labeled when live pricing fails; unavailable checkout leads to contact. Annual billing shows the full annual payment.
+
+## Research
+Reviewed [Paperpal](https://paperpal.com/), [Jenni](https://jenni.ai/), and [Grammarly](https://www.grammarly.com/) for product positioning and first actions. Used [NN/g's progressive disclosure guidance](https://www.nngroup.com/articles/progressive-disclosure/) and [web reading guidance](https://www.nngroup.com/articles/how-users-read-on-the-web/) to reduce initial choices and simplify headings. Competitor claims, user counts, and testimonials are not reused.
+
+
+## Product demonstrations
+Reviewed the live Jenni and Paperpal pages and the supplied screenshots. Each split row explains one action beside a simplified product example. Demo stages advance once, at 1.9-second intervals, only while visible and the tab is active. Pause, replay, and next controls support manual exploration. Reduced motion disables automatic advancement and CSS animation.
+
+Demos are explicitly illustrative and make no live search or AI calls. Paper links are real arXiv sources. Citation output uses the shared product formatter. Upload examples use authored report text. Claims match the research, editor, file extraction, and comments implementation. No competitor user counts, exact PDF location tracing, unsupported integrations, or plagiarism claims are included.
+
+
+## Full landing-page explanation
+Expanded the story around the demonstrations with a labelled workspace overview, three ordered onboarding steps, detailed explanations of the four tool areas, use cases for students/researchers/supervisors, eight FAQ answers, and a closing composer link. Jenni informed the depth and page hierarchy. SomVerba copy remains grounded in its existing tools. No borrowed testimonials, institution logos, adoption metrics, or unsupported feature claims. Static server-rendered sections reuse existing fonts and colors and require no new dependencies.
+
+
+
+## Language support
+English is the first-visit default. A native English/Soomaali selector appears in public, authentication, dashboard and admin navigation. Locale prefixes are visible as /en and /so, with the current URL taking priority over the remembered preference. The page structure and typography are shared across languages. Somali labels can wrap in body content; mobile branding and navigation retain a single clear row. Switching preserves the path, query and hash and saves the landing draft first. UI copy is translated before SSR and hydration using next-intl, without changing documents or source titles. See I18N.md for the routing and catalog conventions.
+
+
+## Writer navigation
+The writer sidebar has six main destinations: Home, Documents, Projects, Library, Find papers and AI Chat. New offers real document/chat creation and links to project creation or source upload. Recent documents are collapsible and search metadata on the server before pagination. Library holds uploads, RIS/BibTeX import and saved sources, with a link to Citations; Find papers holds discovery. Legacy Writing and Research URLs redirect to Home and Library. Team activity and organizations live in the workspace menu, with admin-only team analytics kept behind its role gate. Help documents existing controls and keyboard shortcuts; the header reuses the notifications inbox. The four-step setup checklist reads real saved records and is hidden for viewers. Allowances identify the effective billing account. Admin navigation remains a separate view.
+
+A production check exposed proxy re-entry on locale rewrites. UI routes now live natively under app/[locale] while API routes stay at app/api. The proxy redirects only unprefixed pages and passes localized paths through with authoritative headers.

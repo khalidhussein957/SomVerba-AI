@@ -1,10 +1,12 @@
 "use client";
 
+
+import {useUiText} from "@/i18n/use-ui-text";
 import NumberFlow from "@number-flow/react";
 import confetti from "canvas-confetti";
 import { motion, useSpring } from "motion/react";
 import { Check, Star as LucideStar } from "lucide-react";
-import Link from "next/link";
+import {Link as Link} from "@/i18n/navigation";
 import {
   createContext,
   useContext,
@@ -236,6 +238,8 @@ export function PricingSection({
 // ─── Toggle ────────────────────────────────────────────────────────
 
 function PricingToggle() {
+  const ui = useUiText();
+
   const { isMonthly, setIsMonthly } = useContext(PricingContext);
   const confettiRef = useRef<HTMLDivElement>(null);
   const monthlyBtnRef = useRef<HTMLButtonElement>(null);
@@ -299,8 +303,7 @@ function PricingToggle() {
               : "text-muted-foreground hover:text-foreground",
           )}
         >
-          Monthly
-        </button>
+          {ui("Monthly")}</button>
         <button
           ref={annualBtnRef}
           type="button"
@@ -312,16 +315,14 @@ function PricingToggle() {
               : "text-muted-foreground hover:text-foreground",
           )}
         >
-          Annual
-          <span
+          {ui("Annual")}<span
             className={cn(
               "hidden sm:inline",
               !isMonthly ? "text-primary-foreground/80" : "",
             )}
           >
             {" "}
-            (Save 20%)
-          </span>
+            {ui("(Save 20%)")}</span>
         </button>
       </div>
     </div>
@@ -331,6 +332,8 @@ function PricingToggle() {
 // ─── Card ──────────────────────────────────────────────────────────
 
 function PricingCard({ plan, index }: { plan: PricingPlan; index: number }) {
+  const ui = useUiText();
+
   const { isMonthly } = useContext(PricingContext);
   const isDesktop = useMediaQuery("(min-width: 1024px)");
 
@@ -361,8 +364,7 @@ function PricingCard({ plan, index }: { plan: PricingPlan; index: number }) {
           <div className="flex items-center gap-1.5 rounded-full bg-primary px-4 py-1.5">
             <LucideStar className="h-4 w-4 fill-current text-primary-foreground" />
             <span className="text-sm font-semibold text-primary-foreground">
-              Most Popular
-            </span>
+              {ui("Most Popular")}</span>
           </div>
         </div>
       )}
@@ -388,7 +390,7 @@ function PricingCard({ plan, index }: { plan: PricingPlan; index: number }) {
           </span>
         </div>
         <p className="mt-2 text-xs text-muted-foreground">
-          {isMonthly ? "Billed monthly" : "Billed annually"}
+          {isMonthly ? ui("Billed monthly") : ui("Billed annually")}
         </p>
         <ul
           role="list"

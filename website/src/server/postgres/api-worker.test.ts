@@ -6,6 +6,7 @@ import {database,createDatabasePool} from './db';
 import {trackRequestWork,withPostgresRequest,type PostgresRequestContext} from './request-context';
 import {serverEnvironment,withServerEnvironment} from '../../../../shared/server-environment';
 import {scheduledMaintenance} from '../../../../apps/api/src/scheduled';
+import {requestFileBucket} from '../../../../shared/file-bucket';
 
 test.each([
  ['account','account',{}],['account/writing','account',{path:['writing']}],['admin/access','admin',{path:['access']}],
@@ -42,9 +43,10 @@ test('pool teardown ignores expected closed sockets but reports unexpected idle 
 test('Worker pools and secrets stay isolated across concurrent requests and are closed after work',async()=>{
  const gate=deferred(),background:Promise<unknown>[]=[];
  const pools=[{end:vi.fn(async()=>{})},{end:vi.fn(async()=>{})}];
+ const buckets=[{put:vi.fn(),get:vi.fn(),delete:vi.fn()},{put:vi.fn(),get:vi.fn(),delete:vi.fn()}];
  const results=await Promise.all(pools.map(async(pool,index)=>{
-  const result=serveRequest(new Request('https://app.test/api/postgres/projects'),{HYPERDRIVE:{connectionString:`connection-${index}`},SECRET:`secret-${index}`},{waitUntil:p=>{background.push(p);}},async()=>{
-   expect(database()).toBe(pool);await gate.promise;expect(database()).toBe(pool);return Response.json({secret:serverEnvironment().SECRET});
+  const result=serveRequest(new Request('https://app.test/api/postgres/projects'),{HYPERDRIVE:{connectionString:`connection-${index}`},SECRET:`secret-${index}`,FILES:buckets[index]},{waitUntil:p=>{background.push(p);}},async()=>{
+   expect(database()).toBe(pool);expect(requestFileBucket()).toBe(buckets[index]);await gate.promise;expect(database()).toBe(pool);expect(requestFileBucket()).toBe(buckets[index]);return Response.json({secret:serverEnvironment().SECRET});
   },(()=>pool) as unknown as typeof createDatabasePool);
   if(index===1)gate.resolve();return (await result).json();
  }));

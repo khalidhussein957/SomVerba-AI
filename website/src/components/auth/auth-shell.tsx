@@ -1,6 +1,8 @@
+import {useUiText} from "@/i18n/use-ui-text";
+import {LanguageSwitcher} from '@/i18n/language-switcher';
 import { Sparkles } from "lucide-react";
 import Image from "next/image";
-import Link from "next/link";
+import {Link as Link} from "@/i18n/navigation";
 import {AuthAlternateLink} from './auth-alternate-link';
 
 type AuthShellProps = {
@@ -20,6 +22,8 @@ export function AuthShell({
   alternateLabel,
   alternateHref,
 }: AuthShellProps) {
+  const ui = useUiText();
+
   return (
     <main className="grid min-h-svh bg-background lg:grid-cols-2">
       <section className="relative hidden overflow-hidden bg-card text-foreground lg:block">
@@ -45,34 +49,29 @@ export function AuthShell({
           >
             <Image
               src="/logo.png"
-              alt="SomVerba"
+              alt={ui("SomVerba")}
               width={52}
               height={52}
               className="size-12 rounded-xl object-cover"
             />
-            <span className="text-base">SomVerba AI</span>
+            <span className="text-base">{ui("SomVerba AI")}</span>
           </Link>
           <div className="max-w-lg">
             <Sparkles className="size-7 text-primary" />
             <p className="mt-8 text-sm font-medium text-muted-foreground">
-              The intelligent writing workspace
-            </p>
+              {ui("Your AI research and writing partner")}</p>
             <p className="mt-3 text-5xl font-semibold leading-[1.05] tracking-tight">
-              Write better.
-              <br />
-              Think clearer.
-              <br />
-              Go further.
-            </p>
+              {ui("Develop your idea.")}<br />
+              {ui("Build your argument.")}<br />
+              {ui("Write your next chapter.")}</p>
             <p className="mt-6 max-w-md text-base leading-7 text-muted-foreground">
-              A calmer space for grammar, rewriting, research, and ideas that
-              deserve to go somewhere.
-            </p>
+              {ui("Proposals, sources, chapters, and collaboration in one workspace. Sign in to continue, then choose a paid plan for AI access.")}</p>
           </div>
-          <p className="text-sm text-muted-foreground">Your words stay yours.</p>
+          <p className="text-sm text-muted-foreground">{ui("Your words stay yours.")}</p>
         </div>
       </section>
       <section className="relative flex flex-col gap-4 border-border p-6 md:p-10 lg:order-2 lg:border-l">
+        <div className="flex justify-end"><LanguageSwitcher /></div>
         <div className="flex justify-center gap-2 md:justify-start lg:justify-end">
           <Link
             href="/"
@@ -80,12 +79,12 @@ export function AuthShell({
           >
             <Image
               src="/logo.png"
-              alt="SomVerba"
+              alt={ui("SomVerba")}
               width={52}
               height={52}
               className="size-12 rounded-xl object-cover"
             />
-            <span className="text-base">SomVerba AI</span>
+            <span className="text-base">{ui("SomVerba AI")}</span>
           </Link>
         </div>
         <div className="flex flex-1 items-center justify-center py-10">

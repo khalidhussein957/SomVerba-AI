@@ -1,5 +1,10 @@
 # Cloudflare deployment preparation
 
+Private uploaded files require the API Worker's `FILES` R2 binding. See
+[R2-STORAGE.md](R2-STORAGE.md) for bucket privacy, migration, access rules and
+local development credentials. Enable R2 and provision the private bucket
+before deploying the updated API.
+
 This checkout is being migrated to a pnpm workspace with Turborepo. Local source
 paths remain stable to preserve imports and existing tooling:
 

@@ -1,201 +1,192 @@
 "use client";
+import { useLocale } from "next-intl";
 
-import {request} from "@/lib/postgres/client";
+import { useUiText } from "@/i18n/use-ui-text";
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { PricingSection, type PricingPlan } from "@/components/ui/pricing";
-
-/**
- * Landing pricing section. Fetches plans from PostgreSQL so pricing +
- * quotas stay in sync with the `plans` table (single source of
- * truth); maps them into the shape the shared `PricingSection`
- * component expects.
- *
- * Rules:
- *   - Free is always shown.
- *   - Paid plans without a SNAP price id fall through to a
- *     "Contact sales" CTA so users can't hit a checkout that
- *     will just error server-side.
- *   - The `Team` plan is intentionally excluded from the marketing
- *     grid to keep the layout at three columns; visitors can find
- *     it inside the dashboard once they sign up.
- */
-
-const DESCRIPTIONS: Record<string, string> = {
-  free: "For everyday writing.",
-  pro: "For advanced writing & tone control.",
-  academic: "For research & academic study.",
-  team: "For collaborating groups.",
-};
-
-function centsToDollars(cents: number | undefined): string {
-  if (cents === undefined) return "0";
-  return String(Math.round(cents / 100));
-}
-
-function yearlyPerMonth(yearlyCents: number | undefined): string {
-  if (yearlyCents === undefined || yearlyCents === 0) return "0";
-  return String(Math.round(yearlyCents / 12 / 100));
-}
-
-function buildFeatures(plan: PublicPlan): string[] {
-  const bits: string[] = [];
-  if (plan.monthlyQuotaSmall > 0) {
-    bits.push(
-      `${plan.monthlyQuotaSmall.toLocaleString()} standard AI actions / mo`,
-    );
-  }
-  if (plan.monthlyQuotaLarge > 0) {
-    bits.push(
-      `${plan.monthlyQuotaLarge.toLocaleString()} premium AI actions / mo`,
-    );
-  }
-  bits.push(
-    plan.maxDocuments === undefined
-      ? "Unlimited documents"
-      : `${plan.maxDocuments.toLocaleString()} documents`,
-  );
-  bits.push(
-    plan.maxFileStorageMb === undefined
-      ? "Unlimited file storage"
-      : plan.maxFileStorageMb >= 1000
-        ? `${(plan.maxFileStorageMb / 1000).toFixed(0)} GB file storage`
-        : `${plan.maxFileStorageMb} MB file storage`,
-  );
-  bits.push(
-    plan.monthlyResearchQueries === undefined
-      ? "Unlimited research searches"
-      : `${plan.monthlyResearchQueries.toLocaleString()} research searches / mo`,
-  );
-  if (plan.key === "academic") bits.push("Academic project intelligence");
-  return bits;
-}
-
-type PublicPlan = {
-  _id: string;
+import { ArrowRight, Check } from "lucide-react";
+import { Link as Link } from "@/i18n/navigation";
+import { request } from "@/lib/postgres/client";
+import { SEED_PLANS } from "../../../../shared/plans";
+type Plan = {
   key: string;
   displayName: string;
+  priceMonthlyCents?: number;
+  priceYearlyCents?: number;
   monthlyQuotaSmall: number;
   monthlyQuotaLarge: number;
   maxDocuments?: number;
-  maxFileStorageMb?: number;
-  monthlyResearchQueries?: number;
-  priceMonthlyCents?: number;
-  priceYearlyCents?: number;
-  hasPaidCheckout: boolean;
   hasMonthlyCheckout?: boolean;
   hasYearlyCheckout?: boolean;
 };
-
-function toPricingPlan(plan: PublicPlan): PricingPlan {
-  const isFree = plan.key === "free";
-  const isPopular = plan.key === "pro";
-  const monthlyAvailable=plan.hasMonthlyCheckout??plan.hasPaidCheckout;
-  const yearlyAvailable=plan.hasYearlyCheckout??plan.hasPaidCheckout;
-  const monthlyDollars = isFree ? "0" : centsToDollars(plan.priceMonthlyCents);
-  const yearlyDollars = isFree ? "0" : yearlyPerMonth(plan.priceYearlyCents);
-  const href = isFree
-    ? "/auth/sign-up?plan=free"
-    : monthlyAvailable
-      ? `/auth/sign-up?plan=${plan.key}&interval=month`
-      : "/contact";
-  const buttonText = isFree
-    ? "Start free"
-    : monthlyAvailable
-      ? `Start ${plan.displayName}`
-      : "Contact sales";
-  return {
-    name: plan.displayName,
-    price: monthlyDollars,
-    yearlyPrice: yearlyDollars,
-    period: "month",
-    features: buildFeatures(plan),
-    description: DESCRIPTIONS[plan.key] ?? "",
-    buttonText,
-    href,
-    yearlyHref:isFree?href:yearlyAvailable?`/auth/sign-up?plan=${encodeURIComponent(plan.key)}&interval=year`:'/contact',
-    yearlyButtonText:isFree?'Start free':yearlyAvailable?`Start ${plan.displayName}`:'Contact sales',
-    isPopular,
-  };
-}
-
-function fallbackPlans(): PricingPlan[] {
-  // Used before the plans query resolves (or if the deployment isn't reachable).
-  // Keeps the marketing page rendering something instead of a blank
-  // slot; the visible amounts still come from the seed defaults so
-  // the landing page never looks empty.
-  const staticPlans: PricingPlan[] = [
-    {
-      name: "Free",
-      price: "0",
-      yearlyPrice: "0",
-      period: "month",
-      description: DESCRIPTIONS.free,
-      buttonText: "Start free",
-      href: "/auth/sign-up?plan=free",
-      features: [
-        "50 standard AI actions / mo",
-        "5 documents",
-        "25 MB file storage",
-        "20 research searches / mo",
-      ],
-    },
-    {
-      name: "Pro",
-      price: "12",
-      yearlyPrice: "10",
-      period: "month",
-      description: DESCRIPTIONS.pro,
-      buttonText: "Contact sales",
-      href: "/contact",
-      yearlyHref: "/contact",
-      isPopular: true,
-      features: [
-        "500 standard AI actions / mo",
-        "200 premium AI actions / mo",
-        "100 documents",
-        "500 MB file storage",
-        "500 research searches / mo",
-      ],
-    },
-    {
-      name: "Academic",
-      price: "25",
-      yearlyPrice: "21",
-      period: "month",
-      description: DESCRIPTIONS.academic,
-      buttonText: "Contact sales",
-      href: "/contact",
-      yearlyHref: "/contact",
-      features: [
-        "2,000 standard AI actions / mo",
-        "800 premium AI actions / mo",
-        "500 documents",
-        "2 GB file storage",
-        "Academic project intelligence",
-      ],
-    },
-  ];
-  return staticPlans;
-}
-
+const descriptions: Record<string, string> = {
+  pro: "For everyday writing.",
+  academic: "For proposals, papers, and theses.",
+  team: "For working together.",
+};
+const money = (cents: number, locale: string) =>
+  new Intl.NumberFormat(locale, {
+    style: "currency",
+    currency: "USD",
+    currencyDisplay: "narrowSymbol",
+    maximumFractionDigits: cents % 100 === 0 ? 0 : 2,
+  }).format(cents / 100);
 export function LandingPricing() {
-  const {data:plans} = useQuery({queryKey:["public-plans"],queryFn:()=>request<PublicPlan[]>("billing/plans"),retry:false});
+  const ui = useUiText();
+  const locale = useLocale();
 
-
-  const marketingPlans = plans === undefined ? fallbackPlans() : plans
-    .filter((p) => p.key !== "team") // 3-column marketing grid
-    .sort((a, b) => {
-      if (a.key === "free") return -1;
-      if (b.key === "free") return 1;
-      return (a.priceMonthlyCents ?? 0) - (b.priceMonthlyCents ?? 0);
-    })
-    .map(toPricingPlan);
-
+  const [annual, setAnnual] = useState(false);
+  const { data, error } = useQuery({
+    queryKey: ["public-plans"],
+    queryFn: () => request<Plan[]>("billing/plans"),
+    retry: false,
+  });
+  const plans: readonly Plan[] = data ?? SEED_PLANS;
+  const paid = plans
+    .filter((plan) => plan.key !== "free")
+    .sort(
+      (a, b) =>
+        (a.priceMonthlyCents ?? Infinity) - (b.priceMonthlyCents ?? Infinity),
+    );
   return (
-    <PricingSection
-      plans={marketingPlans}
-      title="Start free. Grow when you need to."
-      description="Every plan includes the writing editor, AI assistance, and research tools. Upgrade for higher limits and premium models."
-    />
+    <section
+      id="pricing"
+      className="sv-pricing"
+      aria-labelledby="pricing-title"
+    >
+      <div className="sv-pricing-inner">
+        <div className="sv-price-header">
+          <h2 id="pricing-title">{ui("A plan for the way you work.")}</h2>
+          <p>
+            {ui(
+              "Paid plans with a monthly AI allowance. Add credits when you need more.",
+            )}
+          </p>
+        </div>
+        <div
+          className="sv-billing-toggle"
+          role="group"
+          aria-label={ui("Billing interval")}
+        >
+          {[false, true].map((year) => (
+            <button
+              key={String(year)}
+              type="button"
+              aria-pressed={annual === year}
+              onClick={() => setAnnual(year)}
+            >
+              {year ? ui("Yearly") : ui("Monthly")}
+            </button>
+          ))}
+        </div>
+        <div className="sv-plan-grid">
+          {paid.map((plan) => {
+            const cents = annual
+              ? plan.priceYearlyCents
+              : plan.priceMonthlyCents;
+            const priced = typeof cents === "number" && cents > 0;
+            const ready =
+              !!data &&
+              priced &&
+              (annual ? plan.hasYearlyCheckout : plan.hasMonthlyCheckout);
+            const href = ready
+              ? plan.key === "team"
+                ? "/auth/sign-up?redirect=%2Fdashboard%2Fworkspace"
+                : `/auth/sign-up?plan=${encodeURIComponent(plan.key)}&interval=${annual ? "year" : "month"}`
+              : "/contact";
+            const features =
+              plan.key === "academic"
+                ? [
+                    "Proposals and guided chapters",
+                    "Research sources and citations",
+                    `${plan.maxDocuments ?? "Unlimited"} documents`,
+                  ]
+                : plan.key === "team"
+                  ? [
+                      "Shared team workspace",
+                      "Comments and collaboration",
+                      "Workspace billing",
+                    ]
+                  : [
+                      "AI writing and editing",
+                      "Research and citation tools",
+                      `${plan.maxDocuments ?? "Unlimited"} documents`,
+                    ];
+            return (
+              <article
+                key={plan.key}
+                className={`sv-plan ${plan.key === "academic" ? "sv-plan-featured" : ""}`}
+              >
+                <div className="sv-plan-name">
+                  <h3>{plan.displayName}</h3>
+                  {plan.key === "academic" && (
+                    <span className="sv-plan-badge">
+                      {ui("For researchers")}
+                    </span>
+                  )}
+                </div>
+                <p className="sv-plan-description">
+                  {ui(descriptions[plan.key] ?? "For your writing workflow.")}
+                </p>
+                <p className="sv-plan-price">
+                  {priced ? money(cents, locale) : ui("Let’s talk")}
+                  {priced && (
+                    <span> / {annual ? ui("year") : ui("month")}</span>
+                  )}
+                </p>
+                <p className="sv-plan-billing">
+                  {plan.key === "team"
+                    ? ui("Base price. Extra seats may cost more.")
+                    : annual
+                      ? ui("Billed once a year.")
+                      : ui("Billed monthly.")}
+                </p>
+                <ul>
+                  {features.map((feature) => (
+                    <li key={feature}>
+                      <Check size={14} aria-hidden />
+                      {/^\d+ documents$/.test(feature)
+                        ? feature.replace("documents", ui("documents"))
+                        : ui(feature)}
+                    </li>
+                  ))}
+                </ul>
+                <details>
+                  <summary>{ui("See monthly AI allowance")}</summary>
+                  <p>
+                    {plan.monthlyQuotaSmall.toLocaleString(locale)}
+                    {ui(" standard actions")}
+                    <br />
+                    {plan.monthlyQuotaLarge.toLocaleString(locale)}
+                    {ui(" premium actions")}
+                    <br />
+                    {ui("Allowances renew each month.")}
+                  </p>
+                </details>
+                <Link className="sv-plan-link" href={href}>
+                  {ready
+                    ? plan.key === "team"
+                      ? ui("Set up your team")
+                      : `${ui("Choose")} ${plan.displayName}`
+                    : ui("Ask about this plan")}
+                  <ArrowRight size={14} aria-hidden />
+                </Link>
+              </article>
+            );
+          })}
+        </div>
+        {(!data || paid.length === 0) && (
+          <p className="sv-pricing-status" role="status">
+            {error
+              ? ui(
+                  "Live pricing is unavailable. Shown prices are defaults; contact us to confirm.",
+                )
+              : paid.length === 0
+                ? ui("Plans are being updated. Contact us for current pricing.")
+                : ui("Showing default prices while we check availability.")}
+          </p>
+        )}
+      </div>
+    </section>
   );
 }

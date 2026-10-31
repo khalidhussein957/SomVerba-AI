@@ -6,7 +6,7 @@ import {DocumentEditor} from './document-editor';
 const boundary=vi.hoisted(()=>({expectedDocId:'document-1',doc:undefined as undefined|null|{role:string;archived:boolean;contentJson:string;title:string},session:true,render:vi.fn()}));
 vi.mock('@/lib/postgres/session',()=>({usePostgresSession:()=>({data:boundary.session?{user:{id:'student-1'}}:null})}));
 vi.mock('@/lib/postgres/editor-api',()=>({api:{documents:{get:{name:'documents.get'}}},useQuery:(_operation:unknown,args:unknown)=>{expect(args).toEqual({id:boundary.expectedDocId});return boundary.doc;}}));
-vi.mock('@/app/postgres/editor',()=>({PostgresEditor:(props:Record<string,unknown>)=>{const [instance]=useState(()=>crypto.randomUUID());boundary.render({...props,instance});return createElement('div',{'data-testid':'postgres-editor'});}}));
+vi.mock("@/app/[locale]/postgres/editor",()=>({PostgresEditor:(props:Record<string,unknown>)=>{const [instance]=useState(()=>crypto.randomUUID());boundary.render({...props,instance});return createElement('div',{'data-testid':'postgres-editor'});}}));
 vi.mock('next/navigation',()=>({useRouter:()=>({push:vi.fn()})}));
 vi.mock("@/lib/use-streaming-rewrite", () => ({ useStreamingRewrite: () => ({ status: { kind: "idle" }, partial: "" }) }));
 vi.mock("@/lib/import-docx", () => ({ convertDocx: vi.fn() }));

@@ -8,10 +8,10 @@ vi.mock("@/lib/postgres/project-api",()=>({useQuery:()=>({_id:"user"}),useMutati
 vi.mock("@/components/ui/button",()=>({Button:"button"}));
 vi.mock("@/lib/utils",()=>({errorMessage:()=>"error"}));
 vi.mock("@/lib/proposal-form",async()=>await import("./proposal-form"));
-vi.mock("../app/dashboard/projects/[projectId]/_tabs/proposal-builder",()=>({ProposalBuilder:()=>null}));
-vi.mock("../app/dashboard/projects/[projectId]/_tabs/use-proposal-autosave",()=>({useProposalAutosave:()=>({value:h.value,
+vi.mock("../app/[locale]/dashboard/projects/[projectId]/_tabs/proposal-builder",()=>({ProposalBuilder:()=>null}));
+vi.mock("../app/[locale]/dashboard/projects/[projectId]/_tabs/use-proposal-autosave",()=>({useProposalAutosave:()=>({value:h.value,
   update:(patch:Partial<typeof h.value>)=>{h.value={...h.value,...patch};},message:"Saved",loadSaved:vi.fn(),retrySave:vi.fn(),recoveries:[],restoreRecovery:vi.fn(),switching:false})}));
-import {ProposalPlanEditor} from "../app/dashboard/projects/[projectId]/_tabs/proposal-plan-editor";
+import {ProposalPlanEditor} from "../app/[locale]/dashboard/projects/[projectId]/_tabs/proposal-plan-editor";
 // Render component elements without a browser; drive their real event handlers.
 type Node={type:unknown;props:Record<string,unknown>};
 function nodes(node:unknown):Node[] {

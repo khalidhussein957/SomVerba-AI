@@ -1,10 +1,12 @@
 "use client";
 
+
+import {useUiText} from "@/i18n/use-ui-text";
 import { api } from "@/lib/postgres/workspace-api";
 import {useOperationQuery as useQuery} from "@/lib/postgres/operations";
 import {usePostgresSession} from "@/lib/postgres/session";
 import { MailPlus } from "lucide-react";
-import Link from "next/link";
+import {Link as Link} from "@/i18n/navigation";
 import { useNow } from "@/hooks/use-now";
 import { cn } from "@/lib/utils";
 
@@ -22,6 +24,8 @@ import { cn } from "@/lib/utils";
  * paints don't start a PostgreSQL API query that will just return `[]`.
  */
 export function InvitationsBadge() {
+  const ui = useUiText();
+
   const isAuthenticated=!!usePostgresSession().data?.user.emailVerified;
   const now = useNow();
   const invites = useQuery(
@@ -42,7 +46,7 @@ export function InvitationsBadge() {
         "relative inline-flex size-8 items-center justify-center rounded-md text-primary transition hover:bg-primary/10",
       )}
       aria-label={`${badgeLabel} pending invitation${count === 1 ? "" : "s"}`}
-      title="Pending invitations"
+      title={ui("Pending invitations")}
     >
       <MailPlus className="size-4" />
       <span className="absolute -right-1 -top-1 grid min-w-5 place-items-center rounded-full bg-primary px-1 text-[9px] font-semibold leading-4 text-primary-foreground">

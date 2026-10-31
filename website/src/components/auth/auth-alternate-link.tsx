@@ -1,6 +1,6 @@
 'use client';
-import Link from 'next/link';
-import {useSearchParams} from 'next/navigation';
+import {Link as Link} from "@/i18n/navigation";
+import {useSearchParams} from "next/navigation";
 import {authAlternateUrl} from '@/lib/pending-plan';
 export function AuthAlternateLink({href,children}:{href:string;children:React.ReactNode}){
   const params=useSearchParams();

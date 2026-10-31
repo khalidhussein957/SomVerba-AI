@@ -1,10 +1,11 @@
 "use client";
 
+import { useUiText } from "@/i18n/use-ui-text";
 import { api } from "@/lib/postgres/workspace-api";
 import type { Id } from "../../../../shared/ids";
-import {useOperationQuery as useQuery} from "@/lib/postgres/operations";
+import { useOperationQuery as useQuery } from "@/lib/postgres/operations";
 import { Building2, Check, ChevronsUpDown, Plus, Settings } from "lucide-react";
-import Link from "next/link";
+import { Link as Link } from "@/i18n/navigation";
 import { useEffect } from "react";
 import {
   DropdownMenu,
@@ -33,6 +34,8 @@ import { useUIStore } from "@/stores/ui";
  * label at the trigger.
  */
 export function WorkspaceSwitcher() {
+  const ui = useUiText();
+
   const workspaces = useQuery(api.workspaces.listMine);
   const activeId = useUIStore((s) => s.activeWorkspaceId);
   const setActive = useUIStore((s) => s.setActiveWorkspaceId);
@@ -53,13 +56,13 @@ export function WorkspaceSwitcher() {
   const current = workspaces?.find((w) => w._id === activeId) ?? null;
   const label =
     workspaces === undefined
-      ? "Loading…"
+      ? ui("Loading…")
       : current
         ? current.name
-        : "No workspace";
+        : ui("No workspace");
   const sub = current
-    ? `${current.role}${current.personal ? " · personal" : ""}`
-    : "Create a workspace to start";
+    ? `${ui(current.role)}${current.personal ? ui(" · personal") : ""}`
+    : ui("Create a workspace to start");
 
   return (
     <SidebarMenu>
@@ -89,7 +92,7 @@ export function WorkspaceSwitcher() {
             sideOffset={4}
           >
             <DropdownMenuLabel className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
-              Your workspaces
+              {ui("Your workspaces")}
             </DropdownMenuLabel>
             <DropdownMenuGroup>
               {workspaces?.map((w) => (
@@ -106,8 +109,8 @@ export function WorkspaceSwitcher() {
                       {w.name}
                     </span>
                     <span className="truncate text-[10px] uppercase tracking-[0.14em] text-muted-foreground">
-                      {w.role}
-                      {w.personal ? " · personal" : ""}
+                      {ui(w.role)}
+                      {w.personal ? ui(" · personal") : ""}
                     </span>
                   </div>
                   {w._id === activeId && (
@@ -117,7 +120,7 @@ export function WorkspaceSwitcher() {
               ))}
               {workspaces?.length === 0 && (
                 <div className="px-2 py-1.5 text-xs text-muted-foreground">
-                  No workspaces yet.
+                  {ui("No workspaces yet.")}
                 </div>
               )}
             </DropdownMenuGroup>
@@ -126,14 +129,27 @@ export function WorkspaceSwitcher() {
               <Link href="/dashboard/workspace/settings">
                 <Settings className="size-4 text-muted-foreground" />
                 <span className="text-xs font-medium">
-                  Workspace settings
+                  {ui("Workspace settings")}
                 </span>
               </Link>
+            </DropdownMenuItem>
+            {current?.role === "admin" && !current.personal && (
+              <DropdownMenuItem asChild>
+                <Link href="/dashboard/team">{ui("Team activity")}</Link>
+              </DropdownMenuItem>
+            )}
+            <DropdownMenuItem asChild>
+              <Link href="/dashboard/invitations">{ui("Invitations")}</Link>
+            </DropdownMenuItem>
+            <DropdownMenuItem asChild>
+              <Link href="/dashboard/organization">{ui("Organizations")}</Link>
             </DropdownMenuItem>
             <DropdownMenuItem asChild className="gap-2 p-2">
               <Link href="/dashboard/workspace/settings?new=1">
                 <Plus className="size-4 text-muted-foreground" />
-                <span className="text-xs font-medium">New workspace</span>
+                <span className="text-xs font-medium">
+                  {ui("New workspace")}
+                </span>
               </Link>
             </DropdownMenuItem>
           </DropdownMenuContent>
@@ -149,4 +165,14 @@ export function WorkspaceSwitcher() {
  */
 export function useActiveWorkspaceId(): Id<"workspaces"> | null {
   return useUIStore((s) => s.activeWorkspaceId);
+}
+
+export function useResolvedWorkspace() {
+  const workspaces = useQuery(api.workspaces.listMine);
+  const activeId = useUIStore((s) => s.activeWorkspaceId);
+  return (
+    workspaces?.find((w) => w._id === activeId) ??
+    workspaces?.find((w) => w.personal) ??
+    workspaces?.[0]
+  );
 }

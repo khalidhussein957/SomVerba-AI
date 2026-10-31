@@ -1,5 +1,7 @@
 "use client";
 
+
+import {useUiText} from "@/i18n/use-ui-text";
 import type { Editor } from "@tiptap/react";
 import { X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -35,6 +37,8 @@ type FootnoteTarget = {
 type Target = MathTarget | FootnoteTarget;
 
 export function InlineEditorPopover({ editor }: { editor: Editor | null }) {
+  const ui = useUiText();
+
   const [target, setTarget] = useState<Target | null>(null);
   const [draft, setDraft] = useState("");
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -168,7 +172,7 @@ export function InlineEditorPopover({ editor }: { editor: Editor | null }) {
           type="button"
           onClick={close}
           className="ml-auto inline-flex size-7 items-center justify-center rounded-md text-muted-foreground transition hover:bg-muted hover:text-foreground"
-          aria-label="Close"
+          aria-label={ui("Close")}
         >
           <X className="size-4" />
         </button>
@@ -179,20 +183,17 @@ export function InlineEditorPopover({ editor }: { editor: Editor | null }) {
         onChange={(e) => setDraft(e.target.value)}
         rows={rows}
         placeholder={
-          target.kind === "math" ? "LaTeX expression" : "Footnote body"
+          target.kind === "math" ? ui("LaTeX expression") : ui("Footnote body")
         }
         className="mt-2 w-full resize-y rounded-md border border-border bg-background p-2 font-mono text-sm outline-none focus:border-primary"
       />
       <div className="mt-2 flex items-center justify-end gap-2">
         <span className="mr-auto text-[11px] text-muted-foreground">
-          Ctrl+Enter to save · Escape to cancel
-        </span>
+          {ui("Ctrl+Enter to save · Escape to cancel")}</span>
         <Button size="sm" variant="outline" onClick={close}>
-          Cancel
-        </Button>
+          {ui("Cancel")}</Button>
         <Button size="sm" onClick={save}>
-          Save
-        </Button>
+          {ui("Save")}</Button>
       </div>
     </div>
   );

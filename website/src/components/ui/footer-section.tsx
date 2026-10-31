@@ -1,9 +1,12 @@
 "use client";
 
+
+import {useUiText} from "@/i18n/use-ui-text";
 import { motion } from "motion/react";
 import Image from "next/image";
-import Link from "next/link";
-import { usePathname } from "next/navigation";
+import {Link as Link} from "@/i18n/navigation";
+import {usePathname} from "@/i18n/navigation";
+
 import type { ComponentProps, ReactNode } from "react";
 import { scrollToTop } from "@/lib/scroll";
 
@@ -58,6 +61,8 @@ const footerLinks: FooterSection[] = [
 ];
 
 export function Footer() {
+  const ui = useUiText();
+
   const pathname = usePathname();
   const onBrandClick = (event: React.MouseEvent<HTMLAnchorElement>) => {
     if (pathname === "/") {
@@ -83,20 +88,17 @@ export function Footer() {
           >
             <Image
               src="/logo.png"
-              alt="SomVerba"
+              alt={ui("SomVerba")}
               width={64}
               height={64}
               className="size-16 rounded-xl object-cover"
             />
-            SomVerba <span className="font-normal text-primary">AI</span>
+            {ui("SomVerba ")}<span className="font-normal text-primary">{ui("AI")}</span>
           </Link>
           <p className="max-w-xs text-sm leading-6 text-muted-foreground">
-            The intelligent writing workspace. Write clearly, research
-            confidently, communicate what matters.
-          </p>
+            {ui("The intelligent writing workspace. Write clearly, research confidently, communicate what matters.")}</p>
           <p className="mt-8 text-sm text-muted-foreground md:mt-0">
-            © {new Date().getFullYear()} SomVerba AI. All rights reserved.
-          </p>
+            © {new Date().getFullYear()}{ui(" SomVerba AI. All rights reserved.")}</p>
         </AnimatedContainer>
 
         <div className="mt-10 grid grid-cols-2 gap-8 md:grid-cols-4 xl:col-span-2 xl:mt-0">
@@ -104,11 +106,11 @@ export function Footer() {
             <AnimatedContainer key={section.label} delay={0.1 + index * 0.1}>
               <div className="mb-10 md:mb-0">
                 <h3 className="text-xs font-semibold uppercase tracking-[0.14em] text-foreground">
-                  {section.label}
+                  {ui(section.label)}
                 </h3>
                 <ul className="mt-4 space-y-2 text-sm text-muted-foreground">
                   {section.links.map((link) => (
-                    <li key={link.title}>
+                    <li key={ui(link.title)}>
                       <Link
                         href={link.href}
                         className="inline-flex items-center transition-all duration-300 hover:text-foreground"

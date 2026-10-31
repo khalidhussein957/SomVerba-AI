@@ -10,5 +10,6 @@
     "NEON_AUTH_URL": "http://localhost:3200",
     "NEON_AUTH_SECRET": "local-e2e-only-secret-at-least-thirty-two-characters"
   },
-  "hyperdrive": [{"binding": "HYPERDRIVE", "id": "00000000000000000000000000000000", "localConnectionString": "postgresql://postgres:local-test-only@127.0.0.1:55432/somverba_test"}]
+  "hyperdrive": [{"binding": "HYPERDRIVE", "id": "00000000000000000000000000000000", "localConnectionString": "postgresql://postgres:local-test-only@127.0.0.1:55432/somverba_test"}],
+  "r2_buckets": [{"binding": "FILES", "bucket_name": "somverba-test-files"}]
 }

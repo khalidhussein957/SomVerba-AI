@@ -10,11 +10,12 @@ import type { Id } from "@/lib/postgres/ids";
 export async function convertDocx(
   file: File,
   generateUploadUrl: (args: Record<string, never>) => Promise<string>,
-  importDocx: (args: { storageId: Id<"_storage"> }) => Promise<{
+  importDocx: (args: { storageId: Id<"_storage">;documentId?:string }) => Promise<{
     json: string;
     title: string;
     warnings: string[];
   }>,
+  documentId?:string,
 ) {
   const url = await generateUploadUrl({});
   const res = await fetch(url, {
@@ -24,5 +25,5 @@ export async function convertDocx(
   });
   if (!res.ok) throw new Error(`Upload failed (${res.status})`);
   const { storageId } = (await res.json()) as { storageId: Id<"_storage"> };
-  return await importDocx({ storageId });
+  return await importDocx({ storageId,...(documentId?{documentId}:{}) });
 }

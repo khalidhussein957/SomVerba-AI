@@ -1,5 +1,7 @@
 "use client";
 
+
+import {useUiText} from "@/i18n/use-ui-text";
 import { useEditorState, type Editor } from "@tiptap/react";
 import {
   Bold,
@@ -36,6 +38,8 @@ export function CompactToolbar({
   canEdit: boolean;
   wordCount: number;
 }) {
+  const ui = useUiText();
+
   const state = useEditorState({
     editor,
     selector: ({ editor: e }) => ({
@@ -61,13 +65,13 @@ export function CompactToolbar({
         <span className="font-semibold text-foreground">
           {wordCount.toLocaleString()}
         </span>{" "}
-        <span className="text-muted-foreground">words</span>
+        <span className="text-muted-foreground">{ui("words")}</span>
       </div>
 
       {canEdit && (
         <div className="pointer-events-auto flex items-center gap-0.5 rounded-xl border border-border bg-card/95 p-1 shadow-sm backdrop-blur">
           <select
-            aria-label="Text style"
+            aria-label={ui("Text style")}
             value={state.style}
             onChange={(e) =>
               TEXT_STYLES.find((s) => s.value === e.target.value)
@@ -78,19 +82,19 @@ export function CompactToolbar({
           >
             {TEXT_STYLES.map((s) => (
               <option key={s.value} value={s.value}>
-                {s.label}
+                {ui(s.label)}
               </option>
             ))}
           </select>
           <Divider />
-          <RBtn label="Bold" active={state.bold} onClick={() => chain().toggleBold().run()}>
+          <RBtn label={ui("Bold")} active={state.bold} onClick={() => chain().toggleBold().run()}>
             <Bold className="size-4" />
           </RBtn>
-          <RBtn label="Italic" active={state.italic} onClick={() => chain().toggleItalic().run()}>
+          <RBtn label={ui("Italic")} active={state.italic} onClick={() => chain().toggleItalic().run()}>
             <Italic className="size-4" />
           </RBtn>
           <RBtn
-            label="Underline"
+            label={ui("Underline")}
             active={state.underline}
             onClick={() => chain().toggleUnderline().run()}
           >
@@ -98,25 +102,25 @@ export function CompactToolbar({
           </RBtn>
           <Divider />
           <RBtn
-            label="Bulleted list"
+            label={ui("Bulleted list")}
             active={state.bullet}
             onClick={() => chain().toggleBulletList().run()}
           >
             <List className="size-4" />
           </RBtn>
           <RBtn
-            label="Numbered list"
+            label={ui("Numbered list")}
             active={state.ordered}
             onClick={() => chain().toggleOrderedList().run()}
           >
             <ListOrdered className="size-4" />
           </RBtn>
           <Divider />
-          <RBtn label="Link" active={state.link} onClick={() => insertLinkPrompt(editor)}>
+          <RBtn label={ui("Link")} active={state.link} onClick={() => insertLinkPrompt(editor)}>
             <Link2 className="size-4" />
           </RBtn>
           <RBtn
-            label="Clear formatting"
+            label={ui("Clear formatting")}
             onClick={() => chain().unsetAllMarks().clearNodes().run()}
           >
             <RemoveFormatting className="size-4" />

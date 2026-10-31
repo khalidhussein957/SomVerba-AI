@@ -92,12 +92,14 @@ export const svResearchReports = pgTable("sv_research_reports", {
 	id: text().primaryKey().notNull(),
 	projectId: text("project_id").notNull(),
 	uploadedBy: text("uploaded_by").notNull(),
+	originalFileId: text("original_file_id"),
 	name: text().notNull(),
 	content: text().notNull(),
 	sha256: text().notNull(),
 	createdAt: timestamp("created_at", { withTimezone: true, mode: 'date' }).defaultNow().notNull(),
 }, (table) => [
 	index("sv_reports_project").using("btree", table.projectId.asc().nullsLast()),
+	foreignKey({columns:[table.originalFileId],foreignColumns:[svEditorUploads.id],name:"sv_research_reports_original_file_id_fkey"}).onDelete("set null"),
 	foreignKey({
 			columns: [table.projectId],
 			foreignColumns: [svProjects.id],
@@ -386,7 +388,8 @@ export const svChatMessages = pgTable("sv_chat_messages", {
 export const svAiFeedback = pgTable("sv_ai_feedback", {
 	requestId: text("request_id").primaryKey().notNull(),
 	userId: text("user_id").notNull(),
-	rating: text().notNull(),
+	rating: text(),
+	outcome: text(),
 	comment: text(),
 	updatedAt: timestamp("updated_at", { withTimezone: true, mode: 'date' }).defaultNow().notNull(),
 }, (table) => [
@@ -401,6 +404,8 @@ export const svAiFeedback = pgTable("sv_ai_feedback", {
 			name: "sv_ai_feedback_user_id_fkey"
 		}),
 	check("sv_ai_feedback_rating_check", sql`rating = ANY (ARRAY['up'::text, 'down'::text])`),
+	check("sv_ai_feedback_outcome_check", sql`outcome = ANY (ARRAY['accepted'::text, 'rejected'::text])`),
+	check("sv_ai_feedback_value_check", sql`rating IS NOT NULL OR outcome IS NOT NULL`),
 ]);
 
 export const svCreditPacks = pgTable("sv_credit_packs", {
@@ -586,13 +591,19 @@ export const svEditorUploads = pgTable("sv_editor_uploads", {
 	contentType: text("content_type"),
 
 	bytes: bytea("bytes"),
+	objectKey: text("object_key").unique("sv_editor_uploads_object_key_key"),
+	byteSize: bigint("byte_size", {mode: 'bigint'}),
 	name: text(),
 	state: text().default('pending').notNull(),
 	error: text(),
 	createdAt: timestamp("created_at", { withTimezone: true, mode: 'date' }).defaultNow().notNull(),
 	processingStartedAt: timestamp("processing_started_at", { withTimezone: true, mode: 'date' }),
 	processingId: text("processing_id"),
+	importExpiresAt: timestamp("import_expires_at", {withTimezone:true,mode:'date'}),
+	importParentId: text("import_parent_id"),
 }, (table) => [
+	foreignKey({columns:[table.importParentId],foreignColumns:[table.id],name:"sv_editor_uploads_import_parent_id_fkey"}).onDelete("set null"),
+	index("sv_editor_uploads_import_expiry").on(table.importExpiresAt).where(sql`import_expires_at IS NOT NULL`),
 	index("sv_editor_uploads_workspace").using("btree", table.workspaceId.asc().nullsLast()),
 	foreignKey({
 			columns: [table.documentId],
@@ -611,7 +622,13 @@ export const svEditorUploads = pgTable("sv_editor_uploads", {
 		}).onDelete("cascade"),
 	unique("sv_editor_uploads_token_hash_key").on(table.tokenHash),
 	check("sv_editor_uploads_purpose_check", sql`purpose = ANY (ARRAY['image'::text, 'import'::text, 'research'::text])`),
+	check("sv_editor_uploads_byte_size_check", sql`byte_size >= 0`),
 ]);
+
+export const svFileDeletions = pgTable("sv_file_deletions", {
+	objectKey: text("object_key").primaryKey(),
+	createdAt: timestamp("created_at", {withTimezone: true, mode: 'date'}).defaultNow().notNull(),
+});
 
 export const svWritingProfiles = pgTable("sv_writing_profiles", {
 	userId: text("user_id").primaryKey().notNull(),

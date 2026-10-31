@@ -1,17 +1,22 @@
 "use client";
 
+
+import {useUiText} from "@/i18n/use-ui-text";
 import {request} from "@/lib/postgres/client";
 import {useAppAuth,usePostgresSession,useAdminAccess} from "@/lib/postgres/session";
 import {useMutation} from "@tanstack/react-query";
 import { LogOut, ShieldCheck } from "lucide-react";
 import Image from "next/image";
-import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import {Link as Link} from "@/i18n/navigation";
+import {usePathname,useRouter} from "@/i18n/navigation";
+
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { NotificationsMenu } from "./notifications-menu";
 
 export function DashboardHeader() {
+  const ui = useUiText();
+
   const router = useRouter();
   const pathname = usePathname();
   const { signOut } = useAppAuth();
@@ -47,13 +52,13 @@ export function DashboardHeader() {
         >
           <Image
             src="/logo.png"
-            alt="SomVerba"
+            alt={ui("SomVerba")}
             width={52}
             height={52}
             className="size-12 rounded-xl object-cover"
           />
           <span className="text-base">
-            SomVerba <span className="font-normal text-primary">AI</span>
+            {ui("SomVerba ")}<span className="font-normal text-primary">{ui("AI")}</span>
           </span>
         </Link>
         <div className="ms-auto flex items-center gap-3">
@@ -69,7 +74,7 @@ export function DashboardHeader() {
               className="inline-flex h-8 items-center gap-1.5 rounded-md border border-primary/30 bg-primary/10 px-3 text-xs font-semibold text-primary hover:bg-primary/15"
             >
               <ShieldCheck className="size-3.5" />
-              {onAdminPage ? "Dashboard" : "Admin"}
+              {onAdminPage ? ui("Dashboard") : ui("Admin")}
             </Link>
           )}
           <Button
@@ -78,8 +83,7 @@ export function DashboardHeader() {
             onClick={onSignOut}
             disabled={signingOut}
           >
-            <LogOut className="size-4" /> Sign out
-          </Button>
+            <LogOut className="size-4" />{ui(" Sign out")}</Button>
         </div>
       </div>
     </header>

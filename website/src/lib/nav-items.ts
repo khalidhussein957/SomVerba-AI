@@ -1,7 +1,5 @@
 import {
   Activity,
-  BarChart3,
-  BookMarked,
   Bot,
   Building2,
   CreditCard,
@@ -10,13 +8,10 @@ import {
   LayoutDashboard,
   LibraryBig,
   MessageSquareText,
-  Puzzle,
   Search,
   Server,
   Settings,
   ShieldAlert,
-  Sparkles,
-  UsersRound,
   Users,
   Wallet,
 } from "lucide-react";
@@ -41,35 +36,12 @@ export const userNavGroups: NavGroup[] = [
   {
     label: "Workspace",
     items: [
-      { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
-      { href: "/dashboard/workspace", label: "Writing", icon: Sparkles },
-      { href: "/dashboard/projects", label: "Projects", icon: FolderKanban },
+      { href: "/dashboard", label: "Home", icon: LayoutDashboard },
       { href: "/dashboard/documents", label: "Documents", icon: FileText },
-      { href: "/dashboard/team", label: "Team", icon: UsersRound },
-      { href: "/dashboard/ai-assistant", label: "AI Assistant", icon: Bot },
-    ],
-  },
-  {
-    label: "Research",
-    items: [
-      { href: "/dashboard/research", label: "Sources", icon: Search },
-      { href: "/dashboard/citations", label: "Citations", icon: BookMarked },
-      {
-        href: "/dashboard/analytics",
-        label: "Analytics",
-        icon: BarChart3,
-      },
-    ],
-  },
-  {
-    label: "Setup",
-    items: [
-      {
-        href: "/dashboard/organization",
-        label: "Organization",
-        icon: Building2,
-      },
-      { href: "/dashboard/extension", label: "Extension", icon: Puzzle },
+      { href: "/dashboard/projects", label: "Projects", icon: FolderKanban },
+      { href: "/dashboard/library", label: "Library", icon: LibraryBig },
+      { href: "/dashboard/find-papers", label: "Find papers", icon: Search },
+      { href: "/dashboard/ai-assistant", label: "AI Chat", icon: Bot },
     ],
   },
 ];
@@ -78,10 +50,16 @@ export const userNavGroups: NavGroup[] = [
  * Legacy flat export retained for callers that don't consume the
  * grouped shape. Prefer `userNavGroups` for new code.
  */
-export const userNav: NavItem[] = userNavGroups.flatMap((g) => g.items).concat([
-  { href: "/dashboard/subscription", label: "Subscription", icon: CreditCard },
-  { href: "/dashboard/settings", label: "Settings", icon: Settings },
-]);
+export const userNav: NavItem[] = userNavGroups
+  .flatMap((g) => g.items)
+  .concat([
+    {
+      href: "/dashboard/subscription",
+      label: "Subscription",
+      icon: CreditCard,
+    },
+    { href: "/dashboard/settings", label: "Settings", icon: Settings },
+  ]);
 
 export const adminNavGroups: NavGroup[] = [
   {

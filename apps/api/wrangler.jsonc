@@ -9,5 +9,6 @@
   "triggers": {"crons": ["* * * * *"]},
   "alias": {"pdf-parse/lib/pdf-parse.js": "./src/pdf.ts", "node-ensure": "./src/node-ensure.cjs"},
   "limits": {"cpu_ms": 300000},
-  "hyperdrive": [{"binding": "HYPERDRIVE", "id": "00000000000000000000000000000000"}]
+  "hyperdrive": [{"binding": "HYPERDRIVE", "id": "00000000000000000000000000000000"}],
+  "r2_buckets": [{"binding": "FILES", "bucket_name": "somverba-private-files"}]
 }

@@ -1,5 +1,7 @@
 "use client";
 
+
+import {useUiText} from "@/i18n/use-ui-text";
 import {request} from "@/lib/postgres/client";
 import {usePostgresSession} from "@/lib/postgres/session";
 
@@ -39,6 +41,8 @@ export function MentionInput({
   placeholder?: string;
   className?: string;
 }) {
+  const ui = useUiText();
+
   const inputRef = useRef<HTMLInputElement>(null);
   const [pickerState, setPickerState] = useState<{
     query: string;
@@ -209,8 +213,7 @@ export function MentionInput({
           onMouseDown={(e) => e.preventDefault()}
         >
           <p className="px-2 py-1 text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
-            Mention
-          </p>
+            {ui("Mention")}</p>
           <ul className="grid gap-0.5">
             {filtered.map((m, i) => (
               <li key={String(m._id)}>

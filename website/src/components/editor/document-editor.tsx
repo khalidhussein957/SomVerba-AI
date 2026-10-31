@@ -1,9 +1,11 @@
 "use client";
 
+
+import {useUiText} from "@/i18n/use-ui-text";
 import { Dialog } from "@base-ui/react/dialog";
 import { api, callEditor, useQuery, useMutation, useAction } from "@/lib/postgres/editor-api";
-import {DocumentRecovery} from '@/app/postgres/document-recovery';
-import { PostgresEditor, type EditorControls } from "@/app/postgres/editor";
+import {DocumentRecovery} from "@/app/[locale]/postgres/document-recovery";
+import { PostgresEditor, type EditorControls } from "@/app/[locale]/postgres/editor";
 import { usePostgresSession } from "@/lib/postgres/session";
 import { postgresEditorExtensions as EDITOR_EXTENSIONS } from "@/lib/postgres/editor-schema";
 import type { Id } from "@/lib/postgres/ids";
@@ -22,8 +24,9 @@ import {
   PanelRightOpen,
   Sparkles,
 } from "lucide-react";
-import Link from "next/link";
-import { useRouter } from "next/navigation";
+import {Link as Link} from "@/i18n/navigation";
+import {useRouter} from "@/i18n/navigation";
+
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
@@ -159,14 +162,18 @@ function htmlToMarkdown(html: string): string {
  */
 
 export function DocumentEditor({docId}:{docId:Id<"documents">}) {
+  const ui = useUiText();
+
   const session=usePostgresSession();
   const doc=useQuery(api.documents.get,{id:docId});
-  if(!session.data || doc===undefined)return <p>Loading document…</p>;
-  if(!doc)return <><p role="alert">Document not found.</p><DocumentRecovery userId={session.data.user.id} id={docId}/></>;
+  if(!session.data || doc===undefined)return <p>{ui("Loading document…")}</p>;
+  if(!doc)return <><p role="alert">{ui("Document not found.")}</p><DocumentRecovery userId={session.data.user.id} id={docId}/></>;
   return <PostgresEditor key={docId} project={{id:docId,role:doc.role,archived:doc.archived}} userId={session.data.user.id} resource="documents"
     renderEditor={controls=><DocumentEditorUI key={docId} docId={docId} controls={controls}/>}/>;
 }
 function DocumentEditorUI({docId,controls}:{docId:Id<"documents">;controls:EditorControls}) {
+  const ui = useUiText();
+
   const {editor,pending:unsynced}=controls;
   const router = useRouter();
   const doc = useQuery(api.documents.get, { id: docId });
@@ -966,7 +973,7 @@ function DocumentEditorUI({docId,controls}:{docId:Id<"documents">;controls:Edito
         json,
         title: importedTitle,
         warnings,
-      } = await convertDocx(file, generateImportUploadUrl, importDocxAction);
+      } = await convertDocx(file, generateImportUploadUrl, importDocxAction,docId);
       const parsed = JSON.parse(json);
       // ProseMirror will throw a friendly-ish error if the imported
       // tree is schema-invalid — guard the setContent call so a bad
@@ -1239,23 +1246,20 @@ function DocumentEditorUI({docId,controls}:{docId:Id<"documents">;controls:Edito
   if (doc === undefined) {
     return (
       <div className="flex items-center gap-2 text-sm text-muted-foreground">
-        <Loader2 className="size-4 animate-spin" /> Loading document…
-      </div>
+        <Loader2 className="size-4 animate-spin" />{ui(" Loading document…")}</div>
     );
   }
   if (doc === null) {
     return (
       <div className="rounded-2xl border border-border bg-card p-8 text-center">
-        <p className="font-semibold">Document not found</p>
+        <p className="font-semibold">{ui("Document not found")}</p>
         <p className="mt-2 text-sm text-muted-foreground">
-          It may have been deleted, or it belongs to another account.
-        </p>
+          {ui("It may have been deleted, or it belongs to another account.")}</p>
         <Link
           href="/dashboard/documents"
           className="mt-6 inline-flex text-sm font-semibold text-primary hover:underline"
         >
-          Back to documents
-        </Link>
+          {ui("Back to documents")}</Link>
       </div>
     );
   }
@@ -1334,8 +1338,7 @@ function DocumentEditorUI({docId,controls}:{docId:Id<"documents">;controls:Edito
           href="/dashboard/documents"
           className="text-xs font-semibold text-muted-foreground hover:text-foreground"
         >
-          ← All documents
-        </Link>
+          {ui("← All documents")}</Link>
         <div className="flex items-center gap-3 text-xs text-muted-foreground">
           <CollabPresence docId={docId} />
           <SaveIndicator
@@ -1348,13 +1351,11 @@ function DocumentEditorUI({docId,controls}:{docId:Id<"documents">;controls:Edito
             {grammarLoading ? (
               <>
                 <Loader2 className="size-3 animate-spin text-primary" />
-                Suggesting…
-              </>
+                {ui("Suggesting…")}</>
             ) : (
               <>
                 <BookOpen className="size-3 text-primary" />
-                Live suggestions on
-              </>
+                {ui("Live suggestions on")}</>
             )}
           </span>
           {truncated && (
@@ -1363,17 +1364,15 @@ function DocumentEditorUI({docId,controls}:{docId:Id<"documents">;controls:Edito
               title={`Your plan allows ${maxInputChars} chars per check. Only the most recent ${maxInputChars} chars are being checked.`}
             >
               <AlertTriangle className="size-3" />
-              Checking last {maxInputChars} chars
-            </span>
+              {ui("Checking last ")}{maxInputChars}{ui(" chars")}</span>
           )}
           {!canEdit && doc !== null && doc !== undefined && (
             <span
               className="inline-flex items-center gap-1.5 rounded-full bg-muted px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground"
-              title="You have viewer access. Ask a workspace admin to grant editor rights."
+              title={ui("You have viewer access. Ask a workspace admin to grant editor rights.")}
             >
               <Eye className="size-3" />
-              Read-only
-            </span>
+              {ui("Read-only")}</span>
           )}
           {workspaceSystemPrompt && (
             <span
@@ -1381,8 +1380,7 @@ function DocumentEditorUI({docId,controls}:{docId:Id<"documents">;controls:Edito
               title={`Workspace admin's instructions are applied to every AI action here:\n\n${workspaceSystemPrompt.length > 200 ? `${workspaceSystemPrompt.slice(0, 200)}…` : workspaceSystemPrompt}`}
             >
               <Sparkles className="size-3" />
-              Workspace AI on
-            </span>
+              {ui("Workspace AI on")}</span>
           )}
           <Button
             variant="outline"
@@ -1391,39 +1389,38 @@ function DocumentEditorUI({docId,controls}:{docId:Id<"documents">;controls:Edito
             aria-pressed={ribbonVisible}
             title={
               ribbonVisible
-                ? "Switch to the compact toolbar"
-                : "Show the full ribbon (insert, layout, references, export)"
+                ? ui("Switch to the compact toolbar")
+                : ui("Show the full ribbon (insert, layout, references, export)")
             }
           >
             <PanelTop className="size-4" />
-            Ribbon
-          </Button>
+            {ui("Ribbon")}</Button>
           <Button
             variant="outline"
             size="sm"
             onClick={toggleFocusMode}
-            aria-label={focusMode ? "Exit focus mode" : "Enter focus mode"}
-            title={focusMode ? "Exit focus mode" : "Enter focus mode"}
+            aria-label={focusMode ? ui("Exit focus mode") : ui("Enter focus mode")}
+            title={focusMode ? ui("Exit focus mode") : ui("Enter focus mode")}
           >
             {focusMode ? (
               <Minimize2 className="size-4" />
             ) : (
               <Maximize2 className="size-4" />
             )}
-            {focusMode ? "Exit focus" : "Focus"}
+            {focusMode ? ui("Exit focus") : ui("Focus")}
           </Button>
           <Button
             variant="outline"
             size="sm"
             onClick={() => setPanelOpen(!panelOpen)}
-            aria-label={panelOpen ? "Hide suggestions" : "Show suggestions"}
+            aria-label={panelOpen ? ui("Hide suggestions") : ui("Show suggestions")}
           >
             {panelOpen ? (
               <PanelRightClose className="size-4" />
             ) : (
               <PanelRightOpen className="size-4" />
             )}
-            {panelOpen ? "Hide" : "Show"}
+            {panelOpen ? ui("Hide") : ui("Show")}
             {!panelOpen && grammarCount > 0 && (
               <span className="ms-1 rounded-full bg-primary px-1.5 text-[10px] font-bold text-primary-foreground">
                 {grammarCount}
@@ -1432,8 +1429,7 @@ function DocumentEditorUI({docId,controls}:{docId:Id<"documents">;controls:Edito
           </Button>
           {canEdit && (
             <Button variant="outline" size="sm" onClick={onDelete}>
-              Delete
-            </Button>
+              {ui("Delete")}</Button>
           )}
         </div>
       </div>
@@ -1444,7 +1440,7 @@ function DocumentEditorUI({docId,controls}:{docId:Id<"documents">;controls:Edito
           setTitle(e.target.value);
           debouncedSaveTitle(e.target.value);
         }}
-        placeholder="Untitled"
+        placeholder={ui("Untitled")}
         readOnly={!canEdit}
         className="h-14 rounded-none border-0 bg-transparent px-8 text-3xl font-semibold tracking-tight shadow-none focus-visible:ring-0 read-only:cursor-default"
       />
@@ -1632,6 +1628,8 @@ function RestoreConfirmDialog({
   onCancel: () => void;
   onConfirm: () => void;
 }) {
+  const ui = useUiText();
+
   return (
     <Dialog.Root
       open={open}
@@ -1643,19 +1641,14 @@ function RestoreConfirmDialog({
         <Dialog.Backdrop className="fixed inset-0 z-50 bg-foreground/40 backdrop-blur-sm" />
         <Dialog.Popup className="fixed left-1/2 top-1/2 z-50 w-[92vw] max-w-md -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-border bg-card p-6 shadow-2xl">
           <Dialog.Title className="text-lg font-semibold text-foreground">
-            Restore this version?
-          </Dialog.Title>
+            {ui("Restore this version?")}</Dialog.Title>
           <Dialog.Description className="mt-2 text-sm text-muted-foreground">
-            Your current draft will be captured as a checkpoint first, so
-            you can roll back the restore from the History tab if needed.
-          </Dialog.Description>
+            {ui("Your current draft will be captured as a checkpoint first, so you can roll back the restore from the History tab if needed.")}</Dialog.Description>
           <div className="mt-6 flex justify-end gap-2">
             <Button variant="outline" size="sm" onClick={onCancel}>
-              Cancel
-            </Button>
+              {ui("Cancel")}</Button>
             <Button size="sm" onClick={onConfirm}>
-              Restore
-            </Button>
+              {ui("Restore")}</Button>
           </div>
         </Dialog.Popup>
       </Dialog.Portal>

@@ -9,6 +9,7 @@ export default defineConfig({
     },
   },
   test: {
+    setupFiles: ['./website/test/i18n-default-setup.ts'],
     // Bound memory use when jsdom and provider SDK suites run together.
     maxWorkers: 2,
     // Transform the website dependency so resolve.dedupe shares the renderer's React.
