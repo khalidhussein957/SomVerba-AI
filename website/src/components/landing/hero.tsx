@@ -1,108 +1,157 @@
 "use client";
 
-import { ArrowRight, Sparkles } from "lucide-react";
-import Link from "next/link";
-import { WorkspacePreview } from "@/components/landing/workspace-preview";
-import { AnimatedContainer } from "@/components/ui/animated-container";
+import {useUiText} from "@/i18n/use-ui-text";
+import {useLocale} from 'next-intl';
+import {localePath, type Locale} from '@/i18n/paths';
+import { useRef, useState, useSyncExternalStore, type FormEvent } from "react";
+import {
+  ArrowRight,
+  ArrowUpRight,
+  FileText,
+  PenLine,
+  Search,
+} from "lucide-react";
+import { readLandingDraft, saveLandingDraft } from "@/lib/landing-draft";
+
+const tasks = [
+  {
+    name: "Write",
+    icon: PenLine,
+    placeholder: "I want to write a research proposal about…",
+    example:
+      "Help me write a research proposal about access to education in Somalia.",
+  },
+  {
+    name: "Research",
+    icon: Search,
+    placeholder: "Help me explore a research topic or question…",
+    example:
+      "Help me turn access to education into a focused research question.",
+  },
+  {
+    name: "Improve",
+    icon: FileText,
+    placeholder: "Paste a paragraph you would like to improve…",
+    example:
+      "Improve this sentence for an academic paper: This study looks at why students leave school.",
+  },
+];
+const subscribeToDraft = () => () => {};
 
 export function LandingHero() {
+  const ui = useUiText();
+  const locale=useLocale() as Locale;
+
+  const stored = useSyncExternalStore(
+    subscribeToDraft,
+    readLandingDraft,
+    () => null,
+  );
+  const [edited, setDraft] = useState<string | null>(null);
+  const draft = edited ?? stored ?? "";
+  const [task, setTask] = useState(0);
+  const [error, setError] = useState("");
+  const [leaving, setLeaving] = useState(false);
+  const input = useRef<HTMLTextAreaElement>(null);
+  function submit(event: FormEvent) {
+    if (!draft.trim() || leaving || stored === null) {
+      event.preventDefault();
+      return;
+    }
+    if (!saveLandingDraft(draft)) {
+      event.preventDefault();
+      setError(
+        "We couldn’t save your text. Allow site storage in your browser, then try again.",
+      );
+      return;
+    }
+    setLeaving(true);
+  }
   return (
-    <section className="relative overflow-hidden px-5 pb-16 pt-28 sm:px-8 sm:pb-24 sm:pt-32">
-      {/* grid background */}
-      <div
-        aria-hidden
-        className="pointer-events-none absolute inset-0 -z-10 opacity-50"
-        style={{
-          backgroundImage:
-            "linear-gradient(color-mix(in oklab, var(--foreground) 8%, transparent) 1px, transparent 1px), linear-gradient(90deg, color-mix(in oklab, var(--foreground) 8%, transparent) 1px, transparent 1px)",
-          backgroundSize: "56px 56px",
-        }}
-      />
-      {/* primary glow */}
-      <div
-        aria-hidden
-        className="pointer-events-none absolute inset-x-0 top-0 -z-10 h-[36rem]"
-        style={{
-          background:
-            "radial-gradient(ellipse 60% 50% at 50% 0%, color-mix(in oklab, var(--primary) 22%, transparent), transparent 70%)",
-        }}
-      />
-      {/* fade grid at bottom */}
-      <div
-        aria-hidden
-        className="pointer-events-none absolute inset-x-0 bottom-0 -z-10 h-52"
-        style={{
-          background:
-            "linear-gradient(to bottom, transparent, var(--background))",
-        }}
-      />
-
-      <div className="mx-auto flex max-w-4xl flex-col items-center text-center">
-        <AnimatedContainer onMount delay={0}>
-          <span className="inline-flex items-center gap-2 rounded-full border border-border bg-card px-3 py-1.5 text-xs font-medium text-secondary-foreground shadow-sm">
-            <Sparkles className="size-3.5 text-primary" />
-            The intelligent writing workspace
-          </span>
-        </AnimatedContainer>
-
-        <AnimatedContainer onMount delay={0.1}>
-          <h1 className="mt-8 text-balance text-5xl font-semibold leading-[1.02] tracking-[-0.045em] text-foreground sm:text-6xl lg:text-7xl">
-            Write better.{" "}
-            <span className="text-primary">Think clearer.</span>
-            <br />
-            <span className="text-secondary-foreground">Go further.</span>
-          </h1>
-        </AnimatedContainer>
-
-        <AnimatedContainer onMount delay={0.25}>
-          <p className="mt-7 max-w-2xl text-balance text-lg leading-8 text-muted-foreground">
-            SomVerba AI helps you turn ideas into clear, confident writing. Fix
-            grammar, sharpen tone, rewrite naturally, and research real academic
-            sources, all in one calm workspace.
-          </p>
-        </AnimatedContainer>
-
-        <AnimatedContainer onMount delay={0.4}>
-          <div className="mt-9 flex flex-wrap items-center justify-center gap-3">
-            <Link
-              href="/auth/sign-up?plan=free"
-              className="group inline-flex h-12 items-center gap-2 rounded-full bg-primary px-6 text-sm font-semibold text-primary-foreground shadow-lg shadow-primary/25 transition hover:opacity-90"
+    <section className="sv-hero" aria-labelledby="landing-title">
+      <h1 id="landing-title">
+        {ui("Research and writing,")}<br />
+        <em>{ui("with a little help.")}</em>
+      </h1>
+      <p className="sv-hero-description">
+        {ui("Your AI assistant for proposals, papers, and theses.")}<br className="sv-desktop-break" />{ui(" Start with an idea. We’ll help you find the words.")}</p>
+      <form
+        className="sv-composer"
+        action={localePath('/auth/sign-in',locale)}
+        method="get"
+        onSubmit={submit}
+        aria-label={ui("Start writing with SomVerba")}
+      >
+        <input
+          type="hidden"
+          name="redirect"
+          value={localePath('/dashboard/ai-assistant?from=landing',locale)}
+        />
+        <div
+          className="sv-task-switch"
+          role="group"
+          aria-label={ui("What would you like help with?")}
+        >
+          {tasks.map(({ name, icon: Icon }, index) => (
+            <button
+              key={name}
+              type="button"
+              aria-pressed={task === index}
+              onClick={() => {
+                setTask(index);
+                input.current?.focus();
+              }}
             >
-              Start writing for free
-              <ArrowRight className="size-4 transition group-hover:translate-x-0.5" />
-            </Link>
-            <Link
-              href="#product"
-              className="inline-flex h-12 items-center rounded-full border border-border bg-card px-6 text-sm font-semibold text-foreground transition hover:bg-muted"
-            >
-              See how it works
-            </Link>
-          </div>
-        </AnimatedContainer>
-
-        <AnimatedContainer onMount delay={0.55}>
-          <p className="mt-6 text-xs text-muted-foreground">
-            No credit card required · Start writing in seconds
-          </p>
-        </AnimatedContainer>
-      </div>
-
-      {/* Floating preview */}
-      <AnimatedContainer onMount delay={0.6}>
-        <div className="relative mx-auto mt-20 max-w-6xl">
-          <div
-            aria-hidden
-            className="absolute -inset-6 -z-10 rounded-3xl opacity-70 blur-2xl"
-            style={{
-              background:
-                "radial-gradient(ellipse at center, color-mix(in oklab, var(--primary) 28%, transparent), transparent 70%)",
-            }}
-          />
-          <div className="rounded-2xl border border-border bg-card p-2 shadow-2xl shadow-foreground/10 sm:p-3">
-            <WorkspacePreview />
-          </div>
+              <Icon size={16} aria-hidden />
+              {ui(name)}
+            </button>
+          ))}
         </div>
-      </AnimatedContainer>
+        <label className="sr-only" htmlFor="research-prompt">
+          {ui("What would you like help with?")}</label>
+        <textarea
+          ref={input}
+          id="research-prompt"
+          value={draft}
+          onChange={(event) => {
+            setDraft(event.target.value);
+            setError("");
+          }}
+          placeholder={ui(tasks[task].placeholder)}
+          rows={3}
+          maxLength={4000}
+          disabled={leaving || stored === null}
+        />
+        <div className="sv-composer-bottom">
+          <span>{ui("Make a start. It doesn’t need to be perfect.")}</span>
+          <button
+            className="sv-primary"
+            type="submit"
+            disabled={!draft.trim() || leaving || stored === null}
+          >
+            {leaving ? ui("Opening sign in…") : ui("Continue")}
+            <ArrowRight size={17} aria-hidden />
+          </button>
+        </div>
+        {error && (
+          <p className="sv-form-error" role="alert">
+            {ui(error)}
+          </p>
+        )}
+      </form>
+      <div className="sv-composer-help">
+        <button
+          type="button"
+          onClick={() => {
+            setDraft(ui(tasks[task].example));
+            input.current?.focus();
+          }}
+        >
+          {ui("Try an example ")}<ArrowUpRight size={13} aria-hidden />
+        </button>
+        <span>{ui("Sign in to continue. A paid plan is required.")}</span>
+      </div>
+      <p className="sv-hero-note">{ui("Your ideas. Your voice. Your work.")}</p>
     </section>
   );
 }

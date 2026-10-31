@@ -1,3 +1,4 @@
+import {bindImportedImages} from './imported-images';
 import {replaceDocument} from '../../lib/postgres/replace-document';
 import {validDoi} from '../../../../shared/research-metadata';
 import {importGoogleDoc} from '../../../../shared/docx-import';
@@ -8,7 +9,7 @@ import {ApiError,transaction} from './db';
 import {documentAccess,documentService} from './documents';
 import {documentHistory} from './document-history';
 import {workspaceService} from './workspaces';
-import {editorFiles,sourceAccess} from './editor-files';
+import {editorFiles,sourceAccess,fileAccess} from './editor-files';
 import {researchService} from './research';
 import {billingService} from './billing';
 import {exportDocxDocument} from '../../../../shared/docx-export';
@@ -30,15 +31,16 @@ export function editorOperations(db:Pool){
   const w=a.workspaceId?workspace():undefined;if(w)await sourceAccess(db,user,w);
   const options=name==='documents.listForWorkspace'?z.object({cursor:z.string().regex(/^\d+$/).nullable(),numItems:z.number().int().min(1).max(100)}).parse(a.paginationOpts):null;
   const offset=options?.cursor?z.coerce.number().int().safe().nonnegative().parse(options.cursor):0;
+  const search=z.string().trim().max(200).default('').parse(a.search),activeOnly=z.boolean().default(false).parse(a.activeOnly);
   // List views only need metadata. Bound rows in SQL before mapping or serializing.
-  const rows=(await db.query(`SELECT d.id,d.title,d.revision,d.archived,d.workspace_id,d.updated_at,m.role FROM sv_documents d JOIN sv_effective_memberships m ON m.workspace_id=d.workspace_id AND m.user_id=$1 WHERE ($2::text IS NULL OR d.workspace_id=$2) ORDER BY d.updated_at DESC,d.id LIMIT $3 OFFSET $4`,[user,w??null,options?options.numItems+1:null,offset])).rows;
+  const rows=(await db.query(`SELECT d.id,d.title,d.revision,(d.archived OR coalesce(p.archived,false)) AS archived,coalesce(d.workspace_id,p.workspace_id) AS workspace_id,d.updated_at,m.role FROM sv_documents d LEFT JOIN sv_projects p ON p.id=d.project_id JOIN sv_effective_memberships m ON m.workspace_id=coalesce(d.workspace_id,p.workspace_id) AND m.user_id=$1 WHERE ($2::text IS NULL OR coalesce(d.workspace_id,p.workspace_id)=$2) AND ($5='' OR strpos(lower(d.title),lower($5))>0) AND (NOT $6 OR (NOT d.archived AND NOT coalesce(p.archived,false))) ORDER BY d.updated_at DESC,d.id LIMIT $3 OFFSET $4`,[user,w??null,options?options.numItems+1:null,offset,search,activeOnly])).rows;
   const all=rows.map(row=>({...row,_id:row.id,workspaceId:row.workspace_id,updatedAt:new Date(row.updated_at).getTime()}));
   if(!options)return all;
   return {page:all.slice(0,options.numItems),isDone:all.length<=options.numItems,continueCursor:String(offset+options.numItems)};
  }
  case 'documents.create':return (await docs.create(user,{title:a.title??'Untitled document',...(a.workspaceId?{workspaceId:a.workspaceId}:{})})).id;
  case 'documents.updateContent':{
-  if(a.contentJson!==undefined)await transaction(db,async tx=>{await documentAccess(tx,user,key(),true);const current=(await tx.query('SELECT content,version FROM sv_documents WHERE id=$1',[key()])).rows[0];if(current.version!==0||!postgresEditorSchema.nodeFromJSON(current.content).eq(postgresEditorSchema.node('doc',null,[postgresEditorSchema.node('paragraph')])))throw new ApiError(409,'Import into a new empty document');const content=postgresEditorSchema.nodeFromJSON(JSON.parse(z.string().max(1000000).parse(a.contentJson)));content.check();validateEditorTables(content);const replacement=replaceDocument(postgresEditorSchema.nodeFromJSON(current.content),content);for(let index=0;index<replacement.steps.length;index++)await tx.query('INSERT INTO sv_document_steps(document_id,version,client_id,step) VALUES($1,$2,$3,$4)',[key(),index+1,crypto.randomUUID(),replacement.steps[index].toJSON()]);await tx.query('UPDATE sv_documents SET content=$2,version=$3,updated_at=now() WHERE id=$1',[key(),replacement.doc.toJSON(),replacement.steps.length]);});
+  if(a.contentJson!==undefined)await transaction(db,async tx=>{await documentAccess(tx,user,key(),true);const current=(await tx.query('SELECT content,version FROM sv_documents WHERE id=$1',[key()])).rows[0];if(current.version!==0||!postgresEditorSchema.nodeFromJSON(current.content).eq(postgresEditorSchema.node('doc',null,[postgresEditorSchema.node('paragraph')])))throw new ApiError(409,'Import into a new empty document');const content=postgresEditorSchema.nodeFromJSON(JSON.parse(z.string().max(1000000).parse(a.contentJson)));content.check();validateEditorTables(content);await bindImportedImages(tx,user,key(),content.toJSON(),current.content);const replacement=replaceDocument(postgresEditorSchema.nodeFromJSON(current.content),content);for(let index=0;index<replacement.steps.length;index++)await tx.query('INSERT INTO sv_document_steps(document_id,version,client_id,step) VALUES($1,$2,$3,$4)',[key(),index+1,crypto.randomUUID(),replacement.steps[index].toJSON()]);await tx.query('UPDATE sv_documents SET content=$2,version=$3,updated_at=now() WHERE id=$1',[key(),replacement.doc.toJSON(),replacement.steps.length]);});
   if(a.title!==undefined){const current=await docs.get(user,key());await docs.rename(user,key(),{title:a.title,expectedRevision:a.expectedRevision??current.revision});}return null;
  }
  case 'documents.remove':return transaction(db,async tx=>{const access=await documentAccess(tx,user,key(),true);if(access.role!=='admin')throw new ApiError(403,'Administrator access required');await tx.query('DELETE FROM sv_documents WHERE id=$1',[key()]);return null;});
@@ -70,9 +72,9 @@ export function editorOperations(db:Pool){
  case 'files.listForWorkspace':return files.list(user,workspace());
  case 'files.saveUpload':return files.process(user,a);
  case 'files.remove':return files.remove(user,id.parse(a.fileId??a.id));
- case 'importDocx.fromGoogleDocs':return importGoogleDoc(z.string().max(2048).parse(a.url));
- case 'files.retryProcessing':{const row=(await db.query('SELECT user_id,workspace_id,name FROM sv_editor_uploads WHERE id=$1',[a.fileId??a.id])).rows[0];if(!row)throw new ApiError(404,'File not found');await sourceAccess(db,user,row.workspace_id,true);await files.process(user,{storageId:a.fileId??a.id,workspaceId:row.workspace_id,name:row.name});return null;}
- case 'importDocx.run':return files.convert(user,id.parse(a.storageId));
+ case 'importDocx.fromGoogleDocs':{const result=await importGoogleDoc(z.string().max(2048).parse(a.url));return {...result,json:await files.importImages(user,result.json)};}
+ case 'files.retryProcessing':{const row=(await db.query('SELECT user_id,workspace_id,name FROM sv_editor_uploads WHERE id=$1',[a.fileId??a.id])).rows[0];if(!row)throw new ApiError(404,'File not found');await fileAccess(db,user,row,true);await files.process(user,{storageId:a.fileId??a.id,workspaceId:row.workspace_id,name:row.name});return null;}
+ case 'importDocx.run':return files.convert(user,id.parse(a.storageId),a.documentId===undefined?undefined:id.parse(a.documentId));
  case 'exportDocx.run':{const doc=await document(user,key());return exportDocxDocument(doc);}
  default:return editorInteractions(db)(user,name,a);
  }

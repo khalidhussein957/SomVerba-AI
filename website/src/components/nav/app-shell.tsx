@@ -1,9 +1,12 @@
 "use client";
 
+import { useUiText } from "@/i18n/use-ui-text";
+import { LanguageSwitcher } from "@/i18n/language-switcher";
 import { api } from "@/lib/postgres/workspace-api";
-import {useOperationMutation as useMutation} from "@/lib/postgres/operations";
+import { useOperationMutation as useMutation } from "@/lib/postgres/operations";
 import { useEffect, type ReactNode } from "react";
 import { InvitationsBadge } from "@/components/dashboard/invitations-badge";
+import { NotificationsMenu } from "@/components/dashboard/notifications-menu";
 import { AppSidebar } from "@/components/nav/app-sidebar";
 import { Separator } from "@/components/ui/separator";
 import {
@@ -30,6 +33,8 @@ type Props = {
  *   the keyboard-shortcut listener alive on other routes.
  */
 export function AppShell({ children, section }: Props) {
+  const ui = useUiText();
+
   const focusMode = useUIStore((s) => s.focusMode);
   const ensureMinePersonal = useMutation(api.workspaces.ensureMinePersonal);
 
@@ -58,12 +63,14 @@ export function AppShell({ children, section }: Props) {
         {!focusMode && (
           <header className="sticky top-0 z-30 flex h-14 items-center gap-2 border-b border-border bg-background/85 px-4 backdrop-blur-xl">
             <SidebarTrigger />
+            <LanguageSwitcher />
             <Separator orientation="vertical" className="mx-1 h-6" />
             <span className="text-xs font-semibold uppercase tracking-[0.14em] text-muted-foreground">
-              {section === "admin" ? "Admin" : "Workspace"}
+              {section === "admin" ? ui("Admin") : ui("Workspace")}
             </span>
             {section === "user" && (
-              <div className="ml-auto">
+              <div className="ml-auto flex items-center gap-2">
+                <NotificationsMenu />
                 <InvitationsBadge />
               </div>
             )}
@@ -72,9 +79,7 @@ export function AppShell({ children, section }: Props) {
         {/* Focus mode only hides the chrome; the editor centres its
             own page, so no narrow container (it squeezed the page to
             ~450px beside the tool panel). */}
-        <div className="min-w-0 px-5 py-8 sm:px-8 lg:py-10">
-          {children}
-        </div>
+        <div className="min-w-0 px-5 py-8 sm:px-8 lg:py-10">{children}</div>
       </SidebarInset>
     </SidebarProvider>
   );

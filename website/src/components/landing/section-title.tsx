@@ -17,16 +17,16 @@ export function SectionTitle({
   inverse = false,
   className,
 }: SectionTitleProps) {
-  return (
+return (
     <div
       className={cn(
         centered ? "mx-auto max-w-2xl text-center" : "max-w-xl",
         className,
       )}
     >
-      <p className="text-xs font-semibold uppercase tracking-[0.2em] text-primary">
+      {eyebrow&&<p className="text-xs font-semibold uppercase tracking-[0.2em] text-primary">
         {eyebrow}
-      </p>
+      </p>}
       <h2
         className={cn(
           "mt-4 text-4xl font-semibold leading-[1.08] tracking-tight sm:text-5xl",

@@ -1,5 +1,7 @@
 "use client";
 
+
+import {useUiText} from "@/i18n/use-ui-text";
 import { api } from "@/lib/postgres/editor-api";
 import type { Id } from "@/lib/postgres/ids";
 import type { Editor } from "@tiptap/react";
@@ -38,6 +40,8 @@ export function MentionPicker({
   editor: Editor | null;
   workspaceId: Id<"workspaces"> | null;
 }) {
+  const ui = useUiText();
+
   const [state, setState] = useState<{
     query: string;
     from: number;
@@ -161,8 +165,7 @@ export function MentionPicker({
       onMouseDown={(e) => e.preventDefault()} // don't blur the editor
     >
       <p className="px-2 py-1 text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
-        Mention a workspace member
-      </p>
+        {ui("Mention a workspace member")}</p>
       <ul className="grid gap-0.5">
         {filtered.map((m, i) => (
           <li key={String(m._id)}>

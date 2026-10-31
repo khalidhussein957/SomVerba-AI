@@ -1,5 +1,7 @@
 "use client";
 
+
+import {useUiText} from "@/i18n/use-ui-text";
 import {request} from "@/lib/postgres/client";
 import {usePostgresSession} from "@/lib/postgres/session";
 import {useQuery} from "@tanstack/react-query";
@@ -11,6 +13,8 @@ import { Gauge } from "lucide-react";
  * users.myUsage which returns plan + limits + counters in one call.
  */
 export function UsageCard({workspaceId}:{workspaceId?:string}={}) {
+  const ui = useUiText();
+
   const user=usePostgresSession().data?.user.id;
   const {data:usage,error}=useQuery({queryKey:['postgres',user,'usage',workspaceId],enabled:!!user,queryFn:()=>request<{planName:string;smallCount:number;largeCount:number;smallQuota:number;largeQuota:number;maxInputChars:number}>(`billing/usage${workspaceId?`?workspaceId=${encodeURIComponent(workspaceId)}`:''}`),refetchInterval:5000});
   if(error)return <p role="alert">{error.message}</p>;
@@ -18,8 +22,7 @@ export function UsageCard({workspaceId}:{workspaceId?:string}={}) {
     return (
       <div className="rounded-2xl border border-border bg-card p-6">
         <p className="text-xs font-semibold uppercase tracking-[0.14em] text-muted-foreground">
-          Usage
-        </p>
+          {ui("Usage")}</p>
         <div className="mt-4 h-16 animate-pulse rounded-lg bg-muted" />
       </div>
     );
@@ -31,11 +34,9 @@ export function UsageCard({workspaceId}:{workspaceId?:string}={}) {
       <div className="flex items-center justify-between">
         <div>
           <p className="text-xs font-semibold uppercase tracking-[0.14em] text-muted-foreground">
-            This month
-          </p>
+            {ui("This month")}</p>
           <p className="mt-2 text-2xl font-semibold tracking-tight">
-            {usage.planName} plan
-          </p>
+            {usage.planName}{ui(" plan")}</p>
         </div>
         <span className="grid size-10 place-items-center rounded-xl bg-accent text-accent-foreground">
           <Gauge className="size-5" />
@@ -44,12 +45,12 @@ export function UsageCard({workspaceId}:{workspaceId?:string}={}) {
 
       <div className="mt-6 space-y-4">
         <Meter
-          label="Standard AI actions"
+          label={ui("Standard AI actions")}
           used={usage.smallCount}
           quota={usage.smallQuota}
         />
         <Meter
-          label="Premium AI actions"
+          label={ui("Premium AI actions")}
           used={usage.largeCount}
           quota={usage.largeQuota}
           disabledLabel="Not on your plan"
@@ -57,12 +58,11 @@ export function UsageCard({workspaceId}:{workspaceId?:string}={}) {
       </div>
 
       <p className="mt-6 text-[11px] text-muted-foreground">
-        Resets on the 1st of next month. Longest allowed request:{" "}
+        {ui("Resets on the 1st of next month. Longest allowed request:")}{" "}
         <span className="font-semibold text-foreground">
           {usage.maxInputChars.toLocaleString()}
         </span>{" "}
-        characters.
-      </p>
+        {ui("characters.")}</p>
     </div>
   );
 }
@@ -78,11 +78,13 @@ function Meter({
   quota: number;
   disabledLabel?: string;
 }) {
+  const ui = useUiText();
+
   if (quota === 0) {
     return (
       <div>
         <div className="flex items-center justify-between text-sm">
-          <span className="font-medium text-foreground">{label}</span>
+          <span className="font-medium text-foreground">{ui(label)}</span>
           <span className="text-xs text-muted-foreground">
             {disabledLabel ?? "Disabled"}
           </span>
@@ -96,7 +98,7 @@ function Meter({
   return (
     <div>
       <div className="flex items-center justify-between text-sm">
-        <span className="font-medium text-foreground">{label}</span>
+        <span className="font-medium text-foreground">{ui(label)}</span>
         <span className="tabular-nums text-xs text-muted-foreground">
           {used} / {quota}
         </span>

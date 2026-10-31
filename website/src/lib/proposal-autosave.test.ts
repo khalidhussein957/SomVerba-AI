@@ -10,7 +10,7 @@ vi.mock("@/lib/postgres/project-api",()=>({useMutation:()=>h.save,api:{academicP
 
 vi.mock("@/lib/utils",()=>({errorMessage:()=>"save error"}));
 vi.mock("@/lib/proposal-storage",async()=>await import("./proposal-storage"));
-import { useProposalAutosave } from "../app/dashboard/projects/[projectId]/_tabs/use-proposal-autosave";
+import { useProposalAutosave } from "../app/[locale]/dashboard/projects/[projectId]/_tabs/use-proposal-autosave";
 import { proposalStorageKey } from "./proposal-storage";
 const a={baseRevision:0,context:"A",studyType:"empirical" as const,pairs:[{objective:"",question:""}],methodology:"",chapterTitles:["1","2","3","4","5"]};
 function storage() { const store=new Map<string,string>();return {get length(){return store.size;},key:(i:number)=>[...store.keys()][i]??null,getItem:(k:string)=>store.get(k)??null,setItem:(k:string,v:string)=>{store.set(k,v);},removeItem:(k:string)=>{store.delete(k);},clear:()=>store.clear()}; }

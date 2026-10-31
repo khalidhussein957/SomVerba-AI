@@ -476,3 +476,10 @@ section[id] {
 .sv-postgres-editor ul[data-type="taskList"] { list-style: none; padding-left: 0; }
 .sv-postgres-editor ul[data-type="taskList"] > li { display: flex; gap: .5rem; }
 .sv-postgres-editor ul[data-type="taskList"] > li > div { flex: 1; }
+
+.sv-language-switcher{display:inline-flex;align-items:center;gap:6px;color:inherit;font-size:12px;white-space:nowrap}
+.sv-language-switcher select{color:inherit;background:transparent;border:1px solid currentColor;border-radius:6px;padding:6px 4px;max-width:100px;cursor:pointer}
+.sv-language-switcher select:focus-visible{outline:2px solid #24634b;outline-offset:3px}
+@media(max-width:600px){.sv-header{gap:10px;padding-left:18px;padding-right:18px}.sv-header nav{gap:10px}.sv-header nav .sv-login{padding:7px 9px;gap:4px}.sv-header .sv-brand{font-size:16px}.sv-header .sv-brand-ai{font-size:13px}.sv-header .sv-brand img{width:25px}.sv-header .sv-language-switcher>svg{display:none}.sv-header .sv-language-switcher select{max-width:79px;font-size:11px}.sv-header .sv-header-how{display:none}}
+@media(max-width:600px){.sv-header .sv-brand{flex-shrink:0}.sv-header .sv-brand>span,.sv-header .sv-login{white-space:nowrap}.sv-header nav{gap:8px}}
+@media(max-width:420px){.sv-header .sv-brand-ai{display:none}}

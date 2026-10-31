@@ -5,6 +5,7 @@ import { integer, draftInput } from "../../lib/postgres/contracts";
 import type { DefenceState } from "../../lib/postgres/contracts";
 import { access } from "./projects";
 import { ApiError, transaction } from "./db";
+import {editorFiles} from './editor-files';
 
 const revisionInput = z.object({ expectedRevision: integer }).strict();
 const resultsStart = (count: number) => count === 5 ? 3 : 4;
@@ -107,12 +108,17 @@ export function defenceService(db: Pool) {
     },
     async uploadReport(userId: string, id: string, raw: unknown) {
       const input = z.object({ name: z.string().trim().min(1).max(200), content: z.string().min(1).max(500000).refine(text => !!text.trim() && !text.includes("\0")) }).strict().parse(raw);
+      const project=await access(db,userId,id,true),files=editorFiles(db);
+      const uploadUrl=await files.begin(userId,'research',{workspaceId:project.workspace_id},true);
+      const token=new URL(uploadUrl,'http://internal').searchParams.get('token')!;
+      const uploaded=await files.upload(userId,token,new Request('http://internal',{method:'POST',headers:{'content-type':'text/plain'},body:input.content}));
       return transaction(db, async tx => {
         await access(tx, userId, id, true);
         const reportId = crypto.randomUUID();
         const sha256 = createHash("sha256").update(input.content).digest("hex");
-        await tx.query("INSERT INTO sv_research_reports(id,project_id,uploaded_by,name,content,sha256) VALUES($1,$2,$3,$4,$5,$6)",
-          [reportId, id, userId, input.name, input.content, sha256]);
+        await tx.query("UPDATE sv_editor_uploads SET state='done',name=$2,import_expires_at=NULL WHERE id=$1",[uploaded.storageId,input.name]);
+        await tx.query("INSERT INTO sv_research_reports(id,project_id,uploaded_by,name,content,sha256,original_file_id) VALUES($1,$2,$3,$4,$5,$6,$7)",
+          [reportId, id, userId, input.name, input.content, sha256,uploaded.storageId]);
         return { id: reportId, sha256 };
       });
     },

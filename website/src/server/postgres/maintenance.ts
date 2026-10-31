@@ -4,6 +4,7 @@ import type {Pool} from 'pg';
 import {z} from 'zod';
 import {ApiError,transaction} from './db';
 import {expirePending} from './ai';
+import {cleanupFiles} from './file-maintenance';
 
 export function authorizeMaintenance(header:string|null,secret=serverEnvironment().NEON_MAINTENANCE_SECRET){
  if(!secret||secret.length<32)throw new ApiError(503,'Maintenance is not configured');
@@ -17,7 +18,7 @@ function containsClaim(value:unknown,id:string):boolean{
  return node.type==='claim'&&node.attrs?.claimId===id||!!node.marks?.some(mark=>containsClaim(mark,id))||!!node.content?.some(child=>containsClaim(child,id));
 }
 export async function runMaintenance(db:Pool,batchSize=100){
- const limit=z.number().int().min(1).max(500).parse(batchSize),counts:Record<string,number>={};
+ const limit=z.number().int().min(1).max(500).parse(batchSize),counts:Record<string,number>={},errors:Record<string,string>={};
  // Fixed internal identifiers only; each statement is one atomic bounded batch.
  const jobs=[['workspaceInvitations','sv_workspace_invitations','expires_at<now()'],['organizationInvitations','sv_org_invitations','expires_at<now()'],['extensionCodes','sv_extension_codes','expires_at<now()'],['extensionTokens','sv_extension_tokens','expires_at<now()'],['notifications','sv_notifications',"created_at<now()-interval '90 days'"],['documentMentions','sv_document_mentions',"created_at<now()-interval '90 days'"],['cursors','sv_document_cursors',"updated_at<now()-interval '1 day'"]] as const;
  for(const [name,table,condition] of jobs)counts[name]=(await db.query(`WITH candidates AS (SELECT ctid FROM ${table} WHERE ${condition} LIMIT $1 FOR UPDATE SKIP LOCKED) DELETE FROM ${table} WHERE ctid IN (SELECT ctid FROM candidates)`,[limit])).rowCount??0;
@@ -40,5 +41,8 @@ export async function runMaintenance(db:Pool,batchSize=100){
   }
   await tx.query("UPDATE sv_maintenance_cursors SET last_id=$1 WHERE job='claims'",[rows.length===limit?rows.at(-1)!.id:null]);return deleted;
  });
- return {counts,batchSize:limit,morePossible:Object.values(counts).some(count=>count>=limit)};
+ // Run remote storage last so even slow R2 requests cannot delay core expiry/refunds.
+ try {counts.files=await cleanupFiles(db,limit);}
+ catch {errors.files='File cleanup failed; queued objects will be retried';console.error('Scheduled file cleanup failed; core maintenance completed');}
+ return {counts,errors,batchSize:limit,morePossible:Object.keys(errors).length>0||Object.values(counts).some(count=>count>=limit)};
 }

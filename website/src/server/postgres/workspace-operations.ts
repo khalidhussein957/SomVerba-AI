@@ -5,11 +5,13 @@ import {ApiError,transaction} from './db';
 import {institutionOperation} from './institutions';
 import {documentService} from './documents';
 import {teamAnalytics,institutionAnalytics} from './workspace-analytics';
+import {onboardingStatus} from './onboarding';
 const id=z.string().min(1).max(200);
 export async function workspaceOperation(db:Pool,userId:string,operation:string,raw:unknown) {
   const a=z.record(z.string(),z.unknown()).parse(raw),service=workspaceService(db);
   if(operation.startsWith('organizations.') || operation.startsWith('assignments.'))return institutionOperation(db,userId,operation,a);
   switch(operation) {
+    case 'onboarding.status':return onboardingStatus(db,userId,id.parse(a.workspaceId));
     case 'teamAnalytics.forWorkspace':return teamAnalytics(db,userId,id.parse(a.workspaceId));
     case 'institutionalAnalytics.forOrganization':return institutionAnalytics(db,userId,id.parse(a.organizationId));
     case 'workspaceBilling.forWorkspace': {

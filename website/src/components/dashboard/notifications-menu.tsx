@@ -1,10 +1,12 @@
 "use client";
 
+
+import {useUiText} from "@/i18n/use-ui-text";
 import {useInboxPage,useReadNotifications} from "@/lib/postgres/notifications-client";
 
 
 import { Bell } from "lucide-react";
-import Link from "next/link";
+import {Link as Link} from "@/i18n/navigation";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -23,9 +25,12 @@ import { cn } from "@/lib/utils";
  * n days ago" short label so the list stays scannable.
  */
 export function NotificationsMenu() {
+  const ui = useUiText();
+
   // Single-query surface — halves the live-query invalidation
   // traffic vs. subscribing separately to `list` + `unreadCount`.
-  const data = useInboxPage().data;
+  const inbox = useInboxPage({}, {throwOnError:false});
+  const data=inbox.data;
   const markRead = useReadNotifications().mutate;
   const markAllRead = () => markRead({ids:null});
 
@@ -39,8 +44,8 @@ export function NotificationsMenu() {
         className={cn(
           "relative inline-flex size-8 items-center justify-center rounded-md text-muted-foreground transition hover:bg-muted hover:text-foreground",
         )}
-        aria-label={`Notifications${unreadCount > 0 ? ` (${badgeLabel} unread)` : ""}`}
-        title="Notifications"
+        aria-label={`${ui("Notifications")}${unreadCount > 0 ? ` (${badgeLabel} ${ui("unread")})` : ""}`}
+        title={ui("Notifications")}
       >
         <Bell className="size-4" />
         {unreadCount > 0 && (
@@ -56,16 +61,14 @@ export function NotificationsMenu() {
       >
         <div className="flex items-center justify-between border-b border-border px-3 py-2">
           <p className="text-xs font-semibold uppercase tracking-[0.14em] text-muted-foreground">
-            Notifications
-          </p>
+            {ui("Notifications")}</p>
           {unreadCount > 0 && (
             <button
               type="button"
               onClick={() => void markAllRead()}
               className="text-[11px] text-primary underline-offset-4 hover:underline"
-            >
-              Mark all read
-            </button>
+      >
+              {ui("Mark all read")}</button>
           )}
         </div>
         <div className="border-b border-border px-3 py-1 text-right">
@@ -73,16 +76,14 @@ export function NotificationsMenu() {
             href="/dashboard/inbox"
             className="text-[11px] text-primary underline-offset-4 hover:underline"
           >
-            Open inbox →
-          </Link>
+            {ui("Open inbox →")}</Link>
         </div>
         <div className="max-h-[60vh] overflow-y-auto">
-          {notifications === undefined ? (
-            <p className="p-4 text-xs text-muted-foreground">Loading…</p>
+          {inbox.error ? <button type="button" className="p-4 text-xs text-destructive" onClick={()=>void inbox.refetch()}>{ui('Could not load notifications. Retry')}</button> : notifications === undefined ? (
+            <p className="p-4 text-xs text-muted-foreground">{ui("Loading…")}</p>
           ) : notifications.length === 0 ? (
             <p className="p-4 text-xs italic text-muted-foreground">
-              No notifications yet — mentions and comment activity land here.
-            </p>
+              {ui("No notifications yet — mentions and comment activity land here.")}</p>
           ) : (
             <ul className="divide-y divide-border">
               {notifications.map((n) => (

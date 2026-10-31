@@ -1,5 +1,7 @@
 "use client";
 
+
+import {useUiText} from "@/i18n/use-ui-text";
 import { useEditorState, type Editor } from "@tiptap/react";
 import {
   CaseSensitive,
@@ -35,6 +37,8 @@ export function FindReplaceDialog({
   editor: Editor | null;
   onClose: () => void;
 }) {
+  const ui = useUiText();
+
   const [query, setQuery] = useState("");
   const [replacement, setReplacement] = useState("");
   const [caseSensitive, setCaseSensitive] = useState(false);
@@ -126,8 +130,7 @@ export function FindReplaceDialog({
     >
       <div className="flex items-center gap-2">
         <p id="find-replace-title" className="text-xs font-semibold uppercase tracking-[0.14em] text-muted-foreground">
-          Find &amp; replace
-        </p>
+          {ui("Find & replace")}</p>
         <div className="ml-auto flex items-center gap-1">
           <button
             type="button"
@@ -136,8 +139,8 @@ export function FindReplaceDialog({
               "inline-flex size-7 items-center justify-center rounded-md text-muted-foreground transition hover:bg-muted hover:text-foreground",
               showReplace && "bg-muted text-foreground",
             )}
-            title={showReplace ? "Hide replace field" : "Show replace field"}
-            aria-label="Toggle replace"
+            title={showReplace ? ui("Hide replace field") : ui("Show replace field")}
+            aria-label={ui("Toggle replace")}
           >
             <Replace className="size-3.5" />
           </button>
@@ -145,7 +148,7 @@ export function FindReplaceDialog({
             type="button"
             onClick={close}
             className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground transition hover:bg-muted hover:text-foreground"
-            aria-label="Close"
+            aria-label={ui("Close")}
           >
             <X className="size-4" />
           </button>
@@ -164,13 +167,13 @@ export function FindReplaceDialog({
               goto(e.shiftKey ? "prev" : "next");
             }
           }}
-          placeholder="Find in document"
+          placeholder={ui("Find in document")}
           className="h-8"
         />
         <button
           type="button"
           onClick={() => setCaseSensitive((v) => !v)}
-          title="Match case"
+          title={ui("Match case")}
           aria-pressed={caseSensitive}
           className={cn(
             "inline-flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition hover:bg-muted hover:text-foreground",
@@ -182,7 +185,7 @@ export function FindReplaceDialog({
         <button
           type="button"
           onClick={() => setWholeWord((v) => !v)}
-          title="Whole word"
+          title={ui("Whole word")}
           aria-pressed={wholeWord}
           className={cn(
             "inline-flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition hover:bg-muted hover:text-foreground",
@@ -205,7 +208,7 @@ export function FindReplaceDialog({
                 replaceOne();
               }
             }}
-            placeholder="Replace with"
+            placeholder={ui("Replace with")}
             className="h-8"
           />
         </div>
@@ -221,7 +224,7 @@ export function FindReplaceDialog({
             onClick={() => goto("prev")}
             disabled={total === 0}
             className="inline-flex size-7 items-center justify-center rounded-md border border-border text-muted-foreground transition hover:bg-muted hover:text-foreground disabled:opacity-40"
-            aria-label="Previous match"
+            aria-label={ui("Previous match")}
           >
             <ChevronUp className="size-3.5" />
           </button>
@@ -230,7 +233,7 @@ export function FindReplaceDialog({
             onClick={() => goto("next")}
             disabled={total === 0}
             className="inline-flex size-7 items-center justify-center rounded-md border border-border text-muted-foreground transition hover:bg-muted hover:text-foreground disabled:opacity-40"
-            aria-label="Next match"
+            aria-label={ui("Next match")}
           >
             <ChevronDown className="size-3.5" />
           </button>
@@ -245,11 +248,9 @@ export function FindReplaceDialog({
             onClick={replaceOne}
             disabled={total === 0}
           >
-            Replace
-          </Button>
+            {ui("Replace")}</Button>
           <Button size="sm" onClick={replaceAll} disabled={total === 0}>
-            Replace all
-          </Button>
+            {ui("Replace all")}</Button>
         </div>
       )}
     </div>

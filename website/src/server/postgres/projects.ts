@@ -6,11 +6,12 @@ import { proposalValueKey } from "../../lib/proposal-storage";
 import { cursorInput, draftInput, integer, projectInput, stepsInput, type Project } from "../../lib/postgres/contracts";
 import { postgresEditorSchema } from "../../lib/postgres/editor-schema";
 import { ApiError, transaction } from "./db";
-import { documentAccess } from "./documents";
+import { documentAccess, documentService } from "./documents";
 import { assertDocumentQuota } from "./entitlements";
 import { lockWorkspaceAuthorization } from "./workspaces";
 import { checkpoint } from "./document-history";
 import { validateEditorTables } from '../../lib/postgres/table-validation';
+import {bindImportedImages} from './imported-images';
 
 type Row = { id: string; workspace_id: string; title: string; rules: string; chapters: 5 | 7;
   revision: number; archived: boolean; draft_version: number; draft: ProposalDraftValue | null;
@@ -54,17 +55,10 @@ export function projectService(db: Pool) {
     },
     async get(userId: string, id: string) { return project(await access(db, userId, id)); },
     async share(userId: string, id: string, raw: unknown) {
-      const input = z.object({ email: z.email(), role: z.enum(["editor", "viewer"]) }).strict().parse(raw);
-      return transaction(db, async tx => {
-        const row = await access(tx, userId, id, true);
-        if (row.role !== "admin") throw new ApiError(403, "Administrator access required");
-        const { rows } = await tx.query<{ id: string }>('SELECT id FROM sv_auth_user WHERE lower(email)=lower($1)', [input.email]);
-        if (!rows[0]) throw new ApiError(400, "The collaborator must register first");
-        if (rows[0].id === userId) throw new ApiError(400, "Cannot change your own role here");
-        await tx.query(`INSERT INTO sv_memberships(workspace_id,user_id,role) VALUES($1,$2,$3)
-          ON CONFLICT(workspace_id,user_id) DO UPDATE SET role=EXCLUDED.role`, [row.workspace_id, rows[0].id, input.role]);
-        return { shared: true };
-      });
+      await access(db, userId, id);
+      // The companion document shares the project's ID and workspace. Reuse
+      // its resource-only sharing rules; teams manage access through Teams.
+      return documentService(db).share(userId, id, raw);
     },
     async saveDraft(userId: string, id: string, raw: unknown) {
       const input = z.object({ expectedVersion: integer, value: draftInput }).strict().parse(raw);
@@ -121,7 +115,8 @@ export function projectService(db: Pool) {
         } catch { throw new ApiError(400, "Invalid document steps"); }
         const encoded = JSON.stringify(content.toJSON());
         if (encoded.length > 1_000_000) throw new ApiError(413, "Document is too large");
-        const needsCheckpoint = (await tx.query(`SELECT id FROM sv_documents d WHERE id=$1 AND workspace_id IS NOT NULL
+        await bindImportedImages(tx,userId,id,content.toJSON(),priorContent.toJSON());
+        const needsCheckpoint = (await tx.query(`SELECT id FROM sv_documents d WHERE id=$1
           AND NOT EXISTS (SELECT 1 FROM sv_document_versions v WHERE v.document_id=d.id AND v.created_at>now()-interval '5 minutes')`,[id])).rowCount;
         const empty = postgresEditorSchema.node("doc",null,[postgresEditorSchema.node("paragraph")]);
         if (needsCheckpoint && !priorContent.eq(empty) && !priorContent.eq(content)) await checkpoint(tx,userId,id,"auto");

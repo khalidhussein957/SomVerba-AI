@@ -11,7 +11,10 @@ import { toast } from "sonner";
  * declaration order in the Zod schema, so this reliably surfaces the
  * top-most invalid field first.
  */
-export function toastFirstError<T extends FieldValues>(errors: FieldErrors<T>) {
+export function toastFirstError<T extends FieldValues>(
+  errors: FieldErrors<T>,
+  translate: (text: string) => string = (text) => text,
+) {
   const messages: string[] = [];
   const walk = (obj: unknown) => {
     if (!obj || typeof obj !== "object") return;
@@ -27,7 +30,7 @@ export function toastFirstError<T extends FieldValues>(errors: FieldErrors<T>) {
   };
   walk(errors);
   if (messages.length > 0) {
-    toast.error(messages[0]);
+    toast.error(translate(messages[0]));
   }
 }
 

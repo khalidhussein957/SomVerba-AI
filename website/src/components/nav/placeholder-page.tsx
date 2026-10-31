@@ -1,3 +1,4 @@
+import {useUiText} from "@/i18n/use-ui-text";
 import type { ReactNode } from "react";
 import { Sparkles } from "lucide-react";
 
@@ -14,6 +15,8 @@ export function PlaceholderPage({
   description,
   children,
 }: Props) {
+  const ui = useUiText();
+
   return (
     <div className="mx-auto max-w-3xl space-y-8">
       <header>
@@ -32,11 +35,9 @@ export function PlaceholderPage({
         <div className="mx-auto grid size-12 place-items-center rounded-full bg-primary/10 text-primary">
           <Sparkles className="size-5" />
         </div>
-        <p className="mt-4 font-semibold text-foreground">Coming soon</p>
+        <p className="mt-4 font-semibold text-foreground">{ui("Coming soon")}</p>
         <p className="mt-2 text-sm text-muted-foreground">
-          This module is on the roadmap. You&apos;ll see it here as soon as it
-          ships.
-        </p>
+          {ui("This module is on the roadmap. You'll see it here as soon as it ships.")}</p>
       </div>
 
       {children}

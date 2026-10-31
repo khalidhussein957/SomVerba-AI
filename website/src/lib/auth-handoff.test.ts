@@ -37,7 +37,7 @@ test('actual signup and OTP verification retain yearly review when storage is bl
 test.each(['Google','GitHub'])('actual %s login passes the yearly callback with blocked storage',async provider=>{
  blockStorage();await act(async()=>root.render(createElement(AuthForm,{mode:'sign-in'})));
  await act(async()=>Array.from(container.querySelectorAll('button')).find(button=>button.textContent===provider)!.click());
- expect(state.signIn).toHaveBeenCalledWith(provider.toLowerCase(),{redirectTo:'/dashboard/subscription?checkout=pro&interval=year'});
+ expect(state.signIn).toHaveBeenCalledWith(provider.toLowerCase(),{redirectTo:'/en/dashboard/subscription?checkout=pro&interval=year'});
 });
 test('explicit Free choice clears an abandoned paid selection and survives alternate auth navigation',async()=>{
  stashPendingPlan({planKey:'pro',interval:'year'});state.params=new URLSearchParams({plan:'free'});

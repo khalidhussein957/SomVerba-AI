@@ -45,12 +45,26 @@ export async function assertDocumentQuota(tx:PoolClient,userId:string){
   const count=(await tx.query('SELECT count(*)::int AS n FROM sv_documents WHERE created_by=$1',[userId])).rows[0].n;
   if(count>=plan.maxDocuments)throw new ApiError(409,`Document limit reached (${plan.maxDocuments} on ${plan.displayName}). Upgrade to add more.`);
 }
-export async function assertFileStorageQuota(tx:PoolClient,userId:string,additionalBytes:number){
+export async function assertFileStorageQuota(tx:PoolClient,userId:string,additionalBytes:number,replacingImportId?:string){
   z.number().int().nonnegative().parse(additionalBytes);
   const account=await billingAccount(tx,userId,undefined,false,true),plan=await loadPlan(tx,account);
   if(plan.maxFileStorageMb===undefined)return;
-  const used=Number((await tx.query('SELECT coalesce(sum(octet_length(bytes)),0) AS bytes FROM sv_editor_uploads WHERE user_id=$1',[userId])).rows[0].bytes);
-  if(used+additionalBytes>plan.maxFileStorageMb*1024*1024)throw new ApiError(409,`File storage limit reached (${plan.maxFileStorageMb} MB on ${plan.displayName}). Upgrade to store more.`);
+  // A temporary DOCX and its extracted images share one reservation: the larger
+  // of the original size and the images' total. The account lock serializes uploads.
+  const used=Number((await tx.query(`SELECT coalesce(sum(greatest(original,images)),0) AS bytes FROM (
+   SELECT max(CASE WHEN import_parent_id IS NULL THEN coalesce(byte_size,octet_length(bytes),0) ELSE 0 END) AS original,
+   sum(CASE WHEN import_parent_id IS NOT NULL THEN coalesce(byte_size,octet_length(bytes),0) ELSE 0 END) AS images
+   FROM sv_editor_uploads WHERE user_id=$1 GROUP BY coalesce(import_parent_id,id)
+  ) reservations`,[userId])).rows[0].bytes);
+  let credit=0;
+  if(replacingImportId){
+   const parent=(await tx.query(`SELECT coalesce(f.byte_size,octet_length(f.bytes),0) AS size,
+    (SELECT coalesce(sum(coalesce(c.byte_size,octet_length(c.bytes),0)),0) FROM sv_editor_uploads c WHERE c.import_parent_id=f.id AND c.user_id=$2) AS images
+    FROM sv_editor_uploads f WHERE f.id=$1 AND f.user_id=$2 AND f.purpose='import' AND f.state='uploaded'`,[replacingImportId,userId])).rows[0];
+   if(!parent)throw new ApiError(409,'Import reservation is no longer available');
+   credit=Math.min(additionalBytes,Math.max(0,Number(parent.size)-Number(parent.images)));
+  }
+  if(used+additionalBytes-credit>plan.maxFileStorageMb*1024*1024)throw new ApiError(409,`File storage limit reached (${plan.maxFileStorageMb} MB on ${plan.displayName}). Upgrade to store more.`);
 }
 export async function reserveResearchQuery(tx:PoolClient,userId:string){
   const account=await billingAccount(tx,userId,undefined,false,true),plan=await loadPlan(tx,account),month=monthKey();

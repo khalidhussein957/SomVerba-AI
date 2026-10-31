@@ -1,3 +1,4 @@
+import {useUiText} from "@/i18n/use-ui-text";
 import type { ReactNode } from "react";
 import { cn } from "@/lib/utils";
 
@@ -5,6 +6,8 @@ export const authInputClass =
   "h-10 w-full rounded-md border-input bg-background aria-[invalid=true]:border-destructive aria-[invalid=true]:ring-2 aria-[invalid=true]:ring-destructive/30";
 
 export function PasswordStrength({ value }: { value: string }) {
+  const ui = useUiText();
+
   if (!value) return null;
 
   const checks = [
@@ -38,9 +41,7 @@ export function PasswordStrength({ value }: { value: string }) {
         ))}
       </div>
       <p className="text-[11px] text-muted-foreground">
-        {labels[level]}. Use 8+ characters, upper- and lowercase letters, a
-        number, and a symbol.
-      </p>
+        {labels[level]}{ui(". Use 8+ characters, upper- and lowercase letters, a number, and a symbol.")}</p>
     </div>
   );
 }
@@ -60,6 +61,8 @@ export function AuthField({
   error?: string;
   children: ReactNode;
 }) {
+  const ui = useUiText();
+
   // The <label> wraps the control, so the two are linked without ids
   // (the caption used to float free: screen readers and getByLabel
   // couldn't tell which input it named).
@@ -71,12 +74,12 @@ export function AuthField({
           error && "text-destructive",
         )}
       >
-        {label}
+        {ui(label)}
       </span>
       {children}
       {error ? (
         <p className="sr-only" role="alert">
-          {error}
+          {ui(error)}
         </p>
       ) : null}
     </label>

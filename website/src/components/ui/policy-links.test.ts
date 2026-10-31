@@ -7,8 +7,8 @@ vi.mock('next/link',()=>({default:(props:React.AnchorHTMLAttributes<HTMLAnchorEl
 vi.mock('next/image',()=>({default:(props:React.ImgHTMLAttributes<HTMLImageElement>)=>React.createElement('img',props)}));
 vi.mock('motion/react',()=>({motion:{div:({children,className}:React.HTMLAttributes<HTMLDivElement>)=>React.createElement('div',{className},children)}}));
 import {Footer} from './footer-section';
-import PrivacyPage from '@/app/(policies)/privacy/page';
-import TermsPage from '@/app/(policies)/terms/page';
+import PrivacyPage from "@/app/[locale]/(policies)/privacy/page";
+import TermsPage from "@/app/[locale]/(policies)/terms/page";
 
 beforeEach(()=>vi.stubGlobal('React',React));
 afterEach(()=>vi.unstubAllGlobals());

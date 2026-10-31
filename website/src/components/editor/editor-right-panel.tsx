@@ -1,5 +1,7 @@
 "use client";
 
+
+import {useUiText} from "@/i18n/use-ui-text";
 import { api } from "@/lib/postgres/editor-api";
 import type { Id } from "@/lib/postgres/ids";
 import { useAction, useMutation, useQuery } from "@/lib/postgres/editor-api";
@@ -40,7 +42,7 @@ import {
   Wand2,
   X,
 } from "lucide-react";
-import Link from "next/link";
+import {Link as Link} from "@/i18n/navigation";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
@@ -325,6 +327,8 @@ const AI_ACTIONS: {
 ];
 
 export function EditorRightPanel(props: Props) {
+  const ui = useUiText();
+
   const {
     activeTab,
     onTabChange,
@@ -425,7 +429,7 @@ export function EditorRightPanel(props: Props) {
             variant="ghost"
             size="icon-sm"
             onClick={onClose}
-            aria-label="Hide suggestions panel"
+            aria-label={ui("Hide suggestions panel")}
             className="shrink-0"
           >
             <X className="size-4" />
@@ -526,7 +530,7 @@ export function EditorRightPanel(props: Props) {
 
       {/* Tool rail: every tool one click away, name on hover. */}
       <nav
-        aria-label="Editor tools"
+        aria-label={ui("Editor tools")}
         className="flex w-12 shrink-0 flex-col items-center gap-1 overflow-y-auto border-l border-border py-2 [scrollbar-width:none]"
       >
         {tabs.map((t) => (
@@ -560,6 +564,8 @@ function StatsTab({
   text: string;
   grammarIssueCount: number;
 }) {
+  const ui = useUiText();
+
   const trimmed = text.trim();
   const wordCount =
     trimmed.length === 0 ? 0 : trimmed.split(/\s+/).length;
@@ -594,11 +600,9 @@ function StatsTab({
     <div className="grid gap-4 p-4">
       <div>
         <p className="text-xs font-semibold uppercase tracking-[0.14em] text-muted-foreground">
-          Document insights
-        </p>
+          {ui("Document insights")}</p>
         <p className="mt-1 text-xs text-muted-foreground">
-          Live counts update as you type.
-        </p>
+          {ui("Live counts update as you type.")}</p>
       </div>
       <ul className="grid gap-2">
         {rows.map((r) => (
@@ -916,6 +920,8 @@ function CommentsTab({
   liveThreadIds: ReadonlySet<string>;
   workspaceId: Id<"workspaces"> | null;
 }) {
+  const ui = useUiText();
+
   const threads = useQuery(api.comments.listForDocument, { documentId });
   const members = useQuery(
     api.workspaces.listMembers,
@@ -925,17 +931,16 @@ function CommentsTab({
   if (threads === undefined) {
     return (
       <div className="grid gap-2 p-4 text-xs text-muted-foreground">
-        <p>Loading comments…</p>
+        <p>{ui("Loading comments…")}</p>
       </div>
     );
   }
   if (threads.length === 0) {
     return (
       <div className="grid gap-2 p-4 text-xs text-muted-foreground">
-        <p className="font-semibold uppercase tracking-[0.14em]">Comments</p>
+        <p className="font-semibold uppercase tracking-[0.14em]">{ui("Comments")}</p>
         <p className="italic">
-          Select some text and hit Review → Add comment to start a thread.
-        </p>
+          {ui("Select some text and hit Review → Add comment to start a thread.")}</p>
       </div>
     );
   }
@@ -948,7 +953,7 @@ function CommentsTab({
       {open.length > 0 && (
         <div>
           <p className="px-1 pb-2 text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
-            Open ({open.length})
+            {ui("Open (")}{open.length})
           </p>
           <ul className="grid gap-2">
             {open.map((t) => (
@@ -966,7 +971,7 @@ function CommentsTab({
       {resolved.length > 0 && (
         <div>
           <p className="px-1 pb-2 text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
-            Resolved ({resolved.length})
+            {ui("Resolved (")}{resolved.length})
           </p>
           <ul className="grid gap-2 opacity-70">
             {resolved.map((t) => (
@@ -1228,6 +1233,8 @@ function ReferencesTab({
   onInsert: (inText: string, forSentence?: boolean) => void;
   citeText: () => string;
 }) {
+  const ui = useUiText();
+
   const rendered = useQuery(
     api.citations.renderAll,
     workspaceId ? { workspaceId, style } : "skip",
@@ -1257,18 +1264,16 @@ function ReferencesTab({
   if (!workspaceId) {
     return (
       <div className="grid gap-2 p-4 text-xs text-muted-foreground">
-        <p className="font-semibold uppercase tracking-[0.14em]">References</p>
+        <p className="font-semibold uppercase tracking-[0.14em]">{ui("References")}</p>
         <p className="italic">
-          Move this document into a workspace to browse its citation
-          library.
-        </p>
+          {ui("Move this document into a workspace to browse its citation library.")}</p>
       </div>
     );
   }
   if (rendered === undefined) {
     return (
       <div className="grid gap-2 p-4 text-xs text-muted-foreground">
-        <p>Loading references…</p>
+        <p>{ui("Loading references…")}</p>
       </div>
     );
   }
@@ -1283,38 +1288,35 @@ function ReferencesTab({
           size="sm"
           className="ml-auto"
           disabled={rendered.length === 0}
-          title="Suggest sources for the selection, or the sentence at the cursor"
+          title={ui("Suggest sources for the selection, or the sentence at the cursor")}
           onClick={() => {
             const text = citeText().trim();
             if (text) setCiteFor(text);
             else toast.error("Put the cursor in a sentence first.");
           }}
         >
-          Suggest
-        </Button>
+          {ui("Suggest")}</Button>
       </div>
       {citeFor && (
         <div className="grid gap-1.5 rounded-md border border-primary/30 bg-primary/5 p-2">
           <div className="flex items-start gap-2">
             <p className="line-clamp-2 flex-1 text-[11px] italic text-muted-foreground">
-              For “{citeFor}”
+              {ui("For “")}{citeFor}”
             </p>
             <button
               type="button"
               onClick={() => setCiteFor(null)}
               className="text-muted-foreground hover:text-foreground"
-              aria-label="Close suggestions"
+              aria-label={ui("Close suggestions")}
             >
               <X className="size-3.5" />
             </button>
           </div>
           {suggestions === undefined ? (
-            <p className="text-xs text-muted-foreground">Finding sources…</p>
+            <p className="text-xs text-muted-foreground">{ui("Finding sources…")}</p>
           ) : suggestions.length === 0 ? (
             <p className="text-xs italic text-muted-foreground">
-              No matching sources. Save more sources in Research, then try
-              again.
-            </p>
+              {ui("No matching sources. Save more sources in Research, then try again.")}</p>
           ) : (
             <ul className="grid gap-1">
               {suggestions.map((s) => (
@@ -1327,7 +1329,7 @@ function ReferencesTab({
                     }}
                     className="grid w-full gap-0.5 rounded-md bg-background px-2 py-1.5 text-left transition hover:bg-muted"
                   >
-                    <span className="text-sm font-medium">Cite {s.inText}</span>
+                    <span className="text-sm font-medium">{ui("Cite ")}{s.inText}</span>
                     <span className="line-clamp-2 text-[11px] text-muted-foreground">
                       …{s.snippet}…
                     </span>
@@ -1342,7 +1344,7 @@ function ReferencesTab({
         type="search"
         value={filter}
         onChange={(e) => setFilter(e.target.value)}
-        placeholder="Filter…"
+        placeholder={ui("Filter…")}
         className="h-8 rounded-md border border-border bg-background px-2 text-sm outline-none focus:border-primary"
       />
       {items.length === 0 ? (
@@ -1351,8 +1353,8 @@ function ReferencesTab({
               empty workspace never shows a confusing "0 results for
               your filter" message when the library is simply empty. */}
           {rendered.length === 0
-            ? "No sources yet — import RIS/BibTeX or add via the citation manager."
-            : "No matches."}
+            ? ui("No sources yet — import RIS/BibTeX or add via the citation manager.")
+            : ui("No matches.")}
         </p>
       ) : (
         <ul className="grid gap-1.5">
@@ -1387,6 +1389,8 @@ function ResearchTab({
 }: {
   workspaceId: Id<"workspaces"> | null;
 }) {
+  const ui = useUiText();
+
   const sources = useQuery(
     api.researchSources.listForWorkspace,
     workspaceId ? { workspaceId } : "skip",
@@ -1414,18 +1418,16 @@ function ResearchTab({
   if (!workspaceId) {
     return (
       <div className="grid gap-2 p-4 text-xs text-muted-foreground">
-        <p className="font-semibold uppercase tracking-[0.14em]">Research</p>
+        <p className="font-semibold uppercase tracking-[0.14em]">{ui("Research")}</p>
         <p className="italic">
-          Move this document into a workspace to browse its research
-          library.
-        </p>
+          {ui("Move this document into a workspace to browse its research library.")}</p>
       </div>
     );
   }
   if (sources === undefined) {
     return (
       <div className="grid gap-2 p-4 text-xs text-muted-foreground">
-        <p>Loading research…</p>
+        <p>{ui("Loading research…")}</p>
       </div>
     );
   }
@@ -1441,20 +1443,19 @@ function ResearchTab({
     <div className="grid gap-3 p-3">
       <div className="flex items-center justify-between">
         <p className="text-xs font-semibold uppercase tracking-[0.14em] text-muted-foreground">
-          Research — {sources.length}
+          {ui("Research — ")}{sources.length}
         </p>
         <Link
           href="/dashboard/research"
           className="text-[11px] text-primary underline-offset-4 hover:underline"
         >
-          Open library →
-        </Link>
+          {ui("Open library →")}</Link>
       </div>
       <input
         type="search"
         value={filter}
         onChange={(e) => setFilter(e.target.value)}
-        placeholder="Search title / authors / journal / DOI…"
+        placeholder={ui("Search title / authors / journal / DOI…")}
         className="h-8 rounded-md border border-border bg-background px-2 text-sm outline-none focus:border-primary"
       />
       {/* researchSources.listForWorkspace caps at 200 server-side.
@@ -1463,15 +1464,13 @@ function ResearchTab({
           truncates. */}
       {sources.length >= 200 && (
         <p className="px-1 text-[11px] italic text-muted-foreground">
-          Showing the first 200 sources — open the full library for
-          the complete list.
-        </p>
+          {ui("Showing the first 200 sources — open the full library for the complete list.")}</p>
       )}
       {items.length === 0 ? (
         <p className="p-2 text-xs italic text-muted-foreground">
           {sources.length === 0
-            ? "No sources yet — upload a PDF or import RIS/BibTeX."
-            : "No matches."}
+            ? ui("No sources yet — upload a PDF or import RIS/BibTeX.")
+            : ui("No matches.")}
         </p>
       ) : (
         <ul className="grid gap-2">
@@ -1508,7 +1507,7 @@ function ResearchTab({
                     )}
                     {(s.doi || s.url) && (
                       <p className="text-[11px]">
-                        {s.doi && <span>DOI: {s.doi}</span>}
+                        {s.doi && <span>{ui("DOI: ")}{s.doi}</span>}
                         {s.doi && s.url && <span> · </span>}
                         {s.url && (
                           <a
@@ -1517,8 +1516,7 @@ function ResearchTab({
                             rel="noopener noreferrer"
                             className="text-primary underline-offset-4 hover:underline"
                           >
-                            Open source
-                          </a>
+                            {ui("Open source")}</a>
                         )}
                       </p>
                     )}
@@ -1544,12 +1542,14 @@ function ResearchTab({
  * a linter.
  */
 function ReviewTab({ text }: { text: string }) {
+  const ui = useUiText();
+
   const review = useMemo(() => computeReview(text), [text]);
   if (text.trim().length === 0) {
     return (
       <div className="grid gap-2 p-4 text-xs text-muted-foreground">
-        <p className="font-semibold uppercase tracking-[0.14em]">Review</p>
-        <p className="italic">Start writing to see prose-quality hints.</p>
+        <p className="font-semibold uppercase tracking-[0.14em]">{ui("Review")}</p>
+        <p className="italic">{ui("Start writing to see prose-quality hints.")}</p>
       </div>
     );
   }
@@ -1824,12 +1824,13 @@ function GrammarTab({
   onApply: (i: GrammarIssue) => void;
   onDismiss: (i: GrammarIssue) => void;
 }) {
+  const ui = useUiText();
+
   if (loading && (!issues || issues.length === 0)) {
     return (
       <div className="flex flex-col items-center justify-center gap-2 p-8 text-sm text-muted-foreground">
         <Loader2 className="size-4 animate-spin" />
-        Scanning your writing…
-      </div>
+        {ui("Scanning your writing…")}</div>
     );
   }
 
@@ -1837,7 +1838,7 @@ function GrammarTab({
     return (
       <div className="flex flex-col items-center gap-2 p-8 text-center text-sm text-muted-foreground">
         <AlertTriangle className="size-5 text-destructive" />
-        <p className="font-medium text-foreground">Couldn&apos;t check your writing.</p>
+        <p className="font-medium text-foreground">{ui("Couldn't check your writing.")}</p>
         <p className="text-xs">{error}</p>
       </div>
     );
@@ -1847,10 +1848,9 @@ function GrammarTab({
     return (
       <div className="flex flex-col items-center gap-2 p-8 text-center text-sm text-muted-foreground">
         <Check className="size-5 text-primary" />
-        <p className="font-medium text-foreground">Looks clean.</p>
+        <p className="font-medium text-foreground">{ui("Looks clean.")}</p>
         <p className="text-xs">
-          Live suggestions will appear here as you write.
-        </p>
+          {ui("Live suggestions will appear here as you write.")}</p>
       </div>
     );
   }
@@ -1881,15 +1881,13 @@ function GrammarTab({
                   </div>
                   <div className="flex gap-2">
                     <Button size="sm" onClick={() => onApply(issue)}>
-                      <Check className="size-3.5" /> Apply
-                    </Button>
+                      <Check className="size-3.5" />{ui(" Apply")}</Button>
                     <Button
                       size="sm"
                       variant="outline"
                       onClick={() => onDismiss(issue)}
                     >
-                      Dismiss
-                    </Button>
+                      {ui("Dismiss")}</Button>
                   </div>
                 </li>
               ))}
@@ -1930,6 +1928,8 @@ function GuidedSteps({
   summary: string;
   steps: GuidedStep[];
 }) {
+  const ui = useUiText();
+
   const [chosen, setChosen] = useState<string>();
   const pending = steps.filter((s) => s.count > 0);
   const current =
@@ -1982,7 +1982,7 @@ function GuidedSteps({
                       className="justify-self-start"
                       onClick={() => setChosen(next.id)}
                     >
-                      Next: {next.title} <ArrowRight className="size-3.5" />
+                      {ui("Next: ")}{next.title} <ArrowRight className="size-3.5" />
                     </Button>
                   )}
                 </div>
@@ -2008,6 +2008,8 @@ function AiCheckTab({
   scanText: () => string;
   onSelect: (text: string) => void;
 }) {
+  const ui = useUiText();
+
   const check = useAction(api.ai.aiCheck.checkPassages);
   const [flags, setFlags] = useState<{ text: string; reason: string }[] | null>(null);
   const [checking, setChecking] = useState(false);
@@ -2027,24 +2029,21 @@ function AiCheckTab({
         size="sm"
         onClick={() => void onCheck()}
         disabled={checking}
-        title="Checks the selection, or the start of the document"
+        title={ui("Checks the selection, or the start of the document")}
       >
         {checking ? (
           <Loader2 className="size-3.5 animate-spin" />
         ) : (
           <ScanText className="size-3.5" />
         )}
-        Check document
-      </Button>
+        {ui("Check document")}</Button>
       <p className="text-xs text-muted-foreground">
-        Pattern-based hints, not proof. Writing can match these patterns
-        without AI, and AI text can avoid them.
-      </p>
+        {ui("Pattern-based hints, not proof. Writing can match these patterns without AI, and AI text can avoid them.")}</p>
       {flags !== null && (
         <div className="grid gap-2">
           <p className="text-sm font-medium text-foreground">
             {flags.length === 0
-              ? "Nothing stood out."
+              ? ui("Nothing stood out.")
               : `${flags.length} worth reviewing`}
           </p>
           {flags.map((f) => (
@@ -2066,8 +2065,7 @@ function AiCheckTab({
                 className="justify-self-start"
                 onClick={() => setFlags((prev) => prev?.filter((x) => x !== f) ?? null)}
               >
-                Dismiss
-              </Button>
+                {ui("Dismiss")}</Button>
             </div>
           ))}
         </div>
@@ -2097,6 +2095,8 @@ function ClaimsTab({
   scanText: () => string;
   onRemove: (claimId: Id<"claims">) => void;
 }) {
+  const ui = useUiText();
+
   const detectClaims = useAction(api.ai.claimActions.detectClaims);
   const [suggestions, setSuggestions] = useState<string[] | null>(null);
   const [detecting, setDetecting] = useState(false);
@@ -2146,28 +2146,26 @@ function ClaimsTab({
     <div className="grid gap-4 p-4">
       <div className="grid gap-2">
         <Button size="sm" onClick={onMark} disabled={!hasSelection}>
-          <BadgeCheck className="size-3.5" /> Mark selection as claim
-        </Button>
+          <BadgeCheck className="size-3.5" />{ui(" Mark selection as claim")}</Button>
         <Button
           size="sm"
           variant="outline"
           onClick={() => void onDetect()}
           disabled={detecting}
-          title="Scans the selection, or the start of the document"
+          title={ui("Scans the selection, or the start of the document")}
         >
           {detecting ? (
             <Loader2 className="size-3.5 animate-spin" />
           ) : (
             <Sparkles className="size-3.5" />
           )}
-          Detect claims
-        </Button>
+          {ui("Detect claims")}</Button>
       </div>
       {suggestions !== null && (
         <div className="grid gap-2 rounded-lg border border-primary/30 bg-primary/5 p-3">
           <p className="text-xs font-semibold text-foreground">
             {suggestions.length === 0
-              ? "No new claims found."
+              ? ui("No new claims found.")
               : `${suggestions.length} suggested claim${suggestions.length === 1 ? "" : "s"}`}
           </p>
           {suggestions.map((s) => (
@@ -2175,11 +2173,9 @@ function ClaimsTab({
               <p className="text-xs text-foreground">{s}</p>
               <div className="flex gap-1">
                 <Button size="sm" onClick={() => takeSuggestion(s, true)}>
-                  Mark
-                </Button>
+                  {ui("Mark")}</Button>
                 <Button size="sm" variant="ghost" onClick={() => takeSuggestion(s, false)}>
-                  Dismiss
-                </Button>
+                  {ui("Dismiss")}</Button>
               </div>
             </div>
           ))}
@@ -2189,13 +2185,11 @@ function ClaimsTab({
         <Loader2 className="mx-auto size-4 animate-spin text-muted-foreground" />
       ) : claims.length === 0 ? (
         <p className="text-xs text-muted-foreground">
-          Select a sentence that makes a claim and mark it, to track
-          whether your sources support it.
-        </p>
+          {ui("Select a sentence that makes a claim and mark it, to track whether your sources support it.")}</p>
       ) : (
         <>
           <p className="text-sm font-medium text-foreground">
-            {claims.length} claim{claims.length === 1 ? "" : "s"}
+            {claims.length}{ui(" claim")}{claims.length === 1 ? "" : "s"}
             {unsupported > 0 && ` · ${unsupported} unsupported`}
           </p>
           <ul className="grid gap-2">
@@ -2227,7 +2221,7 @@ function ClaimsTab({
                             e.role === "supporting" ? "text-primary" : "text-amber-700 dark:text-amber-400",
                           )}
                         >
-                          {e.role === "supporting" ? "Supports" : "Conflicts"}:
+                          {e.role === "supporting" ? ui("Supports") : ui("Conflicts")}:
                         </span>{" "}
                         <span className="text-foreground">{e.sourceTitle}</span>
                         {e.quote && (
@@ -2250,7 +2244,7 @@ function ClaimsTab({
                   >
                     {c.supporting > 0
                       ? `Supported · ${c.supporting} source${c.supporting === 1 ? "" : "s"}`
-                      : "Unsupported"}
+                      : ui("Unsupported")}
                     {c.conflicting > 0 && ` · ${c.conflicting} conflicting`}
                   </span>
                   <div className="flex gap-1">
@@ -2261,15 +2255,13 @@ function ClaimsTab({
                       onClick={() => void onFind(c._id)}
                     >
                       {finding === c._id && <Loader2 className="size-3.5 animate-spin" />}
-                      Find evidence
-                    </Button>
+                      {ui("Find evidence")}</Button>
                     <Button
                       size="sm"
                       variant="ghost"
                       onClick={() => onRemove(c._id)}
                     >
-                      Unmark
-                    </Button>
+                      {ui("Unmark")}</Button>
                   </div>
                 </div>
               </li>
@@ -2302,6 +2294,8 @@ function AiTab({
   onReject: () => void;
   onRate: (rating: "up" | "down") => void;
 }) {
+  const ui = useUiText();
+
   // Which thumb was pressed for the current suggestion; resets when a
   // new request arrives.
   const [rated, setRated] = useState<{ id: string; rating: "up" | "down" }>();
@@ -2310,12 +2304,11 @@ function AiTab({
     <div className="grid gap-4 p-4">
       <div>
         <p className="text-xs font-semibold uppercase tracking-[0.14em] text-muted-foreground">
-          Rewrite selection
-        </p>
+          {ui("Rewrite selection")}</p>
         <p className="mt-1 text-xs text-muted-foreground">
           {hasSelection
-            ? "Pick an action to transform your selected text."
-            : "Continue works from the cursor. Others need a selection."}
+            ? ui("Pick an action to transform your selected text.")
+            : ui("Continue works from the cursor. Others need a selection.")}
         </p>
         <div className="mt-3 grid grid-cols-2 gap-2">
           {AI_ACTIONS.map(({ intent, label, hint, icon: Icon, requiresSelection }) => {
@@ -2361,15 +2354,14 @@ function AiTab({
                     ) : (
                       <Icon className="size-3.5 text-primary" />
                     )}
-                    {label}
+                    {ui(label)}
                   </span>
                   <span className="text-[10px] text-muted-foreground">
                     {locked ? `Upgrade from ${planName ?? "Free"}` : hint}
                   </span>
                   {locked && (
                     <span className="absolute right-2 top-2 rounded-full bg-primary/10 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-[0.14em] text-primary">
-                      Pro
-                    </span>
+                      {ui("Pro")}</span>
                   )}
                 </button>
               </span>
@@ -2383,31 +2375,26 @@ function AiTab({
                 href="/dashboard/subscription"
                 className="font-semibold underline-offset-2 hover:underline"
               >
-                Upgrade your plan
-              </Link>{" "}
-              to unlock the locked actions.
-            </p>
+                {ui("Upgrade your plan")}</Link>{" "}
+              {ui("to unlock the locked actions.")}</p>
           )}
       </div>
 
       {active && (
         <div className="rounded-lg border border-primary/30 bg-primary/5 p-3">
           <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-primary">
-            {active.intent} suggestion
-          </p>
+            {active.intent}{ui(" suggestion")}</p>
           <div className="mt-3 grid gap-2 text-sm">
             <div>
               <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
-                Original
-              </p>
+                {ui("Original")}</p>
               <p className="mt-1 whitespace-pre-wrap rounded-md bg-background p-2 text-secondary-foreground">
                 {active.original}
               </p>
             </div>
             <div>
               <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-primary">
-                Rewritten
-              </p>
+                {ui("Rewritten")}</p>
               <p className="mt-1 whitespace-pre-wrap rounded-md bg-background p-2 font-medium text-foreground">
                 {active.rewritten}
               </p>
@@ -2415,11 +2402,9 @@ function AiTab({
           </div>
           <div className="mt-3 flex gap-2">
             <Button size="sm" onClick={onAccept}>
-              <Check className="size-3.5" /> Accept
-            </Button>
+              <Check className="size-3.5" />{ui(" Accept")}</Button>
             <Button size="sm" variant="outline" onClick={onReject}>
-              <X className="size-3.5" /> Reject
-            </Button>
+              <X className="size-3.5" />{ui(" Reject")}</Button>
             {active.requestId && (
               <div className="ms-auto flex gap-1">
                 {(["up", "down"] as const).map((r) => {
@@ -2429,7 +2414,7 @@ function AiTab({
                       key={r}
                       size="icon-sm"
                       variant="ghost"
-                      aria-label={r === "up" ? "Good suggestion" : "Bad suggestion"}
+                      aria-label={r === "up" ? ui("Good suggestion") : ui("Bad suggestion")}
                       aria-pressed={rating === r}
                       className={rating === r ? "text-primary" : undefined}
                       onClick={() => {
@@ -2483,6 +2468,8 @@ function HistoryTab({
   saving: boolean;
   restoringId: Id<"versions"> | null;
 }) {
+  const ui = useUiText();
+
   const [label, setLabel] = useState("");
   const groups = useMemo(() => groupVersionsByDay(versions ?? []), [versions]);
 
@@ -2494,11 +2481,9 @@ function HistoryTab({
   return (
     <div className="grid gap-3 p-3">
       <div className="rounded-lg border border-border bg-muted/40 p-3">
-        <p className="text-xs font-semibold text-foreground">Save a version</p>
+        <p className="text-xs font-semibold text-foreground">{ui("Save a version")}</p>
         <p className="mt-1 text-[11px] text-muted-foreground">
-          Bookmark the current state so you can return to it later. Autosave
-          keeps its own timeline every 5 minutes.
-        </p>
+          {ui("Bookmark the current state so you can return to it later. Autosave keeps its own timeline every 5 minutes.")}</p>
         <input
           type="text"
           value={label}
@@ -2509,7 +2494,7 @@ function HistoryTab({
               submitSave();
             }
           }}
-          placeholder="Optional label (e.g. Final draft)"
+          placeholder={ui("Optional label (e.g. Final draft)")}
           className="mt-3 w-full rounded-md border border-input bg-background px-2.5 py-1.5 text-xs outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/40"
         />
         <Button
@@ -2523,27 +2508,25 @@ function HistoryTab({
           ) : (
             <Save className="size-3.5" />
           )}
-          {saving ? "Saving…" : "Save version"}
+          {saving ? ui("Saving…") : ui("Save version")}
         </Button>
       </div>
 
       {versions === undefined && (
         <div className="flex items-center justify-center gap-2 py-6 text-sm text-muted-foreground">
           <Loader2 className="size-4 animate-spin" />
-          Loading history…
-        </div>
+          {ui("Loading history…")}</div>
       )}
 
       {versions && versions.length === 0 && (
         <div className="rounded-lg border border-dashed border-border p-6 text-center text-xs text-muted-foreground">
-          No versions yet. One will appear after your first edit.
-        </div>
+          {ui("No versions yet. One will appear after your first edit.")}</div>
       )}
 
       {groups.map((group) => (
         <div key={group.key} className="grid gap-2">
           <p className="ps-1 pt-1 text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
-            {group.label}
+            {ui(group.label)}
           </p>
           <ul className="grid gap-2">
             {group.items.map((v) => (
@@ -2581,16 +2564,13 @@ function HistoryTab({
                   <div className="border-t border-border p-3">
                     {preview === null ? (
                       <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                        <Loader2 className="size-3 animate-spin" /> Loading
-                        preview…
-                      </div>
+                        <Loader2 className="size-3 animate-spin" />{ui(" Loading preview…")}</div>
                     ) : (
                       <>
                         <div className="flex items-center justify-between gap-2">
                           <div className="min-w-0">
                             <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
-                              Preview
-                            </p>
+                              {ui("Preview")}</p>
                             <p className="mt-0.5 truncate text-sm font-medium">
                               {preview.title || "Untitled"}
                             </p>
@@ -2599,12 +2579,12 @@ function HistoryTab({
                             <PreviewModeButton
                               active={previewMode === "formatted"}
                               onClick={() => onSetPreviewMode("formatted")}
-                              label="Formatted"
+                              label={ui("Formatted")}
                             />
                             <PreviewModeButton
                               active={previewMode === "diff"}
                               onClick={() => onSetPreviewMode("diff")}
-                              label="Diff"
+                              label={ui("Diff")}
                             />
                           </div>
                         </div>
@@ -2633,8 +2613,7 @@ function HistoryTab({
                       ) : (
                         <RotateCcw className="size-3.5" />
                       )}
-                      Restore this version
-                    </Button>
+                      {ui("Restore this version")}</Button>
                   </div>
                 )}
               </li>
@@ -2803,19 +2782,19 @@ function DiffView({
 }: {
   chunks: { added?: boolean; removed?: boolean; value: string }[] | null;
 }) {
+  const ui = useUiText();
+
   if (chunks === null) {
     return (
       <p className="mt-2 rounded-md bg-muted p-2 text-xs text-muted-foreground">
-        Diff unavailable.
-      </p>
+        {ui("Diff unavailable.")}</p>
     );
   }
   const hasChanges = chunks.some((c) => c.added || c.removed);
   if (!hasChanges) {
     return (
       <p className="mt-2 rounded-md bg-primary/5 p-2 text-xs text-primary">
-        No text changes vs. current draft.
-      </p>
+        {ui("No text changes vs. current draft.")}</p>
     );
   }
   return (

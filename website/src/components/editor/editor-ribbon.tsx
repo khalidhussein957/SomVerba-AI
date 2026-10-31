@@ -1,5 +1,7 @@
 "use client";
 
+
+import {useUiText} from "@/i18n/use-ui-text";
 import { Popover } from "@base-ui/react/popover";
 import { api } from "@/lib/postgres/editor-api";
 import type { Id } from "@/lib/postgres/ids";
@@ -266,6 +268,8 @@ function RibbonTabBar({
   onDelete: () => void;
   canEdit: boolean;
 }) {
+  const ui = useUiText();
+
   return (
     <div className="flex items-center gap-1 px-2 py-1">
       <FileMenuButton
@@ -281,8 +285,8 @@ function RibbonTabBar({
         onClick={onQuickUndo}
         disabled={!canUndo}
         className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground transition hover:bg-muted hover:text-foreground disabled:opacity-40"
-        aria-label="Undo"
-        title="Undo (Ctrl+Z)"
+        aria-label={ui("Undo")}
+        title={ui("Undo (Ctrl+Z)")}
       >
         <Undo className="size-3.5" />
       </button>
@@ -291,8 +295,8 @@ function RibbonTabBar({
         onClick={onQuickRedo}
         disabled={!canRedo}
         className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground transition hover:bg-muted hover:text-foreground disabled:opacity-40"
-        aria-label="Redo"
-        title="Redo (Ctrl+Shift+Z)"
+        aria-label={ui("Redo")}
+        title={ui("Redo (Ctrl+Shift+Z)")}
       >
         <Redo className="size-3.5" />
       </button>
@@ -312,7 +316,7 @@ function RibbonTabBar({
                   : "text-muted-foreground hover:bg-muted hover:text-foreground",
               )}
             >
-              {t.label}
+              {ui(t.label)}
               {isActive && (
                 <span className="absolute inset-x-2 -bottom-1 h-0.5 rounded-full bg-primary" />
               )}
@@ -339,58 +343,59 @@ function FileMenuButton({
   onDelete: () => void;
   canEdit: boolean;
 }) {
+  const ui = useUiText();
+
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
         className="inline-flex items-center gap-1 rounded-md bg-primary/10 px-3 py-1 text-xs font-semibold text-primary transition hover:bg-primary/15"
-        title="File"
+        title={ui("File")}
       >
         <FileText className="size-3.5" />
-        File
-      </DropdownMenuTrigger>
+        {ui("File")}</DropdownMenuTrigger>
       <DropdownMenuContent align="start" sideOffset={4} className="min-w-56">
         {canEdit && (
           <>
             <DropdownMenuItem onSelect={onImportDocx}>
               <FileText />
-              <span>Import DOCX…</span>
+              <span>{ui("Import DOCX…")}</span>
             </DropdownMenuItem>
             <DropdownMenuSeparator />
           </>
         )}
         <DropdownMenuItem onSelect={() => onExport("markdown")}>
           <FileText />
-          <span>Export as Markdown</span>
+          <span>{ui("Export as Markdown")}</span>
         </DropdownMenuItem>
         <DropdownMenuItem onSelect={() => onExport("html")}>
           <FileText />
-          <span>Export as HTML</span>
+          <span>{ui("Export as HTML")}</span>
         </DropdownMenuItem>
         <DropdownMenuItem onSelect={() => onExport("text")}>
           <FileText />
-          <span>Export as plain text</span>
+          <span>{ui("Export as plain text")}</span>
         </DropdownMenuItem>
         <DropdownMenuSeparator />
         <DropdownMenuItem onSelect={() => onExport("docx")}>
           <FileText />
-          <span>Export as DOCX</span>
+          <span>{ui("Export as DOCX")}</span>
         </DropdownMenuItem>
         <DropdownMenuItem onSelect={() => onExport("pdf")}>
           <FileText />
-          <span>Export as PDF</span>
+          <span>{ui("Export as PDF")}</span>
         </DropdownMenuItem>
         <DropdownMenuSeparator />
         <DropdownMenuItem onSelect={onPrint}>
           <Printer />
-          <span>Print</span>
-          <DropdownMenuShortcut>Ctrl+P</DropdownMenuShortcut>
+          <span>{ui("Print")}</span>
+          <DropdownMenuShortcut>{ui("Ctrl+P")}</DropdownMenuShortcut>
         </DropdownMenuItem>
         {canEdit && (
           <>
             <DropdownMenuSeparator />
             <DropdownMenuItem variant="destructive" onSelect={onDelete}>
               <Trash2 />
-              <span>Delete document</span>
+              <span>{ui("Delete document")}</span>
             </DropdownMenuItem>
           </>
         )}
@@ -410,6 +415,8 @@ function RibbonGroup({
   children: React.ReactNode;
   className?: string;
 }) {
+ const ui=useUiText();
+
   return (
     <div
       className={cn(
@@ -423,7 +430,7 @@ function RibbonGroup({
       {/* In flow (not absolute) so a group is never narrower than its
           label; an absolute label spilled onto the next group. */}
       <span className="mt-auto whitespace-nowrap pt-1 text-center text-[10px] font-medium uppercase tracking-[0.1em] text-muted-foreground/80">
-        {label}
+        {ui(label)}
       </span>
     </div>
   );
@@ -447,13 +454,15 @@ export function RBtn({
   label: string;
   children: React.ReactNode;
 }) {
+ const ui=useUiText();
+
   return (
     <button
       type="button"
       onClick={onClick}
       disabled={disabled}
-      aria-label={label}
-      title={label}
+      aria-label={ui(label)}
+      title={ui(label)}
       className={cn(
         "inline-flex size-8 items-center justify-center rounded-md text-sm transition disabled:opacity-40",
         active
@@ -480,13 +489,15 @@ function RTile({
   label: string;
   icon: React.ComponentType<{ className?: string }>;
 }) {
+ const ui=useUiText();
+
   return (
     <button
       type="button"
       onClick={onClick}
       disabled={disabled}
-      aria-label={label}
-      title={label}
+      aria-label={ui(label)}
+      title={ui(label)}
       className={cn(
         "inline-flex h-14 min-w-14 flex-col items-center justify-center gap-0.5 rounded-md px-2 text-[10px] font-medium transition disabled:opacity-40",
         active
@@ -499,7 +510,7 @@ function RTile({
     >
       <Icon className="size-5" />
       <span className="max-w-16 truncate text-center leading-tight">
-        {label}
+        {ui(label)}
       </span>
     </button>
   );
@@ -529,22 +540,23 @@ function ToneMenu({
   disabled?: boolean;
   onPick: (tone: string) => void;
 }) {
+  const ui = useUiText();
+
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <button
           type="button"
           disabled={disabled}
-          aria-label="Change tone"
-          title="Change tone"
+          aria-label={ui("Change tone")}
+          title={ui("Change tone")}
           className={cn(
             "inline-flex h-14 min-w-14 flex-col items-center justify-center gap-0.5 rounded-md px-2 text-[10px] font-medium text-muted-foreground transition hover:bg-muted hover:text-foreground disabled:opacity-40",
           )}
         >
           <Palette className="size-5" />
           <span className="max-w-16 truncate text-center leading-tight">
-            Tone
-          </span>
+            {ui("Tone")}</span>
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" className="min-w-40">
@@ -553,7 +565,7 @@ function ToneMenu({
             key={preset}
             onClick={() => onPick(preset.toLowerCase())}
           >
-            {preset}
+            {ui(preset)}
           </DropdownMenuItem>
         ))}
       </DropdownMenuContent>
@@ -567,6 +579,8 @@ function HomeRibbon({
   editor,
   onFindReplace,
 }: RibbonProps & { editor: Editor }) {
+  const ui = useUiText();
+
   const currentFontFamily =
     (editor.getAttributes("textStyle").fontFamily as string | undefined) ??
     "";
@@ -610,14 +624,14 @@ function HomeRibbon({
   return (
     <div className="flex items-stretch gap-2 overflow-x-auto [scrollbar-width:thin]">
       {/* ── Clipboard ─────────────────────────────────────────── */}
-      <RibbonGroup label="Clipboard">
+      <RibbonGroup label={ui("Clipboard")}>
         <div className="flex items-center gap-1">
-          <RTile onClick={paste} label="Paste" icon={ClipboardPaste} />
+          <RTile onClick={paste} label={ui("Paste")} icon={ClipboardPaste} />
           <div className="flex flex-col gap-1">
-            <RBtn onClick={cut} label="Cut">
+            <RBtn onClick={cut} label={ui("Cut")}>
               <Scissors className="size-4" />
             </RBtn>
-            <RBtn onClick={copy} label="Copy">
+            <RBtn onClick={copy} label={ui("Copy")}>
               <CopyIcon className="size-4" />
             </RBtn>
           </div>
@@ -627,21 +641,21 @@ function HomeRibbon({
       <RibbonSep />
 
       {/* ── Font ──────────────────────────────────────────────── */}
-      <RibbonGroup label="Font">
+      <RibbonGroup label={ui("Font")}>
         <div className="flex flex-col gap-1">
           <div className="flex items-center gap-1">
             <FontFamilyPicker editor={editor} current={currentFontFamily} />
             <FontSizePicker editor={editor} current={currentFontSize} />
             <RBtn
               onClick={() => bumpFontSize(editor, currentFontSize, +2)}
-              label="Grow font"
+              label={ui("Grow font")}
             >
               <span className="text-[13px] font-semibold">A</span>
               <span className="text-[10px]">▲</span>
             </RBtn>
             <RBtn
               onClick={() => bumpFontSize(editor, currentFontSize, -2)}
-              label="Shrink font"
+              label={ui("Shrink font")}
             >
               <span className="text-[10px] font-semibold">A</span>
               <span className="text-[10px]">▼</span>
@@ -650,7 +664,7 @@ function HomeRibbon({
               onClick={() =>
                 editor.chain().focus().clearNodes().unsetAllMarks().run()
               }
-              label="Clear formatting"
+              label={ui("Clear formatting")}
             >
               <Eraser className="size-4" />
             </RBtn>
@@ -659,28 +673,28 @@ function HomeRibbon({
             <RBtn
               onClick={() => editor.chain().focus().toggleBold().run()}
               active={editor.isActive("bold")}
-              label="Bold"
+              label={ui("Bold")}
             >
               <Bold className="size-4" />
             </RBtn>
             <RBtn
               onClick={() => editor.chain().focus().toggleItalic().run()}
               active={editor.isActive("italic")}
-              label="Italic"
+              label={ui("Italic")}
             >
               <Italic className="size-4" />
             </RBtn>
             <RBtn
               onClick={() => editor.chain().focus().toggleUnderline().run()}
               active={editor.isActive("underline")}
-              label="Underline"
+              label={ui("Underline")}
             >
               <Underline className="size-4" />
             </RBtn>
             <RBtn
               onClick={() => editor.chain().focus().toggleStrike().run()}
               active={editor.isActive("strike")}
-              label="Strikethrough"
+              label={ui("Strikethrough")}
             >
               <Strikethrough className="size-4" />
             </RBtn>
@@ -688,14 +702,14 @@ function HomeRibbon({
             <RBtn
               onClick={() => editor.chain().focus().toggleSubscript().run()}
               active={editor.isActive("subscript")}
-              label="Subscript"
+              label={ui("Subscript")}
             >
               <SubscriptIcon className="size-4" />
             </RBtn>
             <RBtn
               onClick={() => editor.chain().focus().toggleSuperscript().run()}
               active={editor.isActive("superscript")}
-              label="Superscript"
+              label={ui("Superscript")}
             >
               <SuperscriptIcon className="size-4" />
             </RBtn>
@@ -704,13 +718,13 @@ function HomeRibbon({
               editor={editor}
               current={currentHighlight}
               kind="highlight"
-              label="Highlight"
+              label={ui("Highlight")}
             />
             <ColorPicker
               editor={editor}
               current={currentColor}
               kind="color"
-              label="Text color"
+              label={ui("Text color")}
             />
           </div>
         </div>
@@ -719,40 +733,40 @@ function HomeRibbon({
       <RibbonSep />
 
       {/* ── Paragraph ─────────────────────────────────────────── */}
-      <RibbonGroup label="Paragraph">
+      <RibbonGroup label={ui("Paragraph")}>
         <div className="flex flex-col gap-1">
           <div className="flex items-center gap-1">
             <RBtn
               onClick={() => editor.chain().focus().toggleBulletList().run()}
               active={editor.isActive("bulletList")}
-              label="Bullets"
+              label={ui("Bullets")}
             >
               <List className="size-4" />
             </RBtn>
             <RBtn
               onClick={() => editor.chain().focus().toggleOrderedList().run()}
               active={editor.isActive("orderedList")}
-              label="Numbering"
+              label={ui("Numbering")}
             >
               <ListOrdered className="size-4" />
             </RBtn>
             <RBtn
               onClick={() => editor.chain().focus().toggleTaskList().run()}
               active={editor.isActive("taskList")}
-              label="Checklist"
+              label={ui("Checklist")}
             >
               <ListChecks className="size-4" />
             </RBtn>
             <div className="mx-0.5 h-5 w-px bg-border" />
             <RBtn
               onClick={() => editor.chain().focus().liftListItem("listItem").run()}
-              label="Decrease indent"
+              label={ui("Decrease indent")}
             >
               <Outdent className="size-4" />
             </RBtn>
             <RBtn
               onClick={() => editor.chain().focus().sinkListItem("listItem").run()}
-              label="Increase indent"
+              label={ui("Increase indent")}
             >
               <Indent className="size-4" />
             </RBtn>
@@ -763,7 +777,7 @@ function HomeRibbon({
                 editor.chain().focus().setTextAlign("left").run()
               }
               active={editor.isActive({ textAlign: "left" })}
-              label="Align left"
+              label={ui("Align left")}
             >
               <AlignLeft className="size-4" />
             </RBtn>
@@ -772,7 +786,7 @@ function HomeRibbon({
                 editor.chain().focus().setTextAlign("center").run()
               }
               active={editor.isActive({ textAlign: "center" })}
-              label="Align center"
+              label={ui("Align center")}
             >
               <AlignCenter className="size-4" />
             </RBtn>
@@ -781,7 +795,7 @@ function HomeRibbon({
                 editor.chain().focus().setTextAlign("right").run()
               }
               active={editor.isActive({ textAlign: "right" })}
-              label="Align right"
+              label={ui("Align right")}
             >
               <AlignRight className="size-4" />
             </RBtn>
@@ -790,7 +804,7 @@ function HomeRibbon({
                 editor.chain().focus().setTextAlign("justify").run()
               }
               active={editor.isActive({ textAlign: "justify" })}
-              label="Justify"
+              label={ui("Justify")}
             >
               <AlignJustify className="size-4" />
             </RBtn>
@@ -808,16 +822,16 @@ function HomeRibbon({
       <RibbonSep />
 
       {/* ── Editing ───────────────────────────────────────────── */}
-      <RibbonGroup label="Editing">
+      <RibbonGroup label={ui("Editing")}>
         <div className="flex flex-col gap-1">
-          <RBtn onClick={onFindReplace} label="Find & replace">
+          <RBtn onClick={onFindReplace} label={ui("Find & replace")}>
             <Search className="size-4" />
           </RBtn>
           <RBtn
             onClick={() => editor.chain().focus().selectAll().run()}
-            label="Select all"
+            label={ui("Select all")}
           >
-            <span className="text-[10px] font-bold">A+</span>
+            <span className="text-[10px] font-bold">{ui("A+")}</span>
           </RBtn>
         </div>
       </RibbonGroup>
@@ -831,10 +845,12 @@ function InsertRibbon({
   editor,
   onInsertImage,
 }: RibbonProps & { editor: Editor }) {
+  const ui = useUiText();
+
   const imageInputRef = useRef<HTMLInputElement>(null);
   return (
     <div className="flex items-stretch gap-2 overflow-x-auto [scrollbar-width:thin]">
-      <RibbonGroup label="Tables">
+      <RibbonGroup label={ui("Tables")}>
         <RTile
           onClick={() =>
             editor
@@ -843,18 +859,18 @@ function InsertRibbon({
               .insertTable({ rows: 3, cols: 3, withHeaderRow: true })
               .run()
           }
-          label="Table"
+          label={ui("Table")}
           icon={TableIcon}
         />
       </RibbonGroup>
 
       <RibbonSep />
 
-      <RibbonGroup label="Illustrations">
+      <RibbonGroup label={ui("Illustrations")}>
         <input
           ref={imageInputRef}
           type="file"
-          accept="image/png,image/jpeg,image/gif,image/webp,image/svg+xml"
+          accept="image/png,image/jpeg,image/webp"
           className="hidden"
           onChange={(e) => {
             const file = e.target.files?.[0];
@@ -864,7 +880,7 @@ function InsertRibbon({
         />
         <RTile
           onClick={() => imageInputRef.current?.click()}
-          label="Image"
+          label={ui("Image")}
           icon={ImageIcon}
         />
         <ImageSizeMenu editor={editor} />
@@ -872,10 +888,10 @@ function InsertRibbon({
 
       <RibbonSep />
 
-      <RibbonGroup label="Links">
+      <RibbonGroup label={ui("Links")}>
         <RTile
           onClick={() => insertLinkPrompt(editor)}
-          label="Link"
+          label={ui("Link")}
           icon={Link2}
         />
         <RTile
@@ -885,32 +901,32 @@ function InsertRibbon({
               editor.chain().focus().insertBookmark({ name: name.trim() }).run();
             }
           }}
-          label="Bookmark"
+          label={ui("Bookmark")}
           icon={BookmarkPlus}
         />
       </RibbonGroup>
 
       <RibbonSep />
 
-      <RibbonGroup label="Text">
+      <RibbonGroup label={ui("Text")}>
         <RTile
           onClick={() => editor.chain().focus().toggleBlockquote().run()}
-          label="Quote"
+          label={ui("Quote")}
           icon={Quote}
         />
         <RTile
           onClick={() => editor.chain().focus().toggleCodeBlock().run()}
-          label="Code"
+          label={ui("Code")}
           icon={Braces}
         />
       </RibbonGroup>
 
       <RibbonSep />
 
-      <RibbonGroup label="Symbols">
+      <RibbonGroup label={ui("Symbols")}>
         <RTile
           onClick={() => editor.chain().focus().setHorizontalRule().run()}
-          label="Rule"
+          label={ui("Rule")}
           icon={Minus}
         />
         <RTile
@@ -920,7 +936,7 @@ function InsertRibbon({
               editor.chain().focus().insertMathInline({ expr: expr.trim() }).run();
             }
           }}
-          label="Inline math"
+          label={ui("Inline math")}
           icon={Radical}
         />
         <RTile
@@ -930,7 +946,7 @@ function InsertRibbon({
               editor.chain().focus().insertMathBlock({ expr: expr.trim() }).run();
             }
           }}
-          label="Block math"
+          label={ui("Block math")}
           icon={Radical}
         />
       </RibbonGroup>
@@ -941,6 +957,8 @@ function InsertRibbon({
 // ─── LAYOUT ───────────────────────────────────────────────────────
 
 function LayoutRibbon({ editor }: RibbonProps & { editor: Editor }) {
+  const ui = useUiText();
+
   // Subscribe to the doc's attrs so tile labels update the moment
   // the user changes paper size / header / watermark from the same
   // ribbon. Return `doc.attrs` bare (no `?? {}` fallback) so the
@@ -960,7 +978,7 @@ function LayoutRibbon({ editor }: RibbonProps & { editor: Editor }) {
   const watermark = String(docAttrs?.watermark ?? "");
   return (
     <div className="flex items-stretch gap-2 overflow-x-auto [scrollbar-width:thin]">
-      <RibbonGroup label="Page setup">
+      <RibbonGroup label={ui("Page setup")}>
         <PageSizeMenu editor={editor} current={paperSize} />
         <PageOrientationMenu editor={editor} current={orientation} />
         <PageMarginMenu editor={editor} current={margin} />
@@ -968,7 +986,7 @@ function LayoutRibbon({ editor }: RibbonProps & { editor: Editor }) {
 
       <RibbonSep />
 
-      <RibbonGroup label="Header & footer">
+      <RibbonGroup label={ui("Header & footer")}>
         {/* Active state (bg-primary/15 + text-primary) replaces the
             "✓" suffix from earlier so the tile width stays constant
             — the label would otherwise widen 10px when a header is
@@ -981,7 +999,7 @@ function LayoutRibbon({ editor }: RibbonProps & { editor: Editor }) {
             );
             if (next !== null) editor.chain().setPageHeader(next).run();
           }}
-          label="Header"
+          label={ui("Header")}
           icon={Rows3}
           active={headerText.length > 0}
         />
@@ -993,7 +1011,7 @@ function LayoutRibbon({ editor }: RibbonProps & { editor: Editor }) {
             );
             if (next !== null) editor.chain().setPageFooter(next).run();
           }}
-          label="Footer"
+          label={ui("Footer")}
           icon={Rows3}
           active={footerText.length > 0}
         />
@@ -1005,7 +1023,7 @@ function LayoutRibbon({ editor }: RibbonProps & { editor: Editor }) {
             );
             if (next !== null) editor.chain().setWatermark(next).run();
           }}
-          label="Watermark"
+          label={ui("Watermark")}
           icon={Rows3}
           active={watermark.length > 0}
         />
@@ -1013,13 +1031,13 @@ function LayoutRibbon({ editor }: RibbonProps & { editor: Editor }) {
 
       <RibbonSep />
 
-      <RibbonGroup label="Paragraph">
+      <RibbonGroup label={ui("Paragraph")}>
         <div className="flex flex-col gap-1">
           <RBtn
             onClick={() =>
               editor.chain().focus().liftListItem("listItem").run()
             }
-            label="Decrease indent"
+            label={ui("Decrease indent")}
           >
             <Outdent className="size-4" />
           </RBtn>
@@ -1027,7 +1045,7 @@ function LayoutRibbon({ editor }: RibbonProps & { editor: Editor }) {
             onClick={() =>
               editor.chain().focus().sinkListItem("listItem").run()
             }
-            label="Increase indent"
+            label={ui("Increase indent")}
           >
             <Indent className="size-4" />
           </RBtn>
@@ -1043,25 +1061,25 @@ function LayoutRibbon({ editor }: RibbonProps & { editor: Editor }) {
 
       <RibbonSep />
 
-      <RibbonGroup label="Arrange">
+      <RibbonGroup label={ui("Arrange")}>
         <RTile
           onClick={() => editor.chain().focus().insertPageBreak().run()}
-          label="Page break"
+          label={ui("Page break")}
           icon={FileText}
         />
         <RTile
           onClick={() => editor.chain().focus().insertSectionBreak().run()}
-          label="Section break"
+          label={ui("Section break")}
           icon={SeparatorHorizontal}
         />
         <RTile
           onClick={() => editor.chain().focus().insertColumns(2).run()}
-          label="2 columns"
+          label={ui("2 columns")}
           icon={Columns2}
         />
         <RTile
           onClick={() => editor.chain().focus().insertColumns(3).run()}
-          label="3 columns"
+          label={ui("3 columns")}
           icon={Columns3}
         />
       </RibbonGroup>
@@ -1078,9 +1096,11 @@ function ReferencesRibbon({
   citationStyle,
   onSetCitationStyle,
 }: RibbonProps & { editor: Editor }) {
+  const ui = useUiText();
+
   return (
     <div className="flex items-stretch gap-2 overflow-x-auto [scrollbar-width:thin]">
-      <RibbonGroup label="Footnotes">
+      <RibbonGroup label={ui("Footnotes")}>
         <RTile
           onClick={() => {
             const note = window.prompt("Footnote text:");
@@ -1088,14 +1108,14 @@ function ReferencesRibbon({
               editor.chain().focus().insertFootnote({ note: note.trim() }).run();
             }
           }}
-          label="Insert footnote"
+          label={ui("Insert footnote")}
           icon={StickyNote}
         />
       </RibbonGroup>
 
       <RibbonSep />
 
-      <RibbonGroup label="Cross-references">
+      <RibbonGroup label={ui("Cross-references")}>
         <RTile
           onClick={() => {
             const name = window.prompt(
@@ -1109,17 +1129,17 @@ function ReferencesRibbon({
                 .run();
             }
           }}
-          label="Insert xref"
+          label={ui("Insert xref")}
           icon={Link2}
         />
       </RibbonGroup>
 
       <RibbonSep />
 
-      <RibbonGroup label="Citations">
+      <RibbonGroup label={ui("Citations")}>
         <RTile
           onClick={() => window.open("/dashboard/citations", "_self")}
-          label="Manage"
+          label={ui("Manage")}
           icon={ClipboardList}
         />
         <CitationStylePicker
@@ -1135,7 +1155,7 @@ function ReferencesRibbon({
 
       <RibbonSep />
 
-      <RibbonGroup label="Bibliography">
+      <RibbonGroup label={ui("Bibliography")}>
         <BibliographyInsertTile
           editor={editor}
           documentId={documentId}
@@ -1146,10 +1166,10 @@ function ReferencesRibbon({
 
       <RibbonSep />
 
-      <RibbonGroup label="Sources">
+      <RibbonGroup label={ui("Sources")}>
         <RTile
           onClick={() => window.open("/dashboard/research", "_self")}
-          label="Research"
+          label={ui("Research")}
           icon={Search}
         />
       </RibbonGroup>
@@ -1166,47 +1186,49 @@ function ReviewRibbon({
   hasSelection,
   documentId,
 }: RibbonProps & { editor: Editor }) {
+  const ui = useUiText();
+
   const canRunSelection = hasSelection;
   return (
     <div className="flex items-stretch gap-2 overflow-x-auto [scrollbar-width:thin]">
-      <RibbonGroup label="Proofing">
+      <RibbonGroup label={ui("Proofing")}>
         <RTile
           onClick={() => onOpenPanel("grammar")}
-          label="Grammar"
+          label={ui("Grammar")}
           icon={SpellCheck}
         />
       </RibbonGroup>
 
       <RibbonSep />
 
-      <RibbonGroup label="AI writing">
+      <RibbonGroup label={ui("AI writing")}>
         <RTile
           onClick={() => onRunAi("improve")}
-          label="Improve"
+          label={ui("Improve")}
           icon={Sparkles}
           disabled={!canRunSelection}
         />
         <RTile
           onClick={() => onRunAi("fix")}
-          label="Fix"
+          label={ui("Fix")}
           icon={SpellCheck}
           disabled={!canRunSelection}
         />
         <RTile
           onClick={() => onRunAi("rewrite")}
-          label="Rewrite"
+          label={ui("Rewrite")}
           icon={Wand2}
           disabled={!canRunSelection}
         />
         <RTile
           onClick={() => onRunAi("shorten")}
-          label="Shorten"
+          label={ui("Shorten")}
           icon={ArrowUp}
           disabled={!canRunSelection}
         />
         <RTile
           onClick={() => onRunAi("expand")}
-          label="Expand"
+          label={ui("Expand")}
           icon={ArrowDown}
           disabled={!canRunSelection}
         />
@@ -1214,22 +1236,22 @@ function ReviewRibbon({
 
       <RibbonSep />
 
-      <RibbonGroup label="Rewrite as">
+      <RibbonGroup label={ui("Rewrite as")}>
         <RTile
           onClick={() => onRunAi("humanize")}
-          label="Humanize"
+          label={ui("Humanize")}
           icon={UserRound}
           disabled={!canRunSelection}
         />
         <RTile
           onClick={() => onRunAi("simplify")}
-          label="Simplify"
+          label={ui("Simplify")}
           icon={Leaf}
           disabled={!canRunSelection}
         />
         <RTile
           onClick={() => onRunAi("formalize")}
-          label="Formalize"
+          label={ui("Formalize")}
           icon={GraduationCap}
           disabled={!canRunSelection}
         />
@@ -1241,19 +1263,19 @@ function ReviewRibbon({
 
       <RibbonSep />
 
-      <RibbonGroup label="Comments">
+      <RibbonGroup label={ui("Comments")}>
         <AddCommentTile editor={editor} documentId={documentId} />
       </RibbonGroup>
 
       <RibbonSep />
 
-      <RibbonGroup label="Editor">
+      <RibbonGroup label={ui("Editor")}>
         <RTile
           onClick={() => {
             const words = editor.getText().trim().split(/\s+/).filter(Boolean).length;
             toast.info(`${words.toLocaleString()} words in this document.`);
           }}
-          label="Word count"
+          label={ui("Word count")}
           icon={Type}
         />
       </RibbonGroup>
@@ -1270,43 +1292,44 @@ function ViewRibbon({
   focusMode,
   wordCount,
 }: RibbonProps & { editor: Editor }) {
+  const ui = useUiText();
+
   return (
     <div className="flex items-stretch gap-2 overflow-x-auto [scrollbar-width:thin]">
-      <RibbonGroup label="Views">
+      <RibbonGroup label={ui("Views")}>
         <RTile
           onClick={onToggleFocus}
           active={focusMode}
-          label={focusMode ? "Exit focus" : "Focus"}
+          label={focusMode ? ui("Exit focus") : ui("Focus")}
           icon={Focus}
         />
       </RibbonGroup>
 
       <RibbonSep />
 
-      <RibbonGroup label="Show">
+      <RibbonGroup label={ui("Show")}>
         <RTile
           onClick={onTogglePanel}
           active={panelOpen}
-          label="Panel"
+          label={ui("Panel")}
           icon={PanelRight}
         />
         <RTile
           onClick={() =>
             toast.info("Ruler + gridlines arrive with the layout batch.")
           }
-          label="Ruler"
+          label={ui("Ruler")}
           icon={Ruler}
         />
       </RibbonGroup>
 
       <RibbonSep />
 
-      <RibbonGroup label="Stats">
+      <RibbonGroup label={ui("Stats")}>
         <div className="flex h-14 items-center rounded-md bg-muted px-3 text-xs">
           <div>
             <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
-              Words
-            </p>
+              {ui("Words")}</p>
             <p className="text-sm font-semibold tabular-nums">
               {wordCount.toLocaleString()}
             </p>
@@ -1377,6 +1400,8 @@ const STYLE_PRESETS: StylePreset[] = [
 ];
 
 function StyleGallery({ editor }: { editor: Editor }) {
+  const ui = useUiText();
+
   // Persisted per-style overrides (font family / size / color) so
   // users can customise a style once and have it stick.
   const overrides = useUIStore((s) => s.styleOverrides);
@@ -1433,13 +1458,13 @@ function StyleGallery({ editor }: { editor: Editor }) {
   };
 
   return (
-    <RibbonGroup label="Styles" className="min-w-56 flex-1">
+    <RibbonGroup label={ui("Styles")} className="min-w-56 flex-1">
       <div className="relative flex w-full min-w-0 items-stretch">
         <button
           type="button"
           onClick={() => scrollBy(-1)}
           disabled={!canScrollLeft}
-          aria-label="Scroll styles left"
+          aria-label={ui("Scroll styles left")}
           className={cn(
             "absolute left-0 z-10 flex h-full w-6 items-center justify-center rounded-l-md bg-gradient-to-r from-card via-card/90 to-transparent text-muted-foreground transition hover:text-foreground disabled:opacity-30",
             !overflowing && "hidden",
@@ -1467,7 +1492,7 @@ function StyleGallery({ editor }: { editor: Editor }) {
           type="button"
           onClick={() => scrollBy(1)}
           disabled={!canScrollRight}
-          aria-label="Scroll styles right"
+          aria-label={ui("Scroll styles right")}
           className={cn(
             "absolute right-0 z-10 flex h-full w-6 items-center justify-center rounded-r-md bg-gradient-to-l from-card via-card/90 to-transparent text-muted-foreground transition hover:text-foreground disabled:opacity-30",
             !overflowing && "hidden",
@@ -1500,6 +1525,8 @@ function StyleTile({
   onSaveOverride: (patch: StyleOverride) => void;
   onResetOverride: () => void;
 }) {
+  const ui = useUiText();
+
   const [editing, setEditing] = useState(false);
   const active = preset.match(editor);
   const previewStyle: React.CSSProperties = {
@@ -1512,7 +1539,7 @@ function StyleTile({
       <button
         type="button"
         onClick={onApply}
-        title={preset.label}
+        title={ui(preset.label)}
         className={cn(
           "flex h-14 min-w-24 flex-col items-center justify-center rounded-md border px-3 transition",
           active
@@ -1521,8 +1548,7 @@ function StyleTile({
         )}
       >
         <span className={cn("mb-1", preset.className)} style={previewStyle}>
-          Aa
-        </span>
+          {ui("Aa")}</span>
         <span className="text-[10px] font-medium text-muted-foreground">
           {preset.label}
         </span>
@@ -1533,8 +1559,8 @@ function StyleTile({
             e.stopPropagation();
             setEditing(true);
           }}
-          aria-label={`Modify ${preset.label}`}
-          title={`Modify ${preset.label}`}
+          aria-label={`${ui("Modify")} ${ui(preset.label)}`}
+          title={`${ui("Modify")} ${ui(preset.label)}`}
           className={cn(
             "absolute right-1 top-1 flex size-5 items-center justify-center rounded-full bg-background/90 text-muted-foreground opacity-0 shadow-sm transition group-hover/tile:opacity-100 hover:text-foreground focus-visible:opacity-100",
           )}
@@ -1575,6 +1601,8 @@ function StyleOverrideForm({
   onSave: (patch: StyleOverride) => void;
   onReset: () => void;
 }) {
+  const ui = useUiText();
+
   const [fontFamily, setFontFamily] = useState(initial.fontFamily ?? "");
   const [fontSize, setFontSize] = useState(
     (initial.fontSize ?? "").replace(/px$/, ""),
@@ -1583,29 +1611,29 @@ function StyleOverrideForm({
   return (
     <div className="grid gap-3 text-xs">
       <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
-        Modify {label}
+        {ui("Modify ")}{ui(label)}
       </p>
       <label className="grid gap-1">
-        <span className="font-medium text-foreground">Font</span>
+        <span className="font-medium text-foreground">{ui("Font")}</span>
         <input
           value={fontFamily}
           onChange={(e) => setFontFamily(e.target.value)}
-          placeholder="Any CSS font-family"
+          placeholder={ui("Any CSS font-family")}
           className="h-8 rounded-md border border-input bg-background px-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30"
         />
       </label>
       <label className="grid gap-1">
-        <span className="font-medium text-foreground">Size (px)</span>
+        <span className="font-medium text-foreground">{ui("Size (px)")}</span>
         <input
           value={fontSize}
           onChange={(e) => setFontSize(e.target.value)}
-          placeholder="e.g. 18"
+          placeholder={ui("e.g. 18")}
           inputMode="decimal"
           className="h-8 rounded-md border border-input bg-background px-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30"
         />
       </label>
       <label className="grid gap-1">
-        <span className="font-medium text-foreground">Color</span>
+        <span className="font-medium text-foreground">{ui("Color")}</span>
         <input
           type="color"
           value={color || "#000000"}
@@ -1620,8 +1648,7 @@ function StyleOverrideForm({
           className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-muted-foreground transition hover:bg-muted hover:text-foreground"
         >
           <RotateCcw className="size-3" />
-          Reset
-        </button>
+          {ui("Reset")}</button>
         <button
           type="button"
           onClick={() =>
@@ -1634,8 +1661,7 @@ function StyleOverrideForm({
           className="inline-flex items-center gap-1 rounded-md bg-primary px-3 py-1 text-xs font-semibold text-primary-foreground transition hover:opacity-90"
         >
           <Check className="size-3" />
-          Save
-        </button>
+          {ui("Save")}</button>
       </div>
     </div>
   );
@@ -1771,6 +1797,8 @@ function FontFamilyPicker({
   editor: Editor;
   current: string;
 }) {
+  const ui = useUiText();
+
   const [open, setOpen] = useState(false);
   const [typing, setTyping] = useState<string | null>(null);
   const anchorRef = useRef<HTMLDivElement>(null);
@@ -1859,10 +1887,10 @@ function FontFamilyPicker({
             }
           }}
           onBlur={() => setTyping(null)}
-          placeholder="Font"
+          placeholder={ui("Font")}
           className="h-full w-full flex-1 rounded-md bg-transparent px-2 text-foreground outline-none placeholder:text-muted-foreground"
           style={current ? { fontFamily: current } : undefined}
-          aria-label="Font family"
+          aria-label={ui("Font family")}
         />
         <Popover.Trigger
           onClick={(e) => {
@@ -1870,7 +1898,7 @@ function FontFamilyPicker({
             setOpen((v) => !v);
           }}
           className="inline-flex size-8 items-center justify-center rounded-md text-muted-foreground hover:text-foreground"
-          aria-label="Open font list"
+          aria-label={ui("Open font list")}
         >
           <ChevronDown className="size-3.5" />
         </Popover.Trigger>
@@ -1909,7 +1937,7 @@ function FontFamilyPicker({
                 ))}
                 {filtered.length === 0 && (
                   <p className="px-2 py-4 text-center text-xs text-muted-foreground">
-                    No preset — press Enter to use{" "}
+                    {ui("No preset — press Enter to use")}{" "}
                     <span className="font-mono">{typing}</span>
                   </p>
                 )}
@@ -1963,6 +1991,8 @@ function FontSizePicker({
   editor: Editor;
   current: string;
 }) {
+  const ui = useUiText();
+
   const [open, setOpen] = useState(false);
   // `typing` is null when the user isn't actively editing. Display
   // derives from the current selection in that case so the input
@@ -2037,7 +2067,7 @@ function FontSizePicker({
           inputMode="numeric"
           maxLength={2}
           className="h-full w-full rounded-md bg-transparent px-2 text-foreground outline-none"
-          aria-label="Font size"
+          aria-label={ui("Font size")}
         />
         <Popover.Trigger
           onClick={(e) => {
@@ -2045,7 +2075,7 @@ function FontSizePicker({
             setOpen((v) => !v);
           }}
           className="inline-flex size-8 items-center justify-center rounded-md text-muted-foreground hover:text-foreground"
-          aria-label="Open size list"
+          aria-label={ui("Open size list")}
         >
           <ChevronDown className="size-3.5" />
         </Popover.Trigger>
@@ -2070,8 +2100,7 @@ function FontSizePicker({
                 current === "" && "bg-primary/10 text-primary",
               )}
             >
-              Default
-            </button>
+              {ui("Default")}</button>
             {FONT_SIZES.map((size) => (
               <button
                 key={size}
@@ -2103,6 +2132,8 @@ function LineHeightPicker({
   editor: Editor;
   current: string;
 }) {
+  const ui = useUiText();
+
   const [open, setOpen] = useState(false);
   return (
     <Popover.Root open={open} onOpenChange={setOpen}>
@@ -2113,8 +2144,8 @@ function LineHeightPicker({
             ? "bg-primary/10 text-primary"
             : "text-muted-foreground hover:bg-muted hover:text-foreground",
         )}
-        title="Line spacing"
-        aria-label="Line spacing"
+        title={ui("Line spacing")}
+        aria-label={ui("Line spacing")}
       >
         <Rows4 className="size-4" />
       </Popover.Trigger>
@@ -2122,8 +2153,7 @@ function LineHeightPicker({
         <Popover.Positioner sideOffset={4} align="start">
           <Popover.Popup className="z-50 min-w-32 rounded-lg border border-border bg-popover p-1 shadow-lg">
             <p className="px-2 pt-1 text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
-              Line spacing
-            </p>
+              {ui("Line spacing")}</p>
             <button
               type="button"
               onClick={() => {
@@ -2135,8 +2165,7 @@ function LineHeightPicker({
                 current === "" && "bg-primary/10 text-primary",
               )}
             >
-              Default
-            </button>
+              {ui("Default")}</button>
             {LINE_HEIGHTS.map((value) => (
               <button
                 key={value}
@@ -2150,7 +2179,7 @@ function LineHeightPicker({
                   current === value && "bg-primary/10 text-primary",
                 )}
               >
-                {value}
+                {ui(value)}
               </button>
             ))}
           </Popover.Popup>
@@ -2189,6 +2218,8 @@ const HANGING_STEPS = [
 const IMAGE_WIDTHS = ["25%", "50%", "75%", "100%"];
 
 function ImageSizeMenu({ editor }: { editor: Editor }) {
+  const ui = useUiText();
+
   const isImage = editor.isActive("image");
   const current =
     (editor.getAttributes("image").width as string | undefined) ?? "";
@@ -2200,25 +2231,23 @@ function ImageSizeMenu({ editor }: { editor: Editor }) {
           "inline-flex h-14 min-w-14 flex-col items-center justify-center gap-0.5 rounded-md px-2 text-[10px] font-medium text-muted-foreground transition hover:bg-muted hover:text-foreground disabled:opacity-40",
           isImage && current && "bg-primary/10 text-primary",
         )}
-        title="Image size"
-        aria-label="Image size"
+        title={ui("Image size")}
+        aria-label={ui("Image size")}
       >
         <Ruler className="size-5" />
         <span className="max-w-16 truncate text-center leading-tight">
-          Size
-        </span>
+          {ui("Size")}</span>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" className="min-w-40">
         <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
-          Width preset
-        </div>
+          {ui("Width preset")}</div>
         {IMAGE_WIDTHS.map((w) => (
           <DropdownMenuItem
             key={w}
             onClick={() => editor.chain().focus().setImageWidth(w).run()}
             className={cn(current === w && "bg-primary/10 text-primary")}
           >
-            {w}
+            {ui(w)}
           </DropdownMenuItem>
         ))}
         <DropdownMenuSeparator />
@@ -2231,8 +2260,7 @@ function ImageSizeMenu({ editor }: { editor: Editor }) {
             editor.chain().focus().setImageCaption(next).run();
           }}
         >
-          Edit caption…
-        </DropdownMenuItem>
+          {ui("Edit caption…")}</DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
   );
@@ -2261,12 +2289,14 @@ function PageSizeMenu({
   editor: Editor;
   current: string;
 }) {
+  const ui = useUiText();
+
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
         className="inline-flex h-14 min-w-14 flex-col items-center justify-center gap-0.5 rounded-md px-2 text-[10px] font-medium text-muted-foreground transition hover:bg-muted hover:text-foreground"
-        title="Paper size"
-        aria-label="Paper size"
+        title={ui("Paper size")}
+        aria-label={ui("Paper size")}
       >
         <Columns3 className="size-5" />
         <span className="max-w-16 truncate text-center leading-tight">
@@ -2280,7 +2310,7 @@ function PageSizeMenu({
             onClick={() => editor.chain().setPaperSize(s).run()}
             className={cn(current === s && "bg-primary/10 text-primary")}
           >
-            {s}
+            {ui(s)}
           </DropdownMenuItem>
         ))}
       </DropdownMenuContent>
@@ -2295,12 +2325,14 @@ function PageOrientationMenu({
   editor: Editor;
   current: string;
 }) {
+  const ui = useUiText();
+
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
         className="inline-flex h-14 min-w-14 flex-col items-center justify-center gap-0.5 rounded-md px-2 text-[10px] font-medium text-muted-foreground transition hover:bg-muted hover:text-foreground"
-        title="Orientation"
-        aria-label="Orientation"
+        title={ui("Orientation")}
+        aria-label={ui("Orientation")}
       >
         <Rows4 className="size-5" />
         <span className="max-w-16 truncate text-center leading-tight capitalize">
@@ -2317,7 +2349,7 @@ function PageOrientationMenu({
               current === o && "bg-primary/10 text-primary",
             )}
           >
-            {o}
+            {ui(o)}
           </DropdownMenuItem>
         ))}
       </DropdownMenuContent>
@@ -2332,12 +2364,14 @@ function PageMarginMenu({
   editor: Editor;
   current: string;
 }) {
+  const ui = useUiText();
+
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
         className="inline-flex h-14 min-w-14 flex-col items-center justify-center gap-0.5 rounded-md px-2 text-[10px] font-medium text-muted-foreground transition hover:bg-muted hover:text-foreground"
-        title="Margins"
-        aria-label="Margins"
+        title={ui("Margins")}
+        aria-label={ui("Margins")}
       >
         <Rows3 className="size-5" />
         <span className="max-w-16 truncate text-center leading-tight capitalize">
@@ -2354,7 +2388,7 @@ function PageMarginMenu({
               current === m && "bg-primary/10 text-primary",
             )}
           >
-            {m}
+            {ui(m)}
           </DropdownMenuItem>
         ))}
       </DropdownMenuContent>
@@ -2369,12 +2403,14 @@ function CitationStylePicker({
   style: "apa" | "mla" | "ieee" | "chicago";
   onChange: (next: "apa" | "mla" | "ieee" | "chicago") => void;
 }) {
+  const ui = useUiText();
+
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
         className="inline-flex h-14 min-w-14 flex-col items-center justify-center gap-0.5 rounded-md px-2 text-[10px] font-medium text-muted-foreground transition hover:bg-muted hover:text-foreground"
-        title="Citation style"
-        aria-label="Citation style"
+        title={ui("Citation style")}
+        aria-label={ui("Citation style")}
       >
         <ClipboardList className="size-5" />
         <span className="max-w-16 truncate text-center leading-tight">
@@ -2388,7 +2424,7 @@ function CitationStylePicker({
             onClick={() => onChange(s.key)}
             className={cn(style === s.key && "bg-primary/10 text-primary")}
           >
-            {s.label}
+            {ui(s.label)}
           </DropdownMenuItem>
         ))}
       </DropdownMenuContent>
@@ -2410,6 +2446,8 @@ function CitationInsertMenu({
   workspaceId: Id<"workspaces"> | null;
   style: "apa" | "mla" | "ieee" | "chicago";
 }) {
+  const ui = useUiText();
+
   const rendered = useQuery(
     api.citations.renderAll,
     workspaceId ? { workspaceId, style } : "skip",
@@ -2425,22 +2463,20 @@ function CitationInsertMenu({
         )}
         title={
           !workspaceId
-            ? "Move this document into a workspace to insert citations."
+            ? ui("Move this document into a workspace to insert citations.")
             : items.length === 0
-              ? "No sources in this workspace yet."
-              : "Insert citation"
+              ? ui("No sources in this workspace yet.")
+              : ui("Insert citation")
         }
-        aria-label="Insert citation"
+        aria-label={ui("Insert citation")}
       >
         <ClipboardType className="size-5" />
         <span className="max-w-16 truncate text-center leading-tight">
-          Insert
-        </span>
+          {ui("Insert")}</span>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" className="max-h-72 min-w-72 overflow-y-auto">
         <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
-          {style.toUpperCase()} — {items.length} source
-          {items.length === 1 ? "" : "s"}
+          {style.toUpperCase()} — {items.length}{ui(" source")}{items.length === 1 ? "" : "s"}
         </div>
         {items.map((item) => (
           <DropdownMenuItem
@@ -2476,6 +2512,8 @@ function AddCommentTile({
   editor: Editor;
   documentId: Id<"documents">;
 }) {
+  const ui = useUiText();
+
   const create = useMutation(api.comments.createThread);
   const hasSelection =
     editor.state.selection.from !== editor.state.selection.to;
@@ -2504,7 +2542,7 @@ function AddCommentTile({
         });
         toast.success("Comment added.");
       }}
-      label="Comment"
+      label={ui("Comment")}
       icon={MessageSquare}
       disabled={!hasSelection}
     />
@@ -2521,6 +2559,8 @@ function CitationImportTile({
 }: {
   workspaceId: Id<"workspaces"> | null;
 }) {
+  const ui = useUiText();
+
   const importRefs = useMutation(api.citationImport.importRefs);
   const inputRef = useRef<HTMLInputElement>(null);
   return (
@@ -2576,7 +2616,7 @@ function CitationImportTile({
           }
           inputRef.current?.click();
         }}
-        label="Import RIS/BibTeX"
+        label={ui("Import RIS/BibTeX")}
         icon={ClipboardPaste}
       />
     </>
@@ -2597,6 +2637,8 @@ function BibliographyInsertTile({
   documentId: Id<"documents">;
   style: "apa" | "mla" | "ieee" | "chicago";
 }) {
+  const ui = useUiText();
+
   const rendered = useQuery(api.citations.renderForDocument, {
     documentId,
     style,
@@ -2627,7 +2669,7 @@ function BibliographyInsertTile({
         chain.run();
         toast.success(`Inserted ${items.length}-entry bibliography.`);
       }}
-      label={disabled ? "Insert…" : "Insert bibliography"}
+      label={disabled ? ui("Insert…") : ui("Insert bibliography")}
       icon={ClipboardPaste}
       disabled={disabled}
     />
@@ -2635,6 +2677,8 @@ function BibliographyInsertTile({
 }
 
 function ParagraphSpacingMenu({ editor }: { editor: Editor }) {
+  const ui = useUiText();
+
   const currentBefore =
     ((editor.getAttributes("paragraph").spaceBefore as string) ||
       (editor.getAttributes("heading").spaceBefore as string) ||
@@ -2657,15 +2701,14 @@ function ParagraphSpacingMenu({ editor }: { editor: Editor }) {
             ? "bg-primary/10 text-primary"
             : "text-muted-foreground hover:bg-muted hover:text-foreground",
         )}
-        title="Paragraph spacing"
-        aria-label="Paragraph spacing"
+        title={ui("Paragraph spacing")}
+        aria-label={ui("Paragraph spacing")}
       >
         <Ruler className="size-4" />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" className="min-w-48">
         <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
-          Space before
-        </div>
+          {ui("Space before")}</div>
         {SPACING_STEPS.map((step) => (
           <DropdownMenuItem
             key={`b-${step.label}`}
@@ -2676,13 +2719,12 @@ function ParagraphSpacingMenu({ editor }: { editor: Editor }) {
             }
             className={cn(currentBefore === step.value && "bg-primary/10 text-primary")}
           >
-            {step.label}
+            {ui(step.label)}
           </DropdownMenuItem>
         ))}
         <DropdownMenuSeparator />
         <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
-          Space after
-        </div>
+          {ui("Space after")}</div>
         {SPACING_STEPS.map((step) => (
           <DropdownMenuItem
             key={`a-${step.label}`}
@@ -2693,13 +2735,12 @@ function ParagraphSpacingMenu({ editor }: { editor: Editor }) {
             }
             className={cn(currentAfter === step.value && "bg-primary/10 text-primary")}
           >
-            {step.label}
+            {ui(step.label)}
           </DropdownMenuItem>
         ))}
         <DropdownMenuSeparator />
         <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
-          Hanging indent
-        </div>
+          {ui("Hanging indent")}</div>
         {HANGING_STEPS.map((step) => (
           <DropdownMenuItem
             key={`h-${step.label}`}
@@ -2710,7 +2751,7 @@ function ParagraphSpacingMenu({ editor }: { editor: Editor }) {
             }
             className={cn(currentHanging === step.value && "bg-primary/10 text-primary")}
           >
-            {step.label}
+            {ui(step.label)}
           </DropdownMenuItem>
         ))}
       </DropdownMenuContent>
@@ -2729,6 +2770,8 @@ function ColorPicker({
   kind: "color" | "highlight";
   label: string;
 }) {
+ const ui=useUiText();
+
   const [open, setOpen] = useState(false);
   const swatches = kind === "color" ? TEXT_COLORS : HIGHLIGHT_COLORS;
   const Icon = kind === "color" ? Palette : Highlighter;
@@ -2751,8 +2794,8 @@ function ColorPicker({
             ? "bg-primary/10 text-primary"
             : "text-muted-foreground hover:bg-muted hover:text-foreground",
         )}
-        aria-label={label}
-        title={label}
+        aria-label={ui(label)}
+        title={ui(label)}
       >
         <Icon className="size-4" />
         {current && (
@@ -2770,8 +2813,8 @@ function ColorPicker({
                 key={s.label}
                 type="button"
                 onClick={() => apply(s.value)}
-                title={s.label}
-                aria-label={s.label}
+                title={ui(s.label)}
+                aria-label={ui(s.label)}
                 className={cn(
                   "size-6 rounded-md border border-border transition hover:scale-110",
                   current === s.value && "ring-2 ring-primary",
