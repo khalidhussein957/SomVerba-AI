@@ -7,10 +7,15 @@ async function login(page:Page){
 }
 test('unknown wallet outcome survives refresh and prevents another charge',async({page})=>{
  await login(page);let purchases=0,settled=false;
+ let releasePlans!:()=>void;const plansReady=new Promise<void>(resolve=>{releasePlans=resolve;});
+ await page.route('**/api/postgres/billing/plans',async route=>{await plansReady;await route.continue();});
  await page.route('**/api/postgres/billing/wallets',route=>route.fulfill({json:{providers:['waafipay'],orders:settled?[{id,provider:'waafipay',status:'unknown',amountCents:1200,transactionId:null}]:[]}}));
  await page.route('**/api/postgres/billing/wallet-purchase',async route=>{purchases++;settled=true;await route.fulfill({json:{id,provider:'waafipay',status:'unknown',amountCents:1200,transactionId:null}});});
  await page.goto('/dashboard/subscription');
  await page.getByLabel('Wallet phone number').fill('+252611234567');
+ await expect(page.getByRole('button',{name:'Request wallet payment',exact:true})).toBeDisabled();expect(purchases).toBe(0);
+ releasePlans();
+ await expect(page.getByRole('button',{name:'Request wallet payment',exact:true})).toBeEnabled();
  await page.getByRole('button',{name:'Request wallet payment',exact:true}).click();
  await expect(page.getByText(/Payment outcome is unconfirmed/)).toBeVisible();
  await expect(page.getByRole('button',{name:'Request wallet payment',exact:true})).toBeDisabled();
