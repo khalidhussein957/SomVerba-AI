@@ -22,6 +22,15 @@
       "vars": {
         "SOMVERBA_ENVIRONMENT": "staging",
         "NEON_AUTH_URL": "https://somverba-web-staging.somalia.workers.dev"
+      },
+      "previews": {
+        "vars": {
+          "SOMVERBA_ENVIRONMENT": "preview",
+          "NEON_AUTH_URL": "https://somverba-web-staging.somalia.workers.dev"
+        },
+        "r2_buckets": [{"binding": "FILES", "bucket_name": "somverba-private-files-preview"}],
+        "hyperdrive": [],
+        "observability": {"enabled": true}
       }
     }
   }

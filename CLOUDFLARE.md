@@ -29,9 +29,44 @@ variables alone do not create the Hyperdrive database binding.
 
 Cloudflare may label the active release of each Worker **Production**. A release
 of `somverba-web-staging` still serves staging; it does not deploy the production
-Worker. This repository has no automatic deployment workflow. Production remains
-a separate manual deployment, and the default production names and bindings are
-unchanged. Browser extension releases remain a separate marketplace process.
+Worker. Cloudflare Git builds connect only to the two staging Workers and track
+`codex/staging-deployment`, which contains the current `apps/` layout. The real
+production Workers remain a separate manual deployment. Browser extension
+releases remain a separate marketplace process.
+
+### Previews Base and Git builds
+
+Both staging configs define `env.staging.previews`, matching the dashboard's
+**Previews Base** settings. API previews use the separate private
+`somverba-private-files-preview` bucket. Web previews bind `API` explicitly to
+`somverba-api-staging`; Cloudflare service bindings currently target the bound
+Worker's active deployment, not its matching branch Preview. Web previews
+therefore exercise branch frontend code against the staging backend. No preview
+binding points at the real production API or database.
+
+Create feature branches from the current staging source until its `apps/` move
+is merged into your normal development branch. Older branches using `website/`
+instead of `apps/website/` need that change before their Git builds can succeed.
+
+API build command: `pnpm --filter @somverba/api exec wrangler deploy --env staging --dry-run`
+
+API deploy command: `pnpm --filter @somverba/api exec wrangler deploy --env staging --keep-vars`
+
+API Preview command: `pnpm --filter @somverba/api exec wrangler preview --env staging`
+
+Website build command: `pnpm --filter website exec opennextjs-cloudflare build --env staging`
+
+Website deploy command: `pnpm --filter website exec wrangler deploy --env staging --keep-vars`
+
+Website Preview command: `pnpm --filter website exec wrangler preview --env staging`
+
+All Git build commands run from repository root `/`. Configure build-time
+`NODE_OPTIONS=--max-old-space-size=6144` on the website build. Runtime secrets
+for the active staging deployment and **Previews Base** are configured separately;
+secrets are not copied automatically. Authentication currently uses the staging
+origin; configure and test the intended callback origin and trusted origins
+before using OAuth from branch preview URLs. Add database bindings explicitly
+when the staging/preview Neon databases are ready; migrations remain manual.
 
 Use Linux/WSL for repeatable OpenNext builds. The website build uses Webpack;
 Linux packaging avoids Windows symlink restrictions and native Sharp resolution

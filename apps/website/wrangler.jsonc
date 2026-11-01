@@ -18,6 +18,14 @@
       "vars": {
         "SOMVERBA_ENVIRONMENT": "staging",
         "NEON_AUTH_URL": "https://somverba-web-staging.somalia.workers.dev"
+      },
+      "previews": {
+        "vars": {
+          "SOMVERBA_ENVIRONMENT": "preview",
+          "NEON_AUTH_URL": "https://somverba-web-staging.somalia.workers.dev"
+        },
+        "services": [{"binding": "API", "service": "somverba-api-staging"}],
+        "observability": {"enabled": true}
       }
     }
   }
