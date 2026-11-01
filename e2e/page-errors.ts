@@ -13,11 +13,16 @@ export function isReloadedCursorCancellation(error:RecordedPageError,browser:str
  const cursor=!url.search&&/^\/api\/postgres\/(documents|projects)\/[^/]+\/cursors$/.test(url.pathname);
  const steps=/^\?version=\d+$/.test(url.search)&&/^\/api\/postgres\/(documents|projects)\/[^/]+\/steps$/.test(url.pathname);
  const readRpc=!url.search&&/^\/api\/postgres\/editor\/(documents\.get|versions\.list|workspaces\.listMembers|claims\.listForDocument|users\.myUsage|presence\.cursors)$/.test(url.pathname);
- if(readRpc){
+ const workspaceRpc=!url.search&&url.pathname==='/api/postgres/workspace-ops';
+ if(readRpc||workspaceRpc){
   // WebKit can reject a timer's fetch while unloading before emitting a request
   // event. Require the exact read/body to succeed both before and after reload.
   const previous=successes.filter(old=>old.url===url.href&&old.status===200&&old.started<error.reload!.start);
-  return [...(error.reload.inFlight??[]),...previous].some(old=>old.url===url.href&&old.method==='POST'&&typeof old.body==='string'&&successes.some(fresh=>fresh.url===old.url&&fresh.method==='POST'&&fresh.body===old.body&&fresh.status===200&&fresh.started>error.reload!.end!));
+  return [...(error.reload.inFlight??[]),...previous].some(old=>{
+   if(old.url!==url.href||old.method!=='POST'||typeof old.body!=='string')return false;
+   if(workspaceRpc){try{if(!['workspaces.listMine','organizations.listMine','workspaceInvitations.listMine'].includes(JSON.parse(old.body).operation))return false;}catch{return false;}}
+   return successes.some(fresh=>fresh.url===old.url&&fresh.method==='POST'&&fresh.body===old.body&&fresh.status===200&&fresh.started>error.reload!.end!);
+  });
  }
  if(!cursor&&!steps)return false;
  return successes.some(request=>request.url===url.href&&request.started>error.reload!.end!&&(!steps||(request.method==='GET'&&request.status===200)));

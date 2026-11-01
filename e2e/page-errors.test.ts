@@ -91,3 +91,11 @@ test('WebKit unload rejection without a request event requires an identical succ
  const writeUrl=rpcUrl.replace('presence.cursors','documents.updateContent');
  expect(isReloadedCursorCancellation({...rpc,stack:rpc.stack.replace(rpcUrl,writeUrl)},'webkit',[{...old,url:writeUrl},{...fresh,url:writeUrl}])).toBe(false);
 });
+
+test.each(['workspaces.listMine','workspaces.deleteWorkspace'])('reload only classifies a verified workspace read: %s',operation=>{
+ const rpcUrl='http://localhost:3200/api/postgres/workspace-ops',body=JSON.stringify({operation,args:{}});
+ const rpc={...event,stack:`Fetch API cannot load ${rpcUrl} due to access control checks.`,reload:{...event.reload!,inFlight:[]}};
+ const old={url:rpcUrl,method:'POST',body,status:200,started:9},fresh={...old,started:21};
+ expect(isReloadedCursorCancellation(rpc,'webkit',[old,fresh])).toBe(operation==='workspaces.listMine');
+ expect(isReloadedCursorCancellation(rpc,'webkit',[old,{...fresh,status:403}])).toBe(false);
+});
