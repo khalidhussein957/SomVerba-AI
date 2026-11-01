@@ -692,8 +692,11 @@ test("collaborators merge simultaneous edits and show remote caret labels", asyn
     const other = await otherContext.newPage(); await login(other, 1); await other.goto(url);
     const a = page.locator(".sv-postgres-editor"), b = other.locator(".sv-postgres-editor");
     await expect(b).toHaveAttribute("contenteditable", "true");
-    await a.locator("p").first().click(); await page.keyboard.type("Alice ");
-    await b.locator("p").first().click(); await other.keyboard.type("Bob ");
+    await a.locator("p").first().click();
+    await b.locator("p").first().click();
+    // Submit each insertion as one transaction from the same initial cursor.
+    // Clicking after a remote partial word arrives can intentionally split it.
+    await Promise.all([page.keyboard.insertText("Alice "),other.keyboard.insertText("Bob ")]);
     await expect(a).toContainText("Bob"); await expect(b).toContainText("Alice");
     await expect(a.getByText("Student 1", { exact: true })).toBeVisible();
     await page.reload(); await expect(page.locator(".sv-postgres-editor")).toContainText("Alice");
