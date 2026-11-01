@@ -63,3 +63,15 @@ test('read RPC cancellation requires fresh exact POST body and rejects writes, A
  expect(isReloadedCursorCancellation({...rpc,stack:rpc.stack.replace('localhost:3200','evil.example')},'webkit',[fresh])).toBe(false);
  expect(isReloadedCursorCancellation({...rpc,reload:{...rpc.reload,inFlight:[{...old,method:'GET'}]}},'webkit',[fresh])).toBe(false);
 });
+
+test.each(['workspaces.listMine','workspaces.deleteWorkspace'])('only cancelled verified read polls are classified after navigation: %s',async operation=>{
+ const rpcUrl='http://localhost:3200/api/postgres/workspace-ops',body=JSON.stringify({operation,args:{}});
+ const page=Object.assign(new EventEmitter(),{url:()=> 'http://localhost:3200/en/dashboard'});
+ const request={url:()=>rpcUrl,method:()=> 'POST',postData:()=>body,failure:()=>({errorText:'Load request cancelled'})} as Request;
+ const recorder=recordPageErrors(page as unknown as Page,'webkit');
+ page.emit('request',request);page.emit('requestfailed',request);page.emit('pageerror',{message:`Fetch API cannot load ${rpcUrl} due to access control checks.`});
+ expect(recorder.unexpected()).toHaveLength(1);
+ await new Promise(resolve=>setTimeout(resolve,2));
+ const fresh={...request} as Request;page.emit('request',fresh);page.emit('response',{ok:()=>true,status:()=>200,url:()=>rpcUrl,request:()=>fresh});
+ expect(recorder.unexpected()).toHaveLength(operation==='workspaces.listMine'?0:1);
+});

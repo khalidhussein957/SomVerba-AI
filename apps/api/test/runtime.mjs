@@ -7,7 +7,10 @@ const {Document,Packer,Paragraph}=require('docx');
 // Synthetic local credentials only. No secrets or remote databases are loaded.
 process.env.CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE='postgresql://postgres:local-test-only@127.0.0.1:55432/somverba_test';
 process.env.CLOUDFLARE_INCLUDE_PROCESS_ENV='false';
-const worker=await unstable_dev('test/worker.ts',{config:'test/wrangler.browser.jsonc',envFiles:[fileURLToPath(new URL('browser.env',import.meta.url))],local:true,port:8799,vars:{NEON_AUTH_URL:'http://127.0.0.1:8799',NEON_AUTH_SECRET:'local-workerd-smoke-secret-at-least-32-characters'},experimental:{disableExperimentalWarning:true,watch:false}});
+// Programmatic Wrangler resolves aliases against cwd, so use the test config directory.
+const path=value=>fileURLToPath(new URL(value,import.meta.url));
+process.chdir(path('.'));
+const worker=await unstable_dev(path('worker.ts'),{config:path('wrangler.browser.jsonc'),envFiles:[path('browser.env')],local:true,port:8799,vars:{NEON_AUTH_URL:'http://127.0.0.1:8799',NEON_AUTH_SECRET:'local-workerd-smoke-secret-at-least-32-characters'},experimental:{disableExperimentalWarning:true,watch:false}});
 try{
  assert.equal((await worker.fetch('/health')).status,200);
  assert.deepEqual(await (await worker.fetch('/__test/db')).json(),{value:1});

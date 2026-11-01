@@ -12,7 +12,7 @@ export function isReloadedCursorCancellation(error:RecordedPageError,browser:str
  if(url.origin!==error.reload.origin)return false;
  const cursor=!url.search&&/^\/api\/postgres\/(documents|projects)\/[^/]+\/cursors$/.test(url.pathname);
  const steps=/^\?version=\d+$/.test(url.search)&&/^\/api\/postgres\/(documents|projects)\/[^/]+\/steps$/.test(url.pathname);
- const readRpc=!url.search&&/^\/api\/postgres\/editor\/(documents\.get|versions\.list|workspaces\.listMembers|claims\.listForDocument|users\.myUsage)$/.test(url.pathname);
+ const readRpc=!url.search&&/^\/api\/postgres\/editor\/(documents\.get|versions\.list|workspaces\.listMembers|claims\.listForDocument|users\.myUsage|presence\.cursors)$/.test(url.pathname);
  if(readRpc)return error.reload.inFlight?.some(old=>old.url===url.href&&old.method==='POST'&&typeof old.body==='string'&&successes.some(fresh=>fresh.url===old.url&&fresh.method==='POST'&&fresh.body===old.body&&fresh.status===200&&fresh.started>error.reload!.end!))??false;
  if(!cursor&&(!steps||!error.reload.inFlight?.some(request=>request.url===url.href&&request.method==='GET')))return false;
  return successes.some(request=>request.url===url.href&&request.started>error.reload!.end!&&(!steps||request.method==='GET'));
@@ -23,6 +23,7 @@ export function isSuccessfulDocumentPoll(input:{url:string;status:number;method:
 export function recordPageErrors(page:Page,browser:string){
  const errors:RecordedPageError[]=[],successes:SuccessfulRequest[]=[];
  const started=new WeakMap<object,number>(),inFlight=new Map<Request,PollRequest>();let reload:RecordedPageError['reload'];
+ const cancelled:{request:PollRequest;time:number}[]=[];
  page.on('request',request=>{
   started.set(request,Date.now());const entry={url:request.url(),method:request.method(),body:request.postData()};inFlight.set(request,entry);
   // A poll may start between asking Playwright to reload and navigation commit.
@@ -30,12 +31,29 @@ export function recordPageErrors(page:Page,browser:string){
  });
  page.on('framenavigated',frame=>{if(reload&&frame===page.mainFrame())reload.committed=true;});
  page.on('requestfinished',request=>inFlight.delete(request));
- page.on('requestfailed',request=>inFlight.delete(request));
+ page.on('requestfailed',request=>{
+  if(browser==='webkit'&&/cancelled|canceled|aborted/i.test(request.failure?.()?.errorText??''))cancelled.push({request:{url:request.url(),method:request.method(),body:request.postData()},time:Date.now()});
+  inFlight.delete(request);
+ });
  page.on('response',response=>{if(response.ok())successes.push({url:response.url(),started:started.get(response.request())??0,method:response.request().method(),body:response.request().postData(),status:response.status()});});
  page.on('pageerror',error=>errors.push({message:error.message,stack:error.stack,...(reload?{reload}: {})}));
- return {unexpected:()=>errors.filter(error=>!isReloadedCursorCancellation(error,browser,successes)).map(error=>error.message),
+ return {unexpected:()=>errors.filter(error=>{
+  if(isReloadedCursorCancellation(error,browser,successes))return false;
+  if(browser!=='webkit')return true;
+  const match=/Fetch API cannot load (https?:\/\/\S+) due to access control checks\./.exec(error.stack??error.message);
+  if(!match)return true;
+  return !cancelled.some(({request:old,time})=>{
+   if(old.url!==match[1])return false;
+   const url=new URL(old.url);if(url.origin!==new URL(page.url()).origin)return false;
+   if(old.method==='GET'&&/^\/api\/postgres\/(documents|projects)\/[^/]+\/steps$/.test(url.pathname)&&/^\?version=\d+$/.test(url.search))return successes.some(fresh=>fresh.url===old.url&&fresh.method==='GET'&&fresh.status===200&&fresh.started>time);
+   if(old.method!=='POST'||!old.body||url.search)return false;
+   let read=/^\/api\/postgres\/editor\/(documents\.get|versions\.list|workspaces\.listMembers|claims\.listForDocument|users\.myUsage|presence\.cursors)$/.test(url.pathname);
+   if(url.pathname==='/api/postgres/workspace-ops'){try{read=['workspaces.listMine','organizations.listMine','workspaceInvitations.listMine'].includes(JSON.parse(old.body).operation);}catch{return false;}}
+   return read&&successes.some(fresh=>fresh.url===old.url&&fresh.method===old.method&&fresh.body===old.body&&fresh.status===200&&fresh.started>time);
+  });
+ }).map(error=>error.message),
   reload:async()=>{
-   const documentId=/^\/dashboard\/documents\/([^/]+)$/.exec(new URL(page.url()).pathname)?.[1];
+   const documentId=/^\/(?:en\/|so\/)?dashboard\/documents\/([^/]+)$/.exec(new URL(page.url()).pathname)?.[1];
    if(documentId){
     // Reload just after this document's metadata poll finishes, rather than
     // aborting that RPC mid-flight. Only verified read polls can be classified.

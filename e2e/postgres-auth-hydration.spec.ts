@@ -13,7 +13,7 @@ for(const {path,fields,submit} of cases){
     const context=await newClientContext(browser,{javaScriptEnabled:false});
     try{
       const page=await context.newPage();
-      await page.goto(`${baseURL}/auth/${path}`);
+      await page.goto(`${baseURL}/en/auth/${path}`);
       await expect(page.locator('form input[name]')).toHaveCount(fields.length);
       for(const field of fields)await expect(page.locator(`input[name="${field}"]`)).toBeDisabled();
       for(const button of await page.locator('fieldset button').all())await expect(button).toBeDisabled();
@@ -22,7 +22,7 @@ for(const {path,fields,submit} of cases){
       // Text-filter selectors skip noscript contents; inspect its real child.
       await expect(page.locator('noscript p')).toHaveText('Enable JavaScript to securely submit this form.');
       await expect(page.locator('noscript p')).toBeVisible();
-      await expect(page).toHaveURL(`${baseURL}/auth/${path}`);
+      await expect(page).toHaveURL(`${baseURL}/en/auth/${path}`);
     }finally{await context.close();}
   });
 
@@ -110,7 +110,7 @@ for(const {path,fields,submit} of cases){
       await expect.poll(()=>attempts.length).toBe(1);
       await expect(button).toBeDisabled();
     }finally{releaseFailure();}
-    const error=path==='forgot-password'?'Could not send the reset code. Check the email address and try again.':path==='reset-password'?'That code did not work. It may have expired. Try requesting a new one.':'Could not verify email: Temporarily unavailable';
+    const error=path==='forgot-password'?'Could not send the reset code. Check the email address and try again.':path==='reset-password'?'That code did not work. It may have expired. Try requesting a new one.':'Could not verify email. Please try again.';
     await expect(page.getByText(error,{exact:true})).toBeVisible();
     await expect(button).toBeEnabled();
     await expect(page).toHaveURL(new RegExp(`/auth/${path}\\?`));

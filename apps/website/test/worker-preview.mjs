@@ -16,7 +16,7 @@ try{
   assert.equal((await request('/api/postgres/projects')).status,401);
   const session=await request('/api/postgres/auth/get-session');
   assert.equal(session.status,200);assert.equal(await session.json(),null);
-  const denied=await request('/dashboard',{redirect:'manual'});
+  const denied=await request('/en/dashboard',{redirect:'manual'});
   assert.equal(denied.status,307);assert.match(denied.headers.get('location'),/auth\/sign-in/);
   const login=await request('/api/postgres/auth/sign-in/email',{method:'POST',headers:{origin:'http://localhost:3200','content-type':'application/json'},body:JSON.stringify({email:'postgres-e2e-0@example.test',password:'Postgres-e2e-password-123!'})});
   assert.equal(login.status,200,await login.clone().text());
@@ -24,7 +24,7 @@ try{
   assert.ok(cookie);
   const resumed=await request('/api/postgres/auth/get-session',{headers:{cookie}});
   assert.equal((await resumed.json()).user.email,'postgres-e2e-0@example.test');
-  const authenticated=await request('/dashboard',{headers:{cookie},redirect:'manual'});
+  const authenticated=await request('/en/dashboard',{headers:{cookie},redirect:'manual'});
   assert.equal(authenticated.status,200,await authenticated.clone().text());
   assert.match(await authenticated.text(),/<html/);
   console.log('OpenNext workerd preview passed: API service forwarding, login cookies and authenticated SSR.');
