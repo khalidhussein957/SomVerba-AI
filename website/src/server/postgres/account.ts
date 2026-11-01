@@ -1,9 +1,12 @@
 import type {Pool} from 'pg';
 import {z} from 'zod';
+import {personalizationFields, WRITING_LANGUAGE_GUIDANCE} from '../../../../shared/personalization';
 import {ApiError,transaction} from './db';
 import {billingService,assertAccountDeletable} from './billing';
 import {expirePending} from './ai';
-export const writingInput=z.object({role:z.string().trim().max(80).nullable().optional(),academicLevel:z.enum(['high-school','undergrad','masters','phd','professional']).nullable().optional(),defaultTone:z.enum(['professional','casual','academic','friendly','confident','concise']).nullable().optional(),documentType:z.enum(['essay','memo','report','thesis','blog','email','other']).nullable().optional(),customInstructions:z.string().trim().max(2000).nullable().optional()}).strict();
+export const writingInput=z.object({role:z.string().trim().max(80).nullable().optional(),academicLevel:z.enum(['high-school','undergrad','masters','phd','professional']).nullable().optional(),defaultTone:z.enum(['professional','casual','academic','friendly','confident','concise']).nullable().optional(),documentType:z.enum(['essay','memo','report','thesis','blog','email','other']).nullable().optional(),customInstructions:z.string().trim().max(2000).nullable().optional(),...personalizationFields}).strict().superRefine((input, context) => {
+  if (input.onboardingStatus === "completed" && (!input.role?.trim() || !input.primaryWork || !input.helpWith?.length || !input.writingLanguage)) context.addIssue({code: "custom", path: ["onboardingStatus"], message: "Answer all four questions or choose Skip for now"});
+});
 export type WritingProfile=z.infer<typeof writingInput>;
 export type AccountProfile={_id:string;_creationTime:number;name:string|null;email:string;phone:string|null;image:string|null;planKey:string;planName:string;subscriptionStatus?:string;currentPeriodEnd?:number;cancelAtPeriodEnd?:boolean;documentCount:number;workspaceCount:number;totalAiRequests:number};
 export function accountService(db:Pool) {
@@ -40,7 +43,7 @@ export function accountService(db:Pool) {
     },
     async preamble(userId:string) {
       const value=await this.writing(userId);if(!value)return '';
-      return Object.entries(value).filter(([,value])=>!!value).map(([key,value])=>`${key}: ${value}`).join('\n');
+      return Object.entries(value).filter(([key,value])=>key!=='onboardingStatus'&&!!value).map(([key,value])=>`${key}: ${value}`).join('\n')+(value.writingLanguage?'\n'+WRITING_LANGUAGE_GUIDANCE[value.writingLanguage]:'');
     },
     async exportData(userId:string) {
       const user=await this.profile(userId);

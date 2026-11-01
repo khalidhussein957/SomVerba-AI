@@ -1,6 +1,7 @@
 "use client";
 
 
+import {personalizedPrompts, type Personalization} from "@somverba/shared/personalization";
 import {useUiText} from "@/i18n/use-ui-text";
 import {
   useConversations,
@@ -74,10 +75,10 @@ function AssistantWorkspace() {
   const streamingChat = useStreamingChat(activeId);
   const pending = streamingChat.status.kind === "streaming";
 
-  const onNew = async () => {
+  const onNew = async (prompt?: string) => {
     try {
       const id = await create({});
-      setInitialDraft(readLandingDraft());
+      setInitialDraft(prompt ?? readLandingDraft());
       setActiveId(id);
     } catch (err) {
       toast.error(errorMessage(err, "Failed."));
@@ -170,7 +171,7 @@ function AssistantWorkspace() {
 
         <section className="flex min-h-0 flex-col rounded-2xl border border-border bg-card">
           {activeId === null ? (
-            <EmptyState onNew={() => void onNew()} />
+            <EmptyState onNew={prompt => void onNew(prompt)} />
           ) : (
             <ChatPane
               key={activeId}
@@ -216,8 +217,9 @@ const TOOL_ACTIVITY: Record<string, string> = {
   list_claims: "Checking your claims",
 };
 
-function EmptyState({ onNew }: { onNew: () => void }) {
+function EmptyState({ onNew }: { onNew: (prompt?: string) => void }) {
   const ui = useUiText();
+  const preferences = useAccountQuery<Personalization|null>("writing", {throwOnError:false}).data;
 
   return (
     <div className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-center">
@@ -227,7 +229,8 @@ function EmptyState({ onNew }: { onNew: () => void }) {
       <p className="font-semibold">{ui("Start with your idea")}</p>
       <p className="max-w-sm text-sm text-muted-foreground">
         {ui("Start a conversation to pick up your saved draft, or choose an existing thread to continue your research.")}</p>
-      <Button onClick={onNew}>
+      <div className="grid w-full max-w-md gap-2">{personalizedPrompts(preferences).map(prompt=><button key={prompt} type="button" onClick={()=>onNew(ui(prompt))} className="min-h-11 rounded-lg border border-border px-4 py-3 text-left text-sm hover:bg-muted">{ui(prompt)}</button>)}</div>
+      <Button onClick={() => onNew()}>
         <MessageSquarePlus className="size-4" />{ui(" New conversation")}</Button>
     </div>
   );

@@ -1,0 +1,10 @@
+@font-face{font-family:"SV Sans";src:url("/fonts/dm-sans-regular.ttf") format("truetype");font-weight:400;font-display:swap}
+@font-face{font-family:"SV Sans";src:url("/fonts/dm-sans-semibold.ttf") format("truetype");font-weight:600;font-display:swap}
+.shell{--primary:#24634b;--primary-foreground:#fff;--foreground:#203b33;--muted-foreground:#57685f;--background:#fff;--border:#dfe6df;--input:#c8d3ca;--ring:#24634b;display:flex;flex-direction:column;min-height:100svh;padding:20px 28px;background:#fff;color:#203b33;font-family:"SV Sans",sans-serif;caret-color:#24634b}
+.header{display:flex;align-items:center;justify-content:space-between;gap:16px;width:100%;max-width:1120px;margin:0 auto;min-height:44px}
+.brand{display:inline-flex;align-items:center;gap:8px;font-size:16px;font-weight:600;white-space:nowrap}.brand img{border-radius:8px}
+.content{display:grid;place-items:center;flex:1;width:100%;padding:40px 0 56px}
+.form{width:100%;max-width:384px;min-width:0}.form h1{font-size:28px;font-weight:600;line-height:1.25;letter-spacing:-.025em;text-align:center;margin-bottom:28px;text-wrap:balance}
+.description{color:#57685f;font-size:14px;line-height:1.65;text-align:center;margin:-12px 0 28px}.alternate{font-size:14px;line-height:1.7;color:#57685f;text-align:center;margin-top:24px}
+.form input,.form button[type=submit]{min-height:44px}.form input{font-size:16px}.form button[type=submit]{font-size:14px}.shell a:focus-visible,.shell button:focus-visible{outline:2px solid #24634b;outline-offset:3px}.shell ::selection{background:#d0e7d9;color:#163f2c}
+@media(max-width:480px){.shell{padding:16px 20px}.header{gap:8px}.brand{font-size:14px;gap:4px}.brand img{width:28px;height:28px}.header :global(.sv-language-switcher){font-size:12px;gap:3px}.content{padding:32px 0}.form h1{font-size:26px}}

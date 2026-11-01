@@ -12,7 +12,7 @@ import { Eye, EyeOff, LoaderCircle } from "lucide-react";
 import {Link as Link} from "@/i18n/navigation";
 import {useRouter} from "@/i18n/navigation";
 import {useSearchParams} from "next/navigation";
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   Controller,
   useForm,
@@ -163,8 +163,9 @@ export function AuthForm({ mode }: AuthFormProps) {
   const { signIn } = useAppAuth();
 
   const isSignUp = mode === "sign-up";
+  const attempt = useRef(false);
   const [isLoading, setIsLoading] = useState(false);
-  const [oauthLoading, setOauthLoading] = useState<"google" | "github" | null>(
+  const [oauthLoading, setOauthLoading] = useState<"google" | null>(
     null,
   );
   const schema = isSignUp ? signUpSchema : signInSchema;
@@ -182,7 +183,9 @@ export function AuthForm({ mode }: AuthFormProps) {
   });
   const passwordValue = useWatch({ control: form.control, name: "password" });
 
-  const onSubmit = form.handleSubmit(async (values) => {
+  const onSubmit = async (values: FormValues) => {
+    if (attempt.current) return;
+    attempt.current = true;
     const redirectTo=destination();
     setIsLoading(true);
     try {
@@ -199,7 +202,6 @@ export function AuthForm({ mode }: AuthFormProps) {
         const country = getCountry(values.phoneCountry);
         if (!country) {
           toast.error(ui("Select a valid country."));
-          setIsLoading(false);
           return;
         }
         const phone = `${country.dial}${values.phoneNumber}`;
@@ -221,9 +223,9 @@ export function AuthForm({ mode }: AuthFormProps) {
           redirect: redirectTo,
         });
         toast.info(
-          isSignUp
+          ui(isSignUp
             ? "Check your email for the verification code to finish signing up."
-            : "Your email isn't verified yet. Check your inbox for the code.",
+            : "Your email isn't verified yet. Check your inbox for the code."),
         );
         router.replace(`/auth/verify-email?${q.toString()}`);
         return;
@@ -272,27 +274,31 @@ export function AuthForm({ mode }: AuthFormProps) {
       console.error("auth error:", err);
       toast.error(ui(friendly));
     } finally {
+      attempt.current = false;
       setIsLoading(false);
     }
-  }, errors=>toastFirstError(errors,ui));
+  };
 
-  const onSocialLogin = async (provider: "google" | "github") => {
+  const onSocialLogin = async (provider: "google") => {
+    if (attempt.current) return;
+    attempt.current = true;
     setOauthLoading(provider);
     try {
       await signIn(provider, { redirectTo:localePath(destination(),locale) });
     } catch {
-      toast.error(`Could not start ${provider} sign-in.`);
+      attempt.current = false;
+      toast.error(ui("Could not start Google sign-in. Please try again."));
       setOauthLoading(null);
     }
   };
 
   return (
-    <fieldset disabled={!hydrated} className="space-y-6">
-      <div className="grid grid-cols-2 gap-3">
+    <fieldset disabled={!hydrated || isLoading || oauthLoading !== null} className="space-y-6">
+      <div className="grid">
         <Button
           type="button"
           variant="outline"
-          className="h-10"
+          className="min-h-11 w-full"
           onClick={() => onSocialLogin("google")}
           disabled={oauthLoading !== null || isLoading}
         >
@@ -301,27 +307,14 @@ export function AuthForm({ mode }: AuthFormProps) {
           ) : (
             <GoogleIcon />
           )}
-          {ui("Google")}</Button>
-        <Button
-          type="button"
-          variant="outline"
-          className="h-10"
-          onClick={() => onSocialLogin("github")}
-          disabled={oauthLoading !== null || isLoading}
-        >
-          {oauthLoading === "github" ? (
-            <LoaderCircle className="size-4 animate-spin" />
-          ) : (
-            <GitHubIcon />
-          )}
-          {ui("GitHub")}</Button>
+          {ui("Continue with Google")}</Button>
       </div>
 
       <div className="flex items-center gap-3 text-xs text-muted-foreground">
         <Separator className="flex-1" />{ui(" or continue with email")}<Separator className="flex-1" />
       </div>
 
-      <form className="space-y-4" onSubmit={onSubmit} noValidate>
+      <form className="space-y-4" onSubmit={event => {void form.handleSubmit(onSubmit, errors => toastFirstError(errors, ui))(event);}} noValidate>
         {isSignUp && (
           <Field
             label={ui("Full name")}
@@ -411,17 +404,6 @@ function GoogleIcon() {
       <path
         fill="#EA4335"
         d="M12 10.2v3.9h5.5c-.24 1.3-1.7 3.8-5.5 3.8a6 6 0 1 1 0-12c1.9 0 3.2.8 3.9 1.5l2.6-2.6C16.9 3.2 14.7 2.2 12 2.2A9.8 9.8 0 1 0 21.8 12c0-.7-.1-1.2-.2-1.8H12z"
-      />
-    </svg>
-  );
-}
-
-function GitHubIcon() {
-  return (
-    <svg viewBox="0 0 24 24" className="size-4" aria-hidden="true">
-      <path
-        fill="currentColor"
-        d="M12 .3a12 12 0 0 0-3.8 23.4c.6.1.8-.3.8-.6v-2c-3.3.7-4-1.6-4-1.6-.6-1.4-1.4-1.8-1.4-1.8-1.1-.8.1-.8.1-.8 1.2.1 1.9 1.2 1.9 1.2 1 1.8 2.8 1.3 3.5 1 .1-.8.4-1.3.8-1.6-2.7-.3-5.5-1.3-5.5-6 0-1.3.5-2.4 1.2-3.2-.1-.3-.5-1.5.1-3.2 0 0 1-.3 3.3 1.2a11.5 11.5 0 0 1 6 0c2.3-1.5 3.3-1.2 3.3-1.2.6 1.7.2 2.9.1 3.2.7.8 1.2 1.9 1.2 3.2 0 4.7-2.8 5.7-5.5 6 .4.4.8 1.1.8 2.2v3.3c0 .3.2.7.8.6A12 12 0 0 0 12 .3z"
       />
     </svg>
   );

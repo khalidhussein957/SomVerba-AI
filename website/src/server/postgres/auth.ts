@@ -26,6 +26,9 @@ export function createPostgresAuth(db: Pool, config: {
       phone: { type: "string", required: false, unique: true, input: true,
         validator: {input:z.string().regex(/^\+[1-9][0-9]{5,14}$/).optional()} },
     } },
+    databaseHooks: {user: {create: {after: async user => {
+      await db.query(`INSERT INTO sv_writing_profiles(user_id,value) VALUES($1,'{"onboardingStatus":"pending"}'::jsonb) ON CONFLICT(user_id) DO NOTHING`, [user.id]);
+    }}}},
     session: { modelName: "sv_auth_session", cookieCache: { enabled: false } },
     account: { modelName: "sv_auth_account" },
     verification: { modelName: "sv_auth_verification" },

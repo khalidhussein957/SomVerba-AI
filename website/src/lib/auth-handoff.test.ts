@@ -34,9 +34,9 @@ test('actual signup and OTP verification retain yearly review when storage is bl
  expect(state.signIn).toHaveBeenLastCalledWith('password',{email:'student@example.test',code:'123456',flow:'email-verification'});
  await act(async()=>vi.advanceTimersByTime(1200));expect(state.replace).toHaveBeenLastCalledWith('/dashboard/subscription?checkout=pro&interval=year');
 });
-test.each(['Google','GitHub'])('actual %s login passes the yearly callback with blocked storage',async provider=>{
+test.each(['Google'])('actual %s login passes the yearly callback with blocked storage',async provider=>{
  blockStorage();await act(async()=>root.render(createElement(AuthForm,{mode:'sign-in'})));
- await act(async()=>Array.from(container.querySelectorAll('button')).find(button=>button.textContent===provider)!.click());
+ await act(async()=>Array.from(container.querySelectorAll('button')).find(button=>button.textContent===`Continue with ${provider}`)!.click());
  expect(state.signIn).toHaveBeenCalledWith(provider.toLowerCase(),{redirectTo:'/en/dashboard/subscription?checkout=pro&interval=year'});
 });
 test('explicit Free choice clears an abandoned paid selection and survives alternate auth navigation',async()=>{
@@ -54,4 +54,21 @@ test('password recovery carries annual intent through both real forms with block
  state.params=reset.searchParams;await act(async()=>root.render(createElement(ResetPasswordForm)));await submit();
  expect(state.signIn).toHaveBeenLastCalledWith('password',expect.objectContaining({flow:'reset-verification'}));
  await act(async()=>vi.advanceTimersByTime(1500));expect(state.replace).toHaveBeenLastCalledWith('/dashboard/subscription?checkout=pro&interval=year');
+});
+
+test('Google and email attempts cannot run concurrently, and a failed attempt can be retried',async()=>{
+ let reject!: (error:Error)=>void;
+ state.signIn.mockImplementationOnce(()=>new Promise((_resolve,fail)=>{reject=fail;}));
+ await act(async()=>root.render(createElement(AuthForm,{mode:'sign-in'})));
+ await act(async()=>Array.from(container.querySelectorAll('button')).find(button=>button.textContent==='Continue with Google')!.click());
+ await submit();expect(state.signIn).toHaveBeenCalledTimes(1);
+ await act(async()=>reject(Error('Provider unavailable')));
+ await submit();expect(state.signIn).toHaveBeenCalledTimes(2);
+ expect(state.signIn).toHaveBeenLastCalledWith('password',expect.objectContaining({flow:'signIn'}));
+});
+
+test('direct verification URLs retain the annual plan without a delayed redirect',async()=>{
+ blockStorage();state.params=new URLSearchParams({plan:'pro',interval:'year',email:'student@example.test'});
+ await act(async()=>root.render(createElement(VerifyEmailForm)));await submit();
+ expect(state.replace).toHaveBeenLastCalledWith('/dashboard/subscription?checkout=pro&interval=year');
 });
