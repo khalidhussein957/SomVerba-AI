@@ -11,7 +11,8 @@ async function billingReady(page:Page,navigate:()=>Promise<unknown>){
     const failure=await response.finished();
     if(failure)throw failure;
     if(!response.ok())throw new Error(`Billing ${path} returned ${response.status()}`);
-    await response.json();
+    // finished() waits for the body; reading it again can fail after a redirect
+    // evicts the old page response from Chromium’s network cache.
   });
   await Promise.all([...responses,navigate()]);
 }

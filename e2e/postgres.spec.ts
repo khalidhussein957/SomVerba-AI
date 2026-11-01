@@ -1130,7 +1130,7 @@ test('standalone rich toolbar persists tables, tasks and marks for collaborators
   await editor.getByRole('checkbox').check();
   await expect(editor.getByRole('checkbox')).toBeChecked();
   // Leave the task before adding a table, preserving the formatted task text.
-  await editor.locator('li p').first().click();await page.keyboard.press('End');
+  await editor.locator('li p').first().evaluate(element=>{(element.closest('[contenteditable]') as HTMLElement).focus();const range=document.createRange();range.selectNodeContents(element);range.collapse(false);const selection=window.getSelection()!;selection.removeAllRanges();selection.addRange(range);document.dispatchEvent(new Event('selectionchange'));});
   await page.keyboard.press('Enter');await page.keyboard.press('Enter');
   await toolbar.getByRole('button',{name:'Insert table',exact:true}).click();
   await expect(editor.locator('table')).toHaveCount(1);

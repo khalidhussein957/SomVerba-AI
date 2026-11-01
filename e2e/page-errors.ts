@@ -35,7 +35,7 @@ export function recordPageErrors(page:Page,browser:string){
  page.on('pageerror',error=>errors.push({message:error.message,stack:error.stack,...(reload?{reload}: {})}));
  return {unexpected:()=>errors.filter(error=>!isReloadedCursorCancellation(error,browser,successes)).map(error=>error.message),
   reload:async()=>{
-   const documentId=/^\/dashboard\/documents\/([^/]+)$/.exec(new URL(page.url()).pathname)?.[1];
+   const documentId=/^\/(?:en\/|so\/)?dashboard\/documents\/([^/]+)$/.exec(new URL(page.url()).pathname)?.[1];
    if(documentId){
     // Reload just after this document's metadata poll finishes, rather than
     // aborting that RPC mid-flight. Only verified read polls can be classified.

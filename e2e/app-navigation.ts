@@ -11,7 +11,7 @@ async function closeMobileSidebar(page:Page){
 /** Use the application's Next Link, including its mobile sidebar. */
 export async function clickAppLink(page:Page,path:string){
  const locale=new URL(page.url()).pathname.match(/^\/(en|so)(?:\/|$)/)?.[1]??'en';
- const target=`/${locale}${path}`;
+ const target=/^\/(en|so)(?:\/|$)/.test(path)?path:`/${locale}${path}`;
  const link=page.locator(`a[href="${target}"]`).first();
  if(!await link.isVisible())await page.getByRole('button',{name:'Toggle Sidebar',exact:true}).first().click();
  await expect(link).toBeVisible();await link.click();await expect(page).toHaveURL(url=>url.pathname===target);await closeMobileSidebar(page);
