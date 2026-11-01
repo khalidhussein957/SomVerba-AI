@@ -75,3 +75,17 @@ test.each(['workspaces.listMine','workspaces.deleteWorkspace'])('only cancelled 
  const fresh={...request} as Request;page.emit('request',fresh);page.emit('response',{ok:()=>true,status:()=>200,url:()=>rpcUrl,request:()=>fresh});
  expect(recorder.unexpected()).toHaveLength(operation==='workspaces.listMine'?0:1);
 });
+
+test('WebKit unload rejection without a request event requires an identical successful read before and after reload',()=>{
+ const rpcUrl='http://localhost:3200/api/postgres/editor/presence.cursors';
+ const rpc={...event,stack:`Fetch API cannot load ${rpcUrl} due to access control checks.`,reload:{...event.reload!,inFlight:[]}};
+ const old={url:rpcUrl,method:'POST',body:'{"documentId":"one"}',status:200,started:9};
+ const fresh={...old,started:21};
+ expect(isReloadedCursorCancellation(rpc,'webkit',[old,fresh])).toBe(true);
+ for(const previous of [{...old,status:403},{...old,method:'GET'},{...old,body:'{"documentId":"two"}'},{...old,started:11}])expect(isReloadedCursorCancellation(rpc,'webkit',[previous,fresh])).toBe(false);
+ expect(isReloadedCursorCancellation(rpc,'webkit',[fresh])).toBe(false);
+ expect(isReloadedCursorCancellation(rpc,'webkit',[old,{...fresh,status:403}])).toBe(false);
+ expect(isReloadedCursorCancellation({...rpc,reload:undefined},'webkit',[old,fresh])).toBe(false);
+ const writeUrl=rpcUrl.replace('presence.cursors','documents.updateContent');
+ expect(isReloadedCursorCancellation({...rpc,stack:rpc.stack.replace(rpcUrl,writeUrl)},'webkit',[{...old,url:writeUrl},{...fresh,url:writeUrl}])).toBe(false);
+});
