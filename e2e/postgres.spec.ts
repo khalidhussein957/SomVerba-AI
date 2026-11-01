@@ -692,8 +692,8 @@ test("collaborators merge simultaneous edits and show remote caret labels", asyn
     const other = await otherContext.newPage(); await login(other, 1); await other.goto(url);
     const a = page.locator(".sv-postgres-editor"), b = other.locator(".sv-postgres-editor");
     await expect(b).toHaveAttribute("contenteditable", "true");
-    await a.click(); await page.keyboard.type("Alice ");
-    await b.click(); await other.keyboard.type("Bob ");
+    await a.locator("p").first().click(); await page.keyboard.type("Alice ");
+    await b.locator("p").first().click(); await other.keyboard.type("Bob ");
     await expect(a).toContainText("Bob"); await expect(b).toContainText("Alice");
     await expect(a.getByText("Student 1", { exact: true })).toBeVisible();
     await page.reload(); await expect(page.locator(".sv-postgres-editor")).toContainText("Alice");
@@ -1179,7 +1179,11 @@ test('standalone toolbar toggles formatting off and persists heading and table d
   expect(saved.content.content[0]).toMatchObject({type:'heading',attrs:{level:2}});
   expect(saved.content.content[0].content[0].marks).toBeUndefined();
   await toolbar.getByRole('combobox',{name:'Paragraph style',exact:true}).selectOption('0');
-  await editor.click();await page.keyboard.press('End');await page.keyboard.press('Enter');
+  // Collapse the formatting selection before typing; blank-area clicks can
+  // retain it in Chromium and Enter would replace the selected source text.
+  await editor.evaluate(element=>{(element as HTMLElement).focus();const range=document.createRange();range.selectNodeContents(element);range.collapse(false);const selection=window.getSelection()!;selection.removeAllRanges();selection.addRange(range);document.dispatchEvent(new Event('selectionchange'));});
+  await page.keyboard.press('Enter');
+  await expect(editor).toContainText('Toolbar coverage');
   await toolbar.getByRole('button',{name:'Insert table',exact:true}).click();
   await editor.locator('td p').first().click();
   await toolbar.getByRole('button',{name:'Delete table row',exact:true}).click();await expect(editor.locator('tr')).toHaveCount(1);

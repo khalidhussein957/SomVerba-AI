@@ -10,9 +10,11 @@ async function closeMobileSidebar(page:Page){
 }
 /** Use the application's Next Link, including its mobile sidebar. */
 export async function clickAppLink(page:Page,path:string){
- const link=page.locator(`a[href="${path}"]`).first();
+ const locale=new URL(page.url()).pathname.match(/^\/(en|so)(?:\/|$)/)?.[1]??'en';
+ const target=`/${locale}${path}`;
+ const link=page.locator(`a[href="${target}"]`).first();
  if(!await link.isVisible())await page.getByRole('button',{name:'Toggle Sidebar',exact:true}).first().click();
- await expect(link).toBeVisible();await link.click();await expect(page).toHaveURL(url=>url.pathname===path);await closeMobileSidebar(page);
+ await expect(link).toBeVisible();await link.click();await expect(page).toHaveURL(url=>url.pathname===target);await closeMobileSidebar(page);
 }
 export async function openSubscription(page:Page){
  await expect(page.getByRole('heading',{name:'Hello, Student 0.',exact:true})).toBeVisible();
