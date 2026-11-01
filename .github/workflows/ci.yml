@@ -61,6 +61,8 @@ jobs:
       - run: pnpm exec playwright test -c e2e/postgres-workers.config.ts --project=${{ matrix.browser }}
       - run: pnpm exec playwright test -c e2e/postgres.config.ts --project=chromium --grep "authentication rejects unauthenticated API reads and sign-out clears access"
         if: matrix.browser == 'chromium'
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
