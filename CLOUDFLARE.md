@@ -33,8 +33,10 @@ Worker. This repository has no automatic deployment workflow. Production remains
 a separate manual deployment, and the default production names and bindings are
 unchanged. Browser extension releases remain a separate marketplace process.
 
-Use Linux/WSL for repeatable OpenNext builds. The website build uses Webpack to
-avoid the native Sharp packaging issue in the current Turbopack/OpenNext pairing.
+Use Linux/WSL for repeatable OpenNext builds. The website build uses Webpack;
+Linux packaging avoids Windows symlink restrictions and native Sharp resolution
+issues. `Build staging artifacts` produces a downloadable Linux web artifact
+and staging extension build without Cloudflare credentials or a deployment step.
 
 Private uploaded files require the API Worker's `FILES` R2 binding. See
 [R2-STORAGE.md](R2-STORAGE.md) for bucket privacy, migration, access rules and
