@@ -10,7 +10,7 @@ test('main dashboard uses PostgreSQL authentication and preserves navigation wit
   await page.getByLabel('Email address',{exact:true}).fill('postgres-e2e-0@example.test');
   await page.getByLabel('Password',{exact:true}).fill('Postgres-e2e-password-123!');
   await page.getByRole('button',{name:'Sign in',exact:true}).click();
-  await expect(page.getByRole('heading',{name:'Hello, Student 0.',exact:true})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'What are you working on?',exact:true})).toBeVisible();
   for(const [path,heading] of [['/dashboard/inbox','Inbox'],['/dashboard/settings','Your account'],['/dashboard/organization','Universities, schools & institutions']]){
     const destination=await page.context().newPage();const destinationErrors=recordPageErrors(destination,browserName);try{await destination.goto(path);await expect(destination.getByRole('heading',{name:heading,exact:true})).toBeVisible();expect(destinationErrors.unexpected()).toEqual([]);}finally{await destination.close();}
   }

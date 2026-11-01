@@ -85,7 +85,7 @@ export default function DashboardPage() {
         <p>{ui("Start with an idea, or pick up where you left off.")}</p>
       </header>
       <section aria-label={ui("Start working")} className={styles.actions}>
-        <Button className={styles.newDocument} onClick={onCreate} disabled={creating || !workspace || workspace.role === "viewer"}>
+        <Button aria-label={ui("New document")} className={styles.newDocument} onClick={onCreate} disabled={creating || !workspace || workspace.role === "viewer"}>
           {creating ? <Loader2 className="size-5 animate-spin"/> : <Plus className="size-5"/>}
           {ui("New document")}<span>{ui("Turn your idea into a draft")}</span>
         </Button>
