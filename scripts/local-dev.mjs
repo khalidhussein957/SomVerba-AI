@@ -44,7 +44,7 @@ export function isolatedEnvironment(parent,envFiles,state){
 }
 function environment(state){
   const contents=[];
-  for(const directory of [root,resolve(root,'website')])for(const name of ['.env','.env.local','.env.development','.env.development.local']){
+  for(const directory of [root,resolve(root,'apps/website')])for(const name of ['.env','.env.local','.env.development','.env.development.local']){
     const path=resolve(directory,name);if(existsSync(path))contents.push(readFileSync(path,'utf8'));
   }
   return isolatedEnvironment(process.env,contents,state);
@@ -73,7 +73,7 @@ async function bootstrap(){
       if(attempt===59)throw Error('Local PostgreSQL did not become ready.');
       await new Promise(resolve=>setTimeout(resolve,500));
     }
-    run(process.execPath,[resolve(root,'node_modules/tsx/dist/cli.mjs'),'website/scripts/seed-local-demo.ts'],{env:environment(state)});
+    run(process.execPath,[resolve(root,'node_modules/tsx/dist/cli.mjs'),'apps/website/scripts/seed-local-demo.ts'],{env:environment(state)});
     console.log('Local demo prepared. Login: demo@example.test. Password is stored in the ignored .env.demo.json file; it is never printed. Run pnpm dev:demo.');
     return state;
   }catch(error){
@@ -92,8 +92,8 @@ async function main(){
   if(mode==='stop'){stop(state);return;}
   checkDocker();owned(state);
   console.log('Disposable demo: http://localhost:3310 — database is removed when this process exits. AI, email and payment providers are not configured.');
-  const next=resolve(root,'website/node_modules/next/dist/bin/next');
-  const child=spawn(process.execPath,[next,'dev','--hostname','127.0.0.1','--port','3310'],{cwd:resolve(root,'website'),env:environment(state),stdio:'inherit',windowsHide:true});
+  const next=resolve(root,'apps/website/node_modules/next/dist/bin/next');
+  const child=spawn(process.execPath,[next,'dev','--hostname','127.0.0.1','--port','3310'],{cwd:resolve(root,'apps/website'),env:environment(state),stdio:'inherit',windowsHide:true});
   const terminate=()=>{if(process.platform==='win32'&&child.pid)spawnSync('taskkill',['/pid',String(child.pid),'/T','/F'],{stdio:'ignore',windowsHide:true});else child.kill('SIGTERM');};
   process.once('SIGINT',terminate);process.once('SIGTERM',terminate);
   try{await new Promise((resolve,reject)=>{child.once('error',reject);child.once('exit',code=>code===0||code===null?resolve():reject(Error('Demo server stopped.')));});}

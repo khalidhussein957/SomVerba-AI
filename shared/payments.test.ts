@@ -1,6 +1,6 @@
 import {afterEach,describe,expect,test,vi} from 'vitest';
-import {parseSignatureHeader,signPayloadForTest,snap,verifyWebhookSignature} from '../website/src/server/postgres/payments/providers/snap';
-import {getProvider} from '../website/src/server/postgres/payments/provider';
+import {parseSignatureHeader,signPayloadForTest,snap,verifyWebhookSignature} from '../apps/website/src/server/postgres/payments/providers/snap';
+import {getProvider} from '../apps/website/src/server/postgres/payments/provider';
 afterEach(()=>{vi.useRealTimers();vi.unstubAllGlobals();vi.unstubAllEnvs();});
 
 test.each(['headers','body'])('SNAP aborts stalled response %s and clears its deadline',async stage=>{

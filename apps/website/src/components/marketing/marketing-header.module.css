@@ -1,0 +1,63 @@
+@font-face {
+  font-family: "SV Sans";
+  src: url("/fonts/dm-sans-regular.ttf") format("truetype");
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: "SV Sans";
+  src: url("/fonts/dm-sans-semibold.ttf") format("truetype");
+  font-weight: 600;
+  font-display: swap;
+}
+.header {position: sticky; top: 0; z-index: 40; flex-shrink: 0; width: 100%; background: #fafaf7; color: #232d28; border-bottom: 1px solid #e3e7df; font-family: "SV Sans", sans-serif;}
+.inner {display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 24px; max-width: 1280px; height: 80px; margin-inline: auto; padding-inline: 32px;}
+.brand {display: inline-flex; align-items: center; justify-self: start; gap: 9px; width: fit-content; color: #232d28; font-size: 22px; font-weight: 600; letter-spacing: -0.6px; line-height: 1; white-space: nowrap; text-decoration: none;}
+.logoMark {position: relative; display: block; width: 30px; height: 40px; overflow: hidden; flex-shrink: 0;}
+.logoMark img {position: absolute; width: 64px; height: 64px; max-width: none; left: -17px; top: -11px; object-fit: contain; mix-blend-mode: multiply;}
+.ai {color: #24634b; font-weight: 400;}
+.navigation, .actions, .mobileActions {display: flex; align-items: center;}
+.navigation {gap: 20px;}
+.navigation a, .signIn {padding-block: 12px; color: #39463d; font-size: 14px; white-space: nowrap; text-decoration: none;}
+.navigation a:hover, .navigation a[aria-current], .signIn:hover {color: #24634b; text-decoration: underline; text-underline-offset: 6px;}
+.actions {justify-self: end; gap: 18px;}
+.language {color: #39463d;}
+.language :global(.sv-language-switcher) {gap: 4px; font-size: 13px;}
+.language :global(.sv-language-switcher select) {border: 0; max-width: 96px; padding: 8px 0; font: inherit;}
+.start {display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 10px 20px; border-radius: 7px; background: #24634b; color: #fff; font-size: 14px; font-weight: 600; line-height: 1.4; white-space: nowrap; text-decoration: none; transition: background-color 150ms ease;}
+.start:hover {background: #194d39;}
+.header a:focus-visible, .header button:focus-visible, .mobilePanel a:focus-visible, .mobilePanel button:focus-visible {outline: 2px solid #24634b; outline-offset: 4px;}
+.mobileActions {display: none;}
+.menuButton {display: grid; place-items: center; width: 42px; height: 44px; border-radius: 6px; background: transparent; color: #232d28; cursor: pointer;}
+.menuButton:hover {background: #edf1e9;}
+.mobilePanel {width: min(360px, calc(100vw - 24px)); padding: 28px 25px; gap: 0; overflow-y: auto; background: #fafaf7; color: #232d28; font-family: "SV Sans", sans-serif;}
+.mobilePanel > button:last-child {top: 17px; right: 16px; width: 40px; height: 40px; display: grid; place-items: center; opacity: 1; color: #39463d;}
+.panelBrand {padding: 0 26px 30px 0;}
+.panelBrand .brand {font-size: 21px;}
+.mobileNavigation, .secondary {display: flex; flex-direction: column;}
+.mobileNavigation {gap: 6px; padding-bottom: 24px;}
+.mobileNavigation a {padding-block: 12px; color: #232d28; font-size: 20px; line-height: 1.4; text-decoration: none;}
+.secondary {gap: 4px; padding-block: 20px; border-top: 1px solid #dfe3da;}
+.secondary a {padding-block: 10px; color: #4d5b50; font-size: 15px; text-decoration: none;}
+.mobileNavigation a:hover, .secondary a:hover {color: #24634b; text-decoration: underline; text-underline-offset: 5px;}
+.panelFooter {display: grid; gap: 12px; margin-top: auto; padding-top: 24px;}
+.panelLanguage {display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; font-size: 14px; color: #4d5b50;}
+.panelSignIn {padding: 10px 16px; border: 1px solid #cdd5ca; border-radius: 7px; text-align: center; color: #232d28; font-size: 14px; font-weight: 600; text-decoration: none;}
+.panelSignIn:hover {background: #edf1e9;}
+@media (max-width: 1099px) {
+  .inner {display: flex; height: 72px; padding-inline: 22px; gap: 16px;}
+  .navigation, .actions {display: none;}
+  .mobileActions {display: flex; gap: 10px; margin-left: auto;}
+  .brand {font-size: 20px; gap: 7px;}
+  .logoMark {width: 28px;}
+  .mobileActions .start {padding-inline: 16px; font-size: 13px;}
+}
+@media (max-width: 380px) {
+  .inner {padding-inline: 14px; gap: 8px;}
+  .brand {font-size: 18px; gap: 6px;}
+  .logoMark {width: 26px;}
+  .mobileActions {gap: 6px;}
+  .mobileActions .start {padding-inline: 12px; font-size: 12px;}
+  .menuButton {width: 38px;}
+}
+@media (prefers-reduced-motion: reduce) {.start {transition: none;}}

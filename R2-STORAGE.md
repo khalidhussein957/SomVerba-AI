@@ -59,7 +59,7 @@ now matches the backend's supported formats.
 4. Embedded Node development and the migration command use server-only
    `R2_ACCOUNT_ID`, `R2_BUCKET_NAME`, `R2_ACCESS_KEY_ID` and
    `R2_SECRET_ACCESS_KEY`. Use bucket-scoped Object Read & Write credentials.
-   Store these in `website/.env.local`, never `NEXT_PUBLIC_*` variables or Git.
+   Store these in `apps/website/.env.local`, never `NEXT_PUBLIC_*` variables or Git.
    Production Workers need only the bucket binding, not S3 credentials.
 5. Review and apply the additive database migration before deploying this code:
 
@@ -106,7 +106,7 @@ rule that deletes live objects by age, or empty the queue manually.
 ## Checks
 
 ```sh
-pnpm exec vitest run website/src/server/postgres/file-storage.test.ts
+pnpm exec vitest run apps/website/src/server/postgres/file-storage.test.ts
 pnpm test:postgres
 pnpm --dir apps/api exec node test/r2-runtime.mjs
 pnpm --filter @somverba/api build

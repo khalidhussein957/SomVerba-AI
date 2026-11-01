@@ -14,7 +14,7 @@ pnpm exec playwright test -c e2e/postgres-workers.config.ts --project=mobile-chr
 
 `postgres.config.ts` includes every `postgres*.spec.ts`. Its setup validates the localhost-only database target, seeds synthetic verified users, and gives browser fixtures a generous document allowance. Production quotas are separately covered in PostgreSQL integration tests. An existing port-3200 server is rejected to avoid testing the wrong configuration.
 
-The Worker configuration inherits these tests and setup but replaces the server with `website/test/browser.mjs`, which starts both local Workers with an explicit empty environment file and local database binding. Test contexts provide synthetic Cloudflare client IPs so separate clients do not share a local rate-limit bucket; production Cloudflare supplies this header itself. Rebuild `build:worker` after frontend changes. See CLOUDFLARE.md for supported artifact-build platforms.
+The Worker configuration inherits these tests and setup but replaces the server with `apps/website/test/browser.mjs`, which starts both local Workers with an explicit empty environment file and local database binding. Test contexts provide synthetic Cloudflare client IPs so separate clients do not share a local rate-limit bucket; production Cloudflare supplies this header itself. Rebuild `build:worker` after frontend changes. See CLOUDFLARE.md for supported artifact-build platforms.
 
 For the embedded Node development fallback, `pnpm run e2e:postgres` still builds and starts Next.js directly. CI runs one authentication smoke test on that fallback; the full matrix targets both Workers.
 

@@ -1,21 +1,57 @@
 # Cloudflare deployment preparation
 
+## Staging only
+
+The `staging` Wrangler environment deploys `somverba-api-staging` and
+`somverba-web-staging` to account `aa4ddf134bcc0bb45df66a06a3e62afd`.
+The web Worker is public on its workers.dev URL. Its `API` service binding
+points only to the private staging API. Uploaded files use the separate private
+`somverba-private-files-staging` R2 bucket. Staging has no scheduled cleanup jobs.
+
+Run from the workspace root, deploying the API before the website:
+
+```sh
+pnpm --filter @somverba/api deploy:staging
+pnpm --filter website deploy:staging
+```
+
+These commands preserve variables configured in the dashboard. Keep secrets in
+Cloudflare, never in Wrangler config. Configure `NEON_AUTH_URL` on both Workers
+to the staging website origin. Configure `NEON_AUTH_SECRET`, email, Google OAuth,
+AI and payment provider secrets on the staging API as needed.
+
+The initial staging shell deliberately has no `HYPERDRIVE` binding. Add a
+Hyperdrive connection to a **separate staging Neon database** and record its ID
+in `env.staging.hyperdrive` before a future config-based deployment. Apply the
+existing migrations explicitly to that staging database. Until then, API calls
+return 503 rather than connecting to any production database. Environment
+variables alone do not create the Hyperdrive database binding.
+
+Cloudflare may label the active release of each Worker **Production**. A release
+of `somverba-web-staging` still serves staging; it does not deploy the production
+Worker. This repository has no automatic deployment workflow. Production remains
+a separate manual deployment, and the default production names and bindings are
+unchanged. Browser extension releases remain a separate marketplace process.
+
+Use Linux/WSL for repeatable OpenNext builds. The website build uses Webpack to
+avoid the native Sharp packaging issue in the current Turbopack/OpenNext pairing.
+
 Private uploaded files require the API Worker's `FILES` R2 binding. See
 [R2-STORAGE.md](R2-STORAGE.md) for bucket privacy, migration, access rules and
 local development credentials. Enable R2 and provision the private bucket
 before deploying the updated API.
 
-This checkout is being migrated to a pnpm workspace with Turborepo. Local source
-paths remain stable to preserve imports and existing tooling:
+The pnpm/Turborepo workspace keeps applications under `apps/` and shared
+packages under `packages/`. Package names and filter commands remain unchanged:
 
 | Workspace | Responsibility |
 | --- | --- |
-| `website` | Next.js web app and OpenNext web Worker |
+| `apps/website` | Next.js web app and OpenNext web Worker |
 | `apps/api` | Hono API Worker, Hyperdrive connections and scheduled maintenance |
 | `packages/database` | Drizzle schema and adapter for the existing PostgreSQL transactions |
 | `packages/ui` | Shared UI primitives |
 | `shared` | Shared application code |
-| `som-verba-ai` | Browser extension |
+| `apps/extension` | Browser extension |
 
 The web Worker forwards `/api/postgres/*` through its `API` service binding.
 Cookies, Origin validation and streaming responses retain the public web origin.
@@ -70,8 +106,8 @@ It uses only synthetic local configuration and an explicit empty secrets file.
 The separate `e2e/postgres.config.ts` continues to check the Node fallback.
 
 Windows can run this Worker suite using an artifact built from the same source
-on Linux. Package `website/.open-next` with `tar --dereference` on Linux, then
-extract it into the Windows checkout's `website/.open-next` directory. This
+on Linux. Package `apps/website/.open-next` with `tar --dereference` on Linux, then
+extract it into the Windows checkout's `apps/website/.open-next` directory. This
 avoids Windows symbolic-link privileges while preserving generated JavaScript,
 Wasm and assets. Do not copy Linux `node_modules` over the Windows installation.
 Rebuild the artifact whenever application source changes; the browser launcher
@@ -132,4 +168,4 @@ Authentication rate limiting trusts only Cloudflare's cf-connecting-ip header in
 - Node fallback authentication/sign-out browser smoke: one test passed.
 - Website/API TypeScript, extension typecheck/build, Linux OpenNext build, actual Worker session/SSR smoke and Wrangler dry runs passed. Final scoped lint and Git whitespace checks passed.
 
-Original failure traces and subsequent run logs are retained locally under the ignored `e2e/postgres-test-results/` directory. No remote database migration, real wallet charge, deployment, commit or push was performed. `NEON_DATABASE_URL` was not configured in `website/.env.local` at validation time. Existing application SQL remains in place behind the new Drizzle schema/adapter; this is not a rewrite of every query into Drizzle.
+Original failure traces and subsequent run logs are retained locally under the ignored `e2e/postgres-test-results/` directory. No remote database migration, real wallet charge, deployment, commit or push was performed. `NEON_DATABASE_URL` was not configured in `apps/website/.env.local` at validation time. Existing application SQL remains in place behind the new Drizzle schema/adapter; this is not a rewrite of every query into Drizzle.

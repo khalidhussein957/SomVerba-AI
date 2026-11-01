@@ -3,7 +3,7 @@ import api from '../src/index';
 import extractPdf from '../src/pdf';
 import {convertDocxBuffer} from '../../../shared/docx-import';
 import {serveRequest} from '../src/lifetime';
-import {database} from '../../../website/src/server/postgres/db';
+import {database} from '../../website/src/server/postgres/db';
 export default {
  async fetch(request:Request,env:Parameters<typeof api.fetch>[1],ctx:Parameters<typeof api.fetch>[2]){
   const path=new URL(request.url).pathname;

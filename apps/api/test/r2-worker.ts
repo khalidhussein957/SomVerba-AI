@@ -1,6 +1,6 @@
 // Local smoke entry only. Production never imports these test routes.
 import {withFileBucket,type FileBucket} from '../../../shared/file-bucket';
-import {fileBucket} from '../../../website/src/server/postgres/file-storage';
+import {fileBucket} from '../../website/src/server/postgres/file-storage';
 export default {async fetch(_request:Request,env:{FILES:FileBucket}){
  return withFileBucket(env.FILES,async()=>{
   const key=`test/${crypto.randomUUID()}`,bytes=new TextEncoder().encode('Private R2 test');

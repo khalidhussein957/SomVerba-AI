@@ -1,7 +1,7 @@
 # SomVerba API Worker
 
 Hono dispatches `/api/postgres/*` to the existing Web Request/Response handlers.
-Domain services stay in `website/src/server/postgres`; this package does not
+Domain services stay in `apps/website/src/server/postgres`; this package does not
 maintain another copy of authentication, permissions or billing logic.
 
 Each request gets its own PostgreSQL pool via Hyperdrive, Better Auth instance
