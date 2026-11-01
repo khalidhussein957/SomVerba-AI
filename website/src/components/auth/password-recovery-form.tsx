@@ -55,7 +55,7 @@ export function ForgotPasswordForm() {
   }, errors=>toastFirstError(errors,ui));
 
   return (
-    <fieldset disabled={!hydrated} className="space-y-6">
+    <fieldset disabled={!hydrated || isLoading} className="space-y-6">
       <noscript><p>{ui("Enable JavaScript to securely submit this form.")}</p></noscript>
       <form className="space-y-4" onSubmit={onSubmit} noValidate>
         <AuthField
@@ -117,7 +117,7 @@ export function ResetPasswordForm() {
       });
       toast.success(ui("Password updated. Signing you in."));
       setIsComplete(true);
-      window.setTimeout(() => router.replace(destination), 1500);
+      router.replace(destination);
     } catch {
       toast.error(
         ui("That code did not work. It may have expired. Try requesting a new one."),
@@ -140,7 +140,7 @@ export function ResetPasswordForm() {
   }
 
   return (
-    <fieldset disabled={!hydrated} className="space-y-6">
+    <fieldset disabled={!hydrated || isLoading} className="space-y-6">
       <noscript><p>{ui("Enable JavaScript to securely submit this form.")}</p></noscript>
       <form className="space-y-4" onSubmit={onSubmit} noValidate>
         <AuthField

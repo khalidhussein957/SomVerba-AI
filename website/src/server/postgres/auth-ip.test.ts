@@ -38,3 +38,17 @@ test('Node auth does not trust client-supplied proxy or Cloudflare headers', asy
     expect(getIP(headers, auth.options)).toBe(getIP(new Headers(), auth.options));
   } finally { await pool.end(); }
 });
+
+test('new-account creation marks onboarding pending without resetting an existing writing profile', async () => {
+  const pool = new Pool();
+  const query = vi.spyOn(pool, 'query').mockResolvedValue({rows: [], rowCount: 1} as never);
+  try {
+    const auth = createPostgresAuth(pool, {url: 'http://localhost:3000', secret: 'a'.repeat(32), sendOtp: async () => {}});
+    const user = {id: 'new-writer', name: 'Writer', email: 'writer@example.test', emailVerified: false, createdAt: new Date(), updatedAt: new Date()};
+    await auth.options.databaseHooks?.user?.create?.after?.(user);
+    expect(query).toHaveBeenCalledTimes(1);
+    expect(query.mock.calls[0][0]).toContain('ON CONFLICT(user_id) DO NOTHING');
+    expect(query.mock.calls[0][0]).toContain('"onboardingStatus":"pending"');
+    expect(query.mock.calls[0][1]).toEqual(['new-writer']);
+  } finally {query.mockRestore(); await pool.end();}
+});

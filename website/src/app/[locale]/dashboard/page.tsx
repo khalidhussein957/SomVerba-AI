@@ -1,5 +1,7 @@
 "use client";
 
+import {useAccountQuery} from "@/lib/postgres/account-client";
+import {PERSONALIZATION_HELP, type Personalization} from "@somverba/shared/personalization";
 import { useUiText } from "@/i18n/use-ui-text";
 import { api, useQuery, useMutation } from "@/lib/postgres/editor-api";
 import { useResolvedWorkspace } from "@/components/nav/workspace-switcher";
@@ -16,6 +18,10 @@ import { errorMessage } from "@/lib/utils";
 
 export default function DashboardPage() {
   const ui = useUiText();
+  const preferences = useAccountQuery<Personalization|null>("writing", {throwOnError:false}).data;
+  const workHeadings: Record<string,string> = {assignment:"Your assignment workspace", "research-paper":"Your research workspace", thesis:"Your thesis workspace", proposal:"Your proposal workspace"};
+  const workHeading = workHeadings[preferences?.primaryWork ?? ""];
+  const destinations: Record<string,string> = {papers:"/dashboard/find-papers", outline:"/dashboard/ai-assistant", writing:"/dashboard/ai-assistant", language:"/dashboard/ai-assistant", citations:"/dashboard/citations"};
 
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -74,7 +80,7 @@ export default function DashboardPage() {
           {ui("Welcome back")}
         </p>
         <h1 className="mt-3 text-4xl font-semibold tracking-tight sm:text-5xl">
-          {user === undefined
+          {workHeading ? ui(workHeading) : user === undefined
             ? ui("Loading your workspace…")
             : user?.name
               ? `Hello, ${user.name}.`
@@ -87,6 +93,9 @@ export default function DashboardPage() {
         </p>
       </section>
 
+      {!!preferences?.helpWith?.length && <nav aria-label={ui("What would you like help with?")} className="flex flex-wrap gap-3">
+        {PERSONALIZATION_HELP.filter(option=>preferences.helpWith?.includes(option.value)).map(option=><Link key={option.value} href={destinations[option.value]} className="inline-flex min-h-11 items-center rounded-lg border border-border bg-card px-4 text-sm font-medium hover:bg-muted">{ui(option.label)}</Link>)}
+      </nav>}
       <div className="grid gap-6 lg:grid-cols-[1.6fr_1fr]">
         <section>
           <div className="mb-4 flex items-center justify-between">

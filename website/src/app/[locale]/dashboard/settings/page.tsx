@@ -1,6 +1,7 @@
 "use client";
 
 
+import {Link} from "@/i18n/navigation";
 import {useUiText} from "@/i18n/use-ui-text";
 import type {AccountProfile,WritingProfile} from "@/server/postgres/account";
 import {request} from "@/lib/postgres/client";
@@ -269,6 +270,7 @@ function WritingProfileSection() {
       <p className="mt-1 text-sm text-muted-foreground">
         {ui("Optional. Every field the AI knows about lets it produce more tailored suggestions.")}</p>
 
+      <Link href="/onboarding?edit=1&next=%2Fdashboard%2Fsettings" className="mt-3 inline-flex min-h-11 items-center text-sm font-medium underline underline-offset-4">{ui("Edit personalization")}</Link>
       {profile === undefined ? (
         <div className="mt-4 flex items-center gap-2 text-sm text-muted-foreground">
           <Loader2 className="size-4 animate-spin" />{ui(" Loading profile…")}</div>

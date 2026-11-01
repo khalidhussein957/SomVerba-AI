@@ -8,7 +8,6 @@ export default function SignUpPage() {
   return (
     <AuthShell
       title={ui("Create your account")}
-      description={ui("Start writing with an intelligent workspace designed around your voice.")}
       alternateText={ui("Already have an account?")}
       alternateLabel={ui("Sign in")}
       alternateHref="/auth/sign-in"

@@ -19,3 +19,6 @@ Research workflows connect questions, objectives, methodology, chapter review, s
 The user requested paid-only plans. Marketing and subscription selection show Pro, Academic, and Team. Existing server-side Free entitlements remain a separate migration requirement; hiding the plan in the UI does not enforce paid-only access across the API.
 
 Monthly AI action allowances are consumed before prepaid credits. Credit charges depend on the action and tier, rather than a fixed token conversion. Public pricing comes from the API; offline seed prices must be labeled as defaults.
+
+
+New accounts receive a four-question, skippable personalization flow after verification. Role, work type, help needs and writing language are saved in the existing writing profile and can be edited through Settings. Preferences tailor home links, chat starter prompts and AI guidance. Completion resumes the selected plan or original destination without changing permissions.

@@ -11,7 +11,8 @@ async function billingReady(page:Page,navigate:()=>Promise<unknown>){
     const failure=await response.finished();
     if(failure)throw failure;
     if(!response.ok())throw new Error(`Billing ${path} returned ${response.status()}`);
-    await response.json();
+    // finished() waits for the body; reading it again can fail after a redirect
+    // evicts the old page response from Chromium’s network cache.
   });
   await Promise.all([...responses,navigate()]);
 }
@@ -25,8 +26,8 @@ test('public policy links and extension availability have usable destinations',a
   await expect(page).toHaveURL(/\/terms$/);
   await expect(page.getByRole('heading',{name:'Terms of Service',exact:true})).toBeVisible();
   await page.goto('/auth/sign-up');
-  await expect(page.getByRole('link',{name:'Privacy Policy',exact:true})).toHaveAttribute('href','/privacy');
-  await expect(page.getByRole('link',{name:'Terms of Service',exact:true})).toHaveAttribute('href','/terms');
+  await expect(page.getByRole('link',{name:'Privacy Policy',exact:true})).toHaveAttribute('href','/en/privacy');
+  await expect(page.getByRole('link',{name:'Terms of Service',exact:true})).toHaveAttribute('href','/en/terms');
   await page.goto('/extension');
   const install=page.getByRole('link',{name:'Add to Chrome',exact:true});
   if(await install.count()){
@@ -65,22 +66,19 @@ test('contact fields cannot submit private data when JavaScript is unavailable',
   }finally{await context.close();}
 });
 
-test('an explicit Free choice replaces an abandoned paid signup',async({page})=>{
+test('a legacy free signup link clears abandoned paid intent without advertising a free plan',async({page})=>{
   await page.goto('/auth/sign-up?plan=pro&interval=year');
   await expect(page.getByLabel('Email address',{exact:true})).toBeEnabled();
   await expect.poll(()=>page.evaluate(()=>sessionStorage.getItem('somverba:pending-plan:v1'))).toContain('pro');
   await page.goto('/');
   const freeLinks=page.getByRole('link',{name:'Start writing for free',exact:true});
-  await expect(freeLinks).toHaveCount(2);
-  for(const link of await freeLinks.all())await expect(link).toHaveAttribute('href','/auth/sign-up?plan=free');
-  const free=freeLinks.first(); // The hero CTA; the closing CTA is checked above.
-  await expect(free).toHaveAttribute('href','/auth/sign-up?plan=free');
-  await free.click();
+  await expect(freeLinks).toHaveCount(0);
+  await page.goto('/en/auth/sign-up?plan=free');
   await expect(page).toHaveURL(/\/auth\/sign-up\?plan=free/);
   await expect(page.getByLabel('Email address',{exact:true})).toBeEnabled();
   await expect.poll(()=>page.evaluate(()=>sessionStorage.getItem('somverba:pending-plan:v1'))).toBeNull();
   const signin=page.getByRole('link',{name:'Sign in',exact:true});
-  await expect(signin).toHaveAttribute('href','/auth/sign-in?plan=free');
+  await expect(signin).toHaveAttribute('href','/en/auth/sign-in?plan=free');
 });
 
 test('annual plan survives marketing, sign-in, refresh and an already authenticated signup visit',async({page})=>{
@@ -95,11 +93,11 @@ test('annual plan survives marketing, sign-in, refresh and an already authentica
   const subnet=crypto.randomUUID().slice(0,8).match(/.{4}/g)!.join(':');
   await page.context().setExtraHTTPHeaders({'x-forwarded-for':`2001:db8:${subnet}::1`,'cf-connecting-ip':`2001:db8:${subnet}::1`});
   await page.goto('/');
-  await page.getByRole('button',{name:/^Annual/}).click();
+  await page.getByRole('button',{name:/^Yearly/}).click();
   // Resolving the catalog must not remount the toggle and erase this choice.
   releasePlans();
-  const start=page.getByRole('link',{name:'Start Pro',exact:true});
-  await expect(start).toHaveAttribute('href','/auth/sign-up?plan=pro&interval=year');
+  const start=page.getByRole('link',{name:'Choose Pro',exact:true});
+  await expect(start).toHaveAttribute('href','/en/auth/sign-up?plan=pro&interval=year');
   await start.click();
   await expect(page).toHaveURL(/\/auth\/sign-up\?plan=pro&interval=year/);
   await expect(page.getByRole('heading',{name:'Create your account',exact:true})).toBeVisible();

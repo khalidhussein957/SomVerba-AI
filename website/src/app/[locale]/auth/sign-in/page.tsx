@@ -8,7 +8,6 @@ export default function SignInPage() {
   return (
     <AuthShell
       title={ui("Welcome back")}
-      description={ui("Sign in to keep writing, refining, and building your next great idea.")}
       alternateText={ui("New to SomVerba?")}
       alternateLabel={ui("Create an account")}
       alternateHref="/auth/sign-up"

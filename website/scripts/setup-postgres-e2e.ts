@@ -35,6 +35,12 @@ export default async function setup() {
       if (!verify.ok) throw new Error(`Test verification failed: ${verify.status}`);
       await db.query("INSERT INTO sv_billing_accounts(id,user_id,plan_key) SELECT 'user:'||id,id,'browser-regression' FROM sv_auth_user WHERE email=$1 ON CONFLICT(id) DO UPDATE SET plan_key=EXCLUDED.plan_key",[email]);
     }
+    // These shared fixtures represent returning users. New-account onboarding is tested separately.
+    await db.query(`INSERT INTO sv_writing_profiles(user_id,value)
+      SELECT id,'{"onboardingStatus":"skipped"}'::jsonb FROM sv_auth_user
+      WHERE email=ANY($1::text[]) AND "emailVerified"=true
+      ON CONFLICT(user_id) DO UPDATE SET value=sv_writing_profiles.value || EXCLUDED.value`,
+      [Array.from({length:3},(_,index)=>`postgres-e2e-${index}@example.test`)]);
   } finally { await db.end(); }
 }
 await setup();

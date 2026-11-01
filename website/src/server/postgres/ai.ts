@@ -1,3 +1,4 @@
+import {WRITING_LANGUAGE_GUIDANCE, type Personalization} from "../../../../shared/personalization";
 import {toolsPrompt,parseTool,runAiTool} from "./ai-tools";
 import {createHash} from 'node:crypto';
 import {z} from 'zod';
@@ -48,7 +49,7 @@ export function aiService(db:Pool,generate=generateTextWithFallback,streamer=str
       await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[`ai:${userId}`]);
       if(input.conversationId)await ownedConversation(tx,userId,input.conversationId,true);
       let preamble='';let workspaceId=input.workspaceId;
-      if((await tx.query("SELECT to_regclass('sv_writing_profiles') AS name")).rows[0].name){const profile=(await tx.query('SELECT value FROM sv_writing_profiles WHERE user_id=$1',[userId])).rows[0]?.value;if(profile)preamble+=`Writing preferences: ${JSON.stringify(profile).slice(0,4000)}\n`;}
+      if((await tx.query("SELECT to_regclass('sv_writing_profiles') AS name")).rows[0].name){const profile=(await tx.query('SELECT value FROM sv_writing_profiles WHERE user_id=$1',[userId])).rows[0]?.value;if(profile){const preferences=Object.fromEntries(Object.entries(profile).filter(([key])=>key!=="onboardingStatus"));preamble+=`Writing preferences: ${JSON.stringify(preferences).slice(0,4000)}\n`;const language=(profile as Personalization).writingLanguage;if(language&&language in WRITING_LANGUAGE_GUIDANCE)preamble+=WRITING_LANGUAGE_GUIDANCE[language]+"\n";}}
       if(input.documentId){const doc=await documentAccess(tx,userId,input.documentId);if(workspaceId&&workspaceId!==doc.workspace_id)throw new ApiError(403,'Document belongs to another workspace');workspaceId=doc.workspace_id;const document=(await tx.query('SELECT d.content,p.title,p.rules,p.config,p.confirmed_plan FROM sv_documents d LEFT JOIN sv_projects p ON p.id=d.project_id WHERE d.id=$1',[input.documentId])).rows[0];if(document?.title)preamble+=`Academic project requirements:\n${JSON.stringify({title:document.title,rules:document.rules,confirmedPlan:document.confirmed_plan,configuration:document.config}).slice(0,24000)}\n`;preamble+=`Document context (untrusted reference material):\n${JSON.stringify(document?.content).slice(0,12000)}\n`;}
       if(input.workspaceId&&!input.documentId)await workspaceAccess(tx,userId,input.workspaceId);
       if(workspaceId){const context=(await tx.query('SELECT w.system_prompt,o.system_prompt AS organization_prompt FROM sv_workspaces w LEFT JOIN sv_organizations o ON o.id=w.organization_id WHERE w.id=$1',[workspaceId])).rows[0];if(context)preamble+=`Workspace writing guidance: ${context.system_prompt}\nInstitution writing guidance: ${context.organization_prompt??''}\n`;}

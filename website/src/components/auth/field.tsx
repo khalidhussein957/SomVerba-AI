@@ -11,7 +11,7 @@ export function PasswordStrength({ value }: { value: string }) {
   if (!value) return null;
 
   const checks = [
-    value.length >= 8,
+    value.length >= 10,
     /[a-z]/.test(value),
     /[A-Z]/.test(value),
     /[0-9]/.test(value),
@@ -41,7 +41,7 @@ export function PasswordStrength({ value }: { value: string }) {
         ))}
       </div>
       <p className="text-[11px] text-muted-foreground">
-        {labels[level]}{ui(". Use 8+ characters, upper- and lowercase letters, a number, and a symbol.")}</p>
+        {ui(labels[level])}{ui(". Use 10+ characters, upper- and lowercase letters, a number, and a symbol.")}</p>
     </div>
   );
 }
@@ -67,6 +67,7 @@ export function AuthField({
   // (the caption used to float free: screen readers and getByLabel
   // couldn't tell which input it named).
   return (
+    <div>
     <label className="grid gap-2" data-invalid={error ? "true" : undefined}>
       <span
         className={cn(
@@ -77,11 +78,12 @@ export function AuthField({
         {ui(label)}
       </span>
       {children}
+    </label>
       {error ? (
         <p className="sr-only" role="alert">
           {ui(error)}
         </p>
       ) : null}
-    </label>
+    </div>
   );
 }

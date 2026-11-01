@@ -9,18 +9,18 @@ import { ArrowLeft, CheckCircle2, LoaderCircle, Mail } from "lucide-react";
 import {Link as Link} from "@/i18n/navigation";
 import {useRouter} from "@/i18n/navigation";
 import {useSearchParams} from "next/navigation";
-import { useState, useSyncExternalStore } from "react";
+import { useRef, useState, useSyncExternalStore } from "react";
 import { useForm } from "react-hook-form";
 import { toast } from "sonner";
 import { AuthField, authInputClass } from "@/components/auth/field";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { safeRedirect, toastFirstError } from "@/lib/form";
+import { toastFirstError } from "@/lib/form";
 import {
   verifyEmailSchema,
   type VerifyEmailValues,
 } from "@/validations/auth";
-import {authAlternateUrl} from '@/lib/pending-plan';
+import {authAlternateUrl, authDestination, peekPendingPlan} from '@/lib/pending-plan';
 import { errorMessage } from "@/lib/utils";
 
 const subscribeToHydration=()=>()=>{};
@@ -32,8 +32,9 @@ export function VerifyEmailForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const emailFromUrl = searchParams.get("email") ?? "";
-  const redirectTo = searchParams.get("redirect") ?? "/dashboard";
+  const redirectTo = stripLocale(authDestination(new URLSearchParams(searchParams), peekPendingPlan()));
   const { signIn } = useAppAuth();
+  const operation = useRef(false);
   const [isLoading, setIsLoading] = useState(false);
   const [resending, setResending] = useState(false);
   const [isComplete, setIsComplete] = useState(false);
@@ -46,7 +47,9 @@ export function VerifyEmailForm() {
     },
   });
 
-  const onSubmit = form.handleSubmit(async ({ email, code }) => {
+  const onSubmit = async ({ email, code }: VerifyEmailValues) => {
+    if (operation.current) return;
+    operation.current = true;
     setIsLoading(true);
     try {
       await signIn("password", {
@@ -56,9 +59,7 @@ export function VerifyEmailForm() {
       });
       toast.success(ui("Email verified. Signing you in."));
       setIsComplete(true);
-      window.setTimeout(() => {
-        router.replace(stripLocale(safeRedirect(redirectTo)));
-      }, 1200);
+      router.replace(redirectTo);
     } catch (err) {
       console.error("verify email error:", err);
       const raw =
@@ -69,19 +70,22 @@ export function VerifyEmailForm() {
           ui("That code did not work. It may have expired, or the digits are wrong."),
         );
       } else {
-        toast.error(`Could not verify email: ${raw}`);
+        toast.error(ui("Could not verify email. Please try again."));
       }
     } finally {
+      operation.current = false;
       setIsLoading(false);
     }
-  }, errors=>toastFirstError(errors,ui));
+  };
 
   const resendCode = async () => {
+    if (operation.current) return;
     const email = form.getValues("email");
     if (!email) {
       toast.error(ui("Enter your email first."));
       return;
     }
+    operation.current = true;
     setResending(true);
     try {
       // The resend flow requests a new verification email for the
@@ -93,6 +97,7 @@ export function VerifyEmailForm() {
       console.error("resend verify code error:", err);
       toast.error(ui("Could not resend the code. Try again in a moment."));
     } finally {
+      operation.current = false;
       setResending(false);
     }
   };
@@ -110,7 +115,7 @@ export function VerifyEmailForm() {
   }
 
   return (
-    <fieldset disabled={!hydrated} className="space-y-6">
+    <fieldset disabled={!hydrated || isLoading || resending} className="space-y-6">
       <noscript><p>{ui("Enable JavaScript to securely submit this form.")}</p></noscript>
       <div className="rounded-2xl border border-border bg-muted/40 p-4 text-sm text-muted-foreground">
         <div className="flex items-start gap-3">
@@ -124,7 +129,7 @@ export function VerifyEmailForm() {
         </div>
       </div>
 
-      <form className="space-y-4" onSubmit={onSubmit} noValidate>
+      <form className="space-y-4" onSubmit={event => {void form.handleSubmit(onSubmit, errors => toastFirstError(errors, ui))(event);}} noValidate>
         <AuthField
           label={ui("Email address")}
           error={form.formState.errors.email?.message}
