@@ -46,8 +46,8 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm run test:postgres
         if: matrix.browser == 'chromium'
+      # Every matrix job owns a fresh database. Initialize it before Worker readiness probes.
       - run: pnpm run e2e:setup
-        if: matrix.browser == 'chromium'
       - run: node test/runtime.mjs
         working-directory: apps/api
         if: matrix.browser == 'chromium'
