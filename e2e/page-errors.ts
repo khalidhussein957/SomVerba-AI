@@ -1,11 +1,11 @@
 import type {Page,Request} from '@playwright/test';
 type PollRequest={url:string;method:string;body?:string|null};
-export type RecordedPageError={message:string;stack?:string;reload?:{start:number;end?:number;origin:string;committed?:boolean;inFlight?:PollRequest[]}};
+export type RecordedPageError={message:string;stack?:string;newDocument?:boolean;reload?:{start:number;end?:number;origin:string;committed?:boolean;inFlight?:PollRequest[]}};
 export type SuccessfulRequest={url:string;started:number;method?:string;body?:string|null;status?:number};
 // WebKit can report an aborted old-document poll as a page error during reload.
 // Steps additionally require a matching old-document GET before reload commits.
 export function isReloadedCursorCancellation(error:RecordedPageError,browser:string,successes:SuccessfulRequest[]){
- if(browser!=='webkit'||!error.reload?.end)return false;
+ if(browser!=='webkit'||!error.reload?.end||error.newDocument)return false;
  const match=/Fetch API cannot load (https?:\/\/\S+) due to access control checks\./.exec(error.stack??error.message);
  if(!match)return false;
  let url:URL;try{url=new URL(match[1]);}catch{return false;}
@@ -19,8 +19,8 @@ export function isReloadedCursorCancellation(error:RecordedPageError,browser:str
   const previous=successes.filter(old=>old.url===url.href&&old.status===200&&old.started<error.reload!.start);
   return [...(error.reload.inFlight??[]),...previous].some(old=>old.url===url.href&&old.method==='POST'&&typeof old.body==='string'&&successes.some(fresh=>fresh.url===old.url&&fresh.method==='POST'&&fresh.body===old.body&&fresh.status===200&&fresh.started>error.reload!.end!));
  }
- if(!cursor&&(!steps||!error.reload.inFlight?.some(request=>request.url===url.href&&request.method==='GET')))return false;
- return successes.some(request=>request.url===url.href&&request.started>error.reload!.end!&&(!steps||request.method==='GET'));
+ if(!cursor&&!steps)return false;
+ return successes.some(request=>request.url===url.href&&request.started>error.reload!.end!&&(!steps||(request.method==='GET'&&request.status===200)));
 }
 export function isSuccessfulDocumentPoll(input:{url:string;status:number;method:string;documentId:unknown},expectedId:string){
  return input.status>=200&&input.status<300&&input.method==='POST'&&new URL(input.url).pathname==='/api/postgres/editor/documents.get'&&input.documentId===expectedId;
@@ -41,7 +41,7 @@ export function recordPageErrors(page:Page,browser:string){
   inFlight.delete(request);
  });
  page.on('response',response=>{if(response.ok())successes.push({url:response.url(),started:started.get(response.request())??0,method:response.request().method(),body:response.request().postData(),status:response.status()});});
- page.on('pageerror',error=>errors.push({message:error.message,stack:error.stack,...(reload?{reload}: {})}));
+ page.on('pageerror',error=>errors.push({message:error.message,stack:error.stack,...(reload?{reload,newDocument:!!reload.committed}: {})}));
  return {unexpected:()=>errors.filter(error=>{
   if(isReloadedCursorCancellation(error,browser,successes))return false;
   if(browser!=='webkit')return true;
@@ -69,5 +69,18 @@ export function recordPageErrors(page:Page,browser:string){
     });
     await poll.finished();
    }
-   const window={start:Date.now(),origin:new URL(page.url()).origin,end:undefined as number|undefined,inFlight:[...inFlight.values()]};reload=window;try{await page.reload();}finally{window.end=Date.now();reload=undefined;}}};
+   const window={start:Date.now(),origin:new URL(page.url()).origin,end:undefined as number|undefined,inFlight:[...inFlight.values()]};reload=window;try{await page.reload();}finally{window.end=Date.now();reload=undefined;}
+   if(browser==='webkit'&&documentId){
+    // The new editor may already poll a newer version. Verify the exact old
+    // read in the new browser document instead of suppressing access failures.
+    const reads=new Set<string>();
+    for(const error of errors.filter(error=>error.reload===window)){
+     const match=/Fetch API cannot load (https?:\/\/\S+) due to access control checks\./.exec(error.stack??error.message);
+     if(!match)continue;
+     const url=new URL(match[1]);
+     if(url.origin===window.origin&&url.pathname===`/api/postgres/documents/${documentId}/steps`&&/^\?version=\d+$/.test(url.search))reads.add(url.href);
+    }
+    for(const url of reads)await page.evaluate(async target=>{try{await fetch(target,{credentials:'same-origin',cache:'no-store'});}catch{/* Keep failed probes visible in unexpected(). */}},url);
+   }
+  }};
 }

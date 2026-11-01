@@ -17,6 +17,9 @@ test('main dashboard uses PostgreSQL authentication and preserves navigation wit
   await page.getByRole('button',{name:'New document',exact:true}).click();
   await expect(page).toHaveURL(/\/dashboard\/documents\//);
   const editor=page.locator('.sv-postgres-editor');await expect(editor).toHaveAttribute('contenteditable','true');
+  // Persistence is tested independently of optional, metered grammar actions.
+  const suggestions=page.getByRole('button',{name:'Hide suggestions',exact:true});
+  if(await suggestions.isVisible())await suggestions.click();
   await editor.fill('Main editor persists through PostgreSQL.');
   await expect(page.getByTestId('editor-status')).toHaveText('Shared notes saved.');
   await errors.reload();await expect(editor).toContainText('Main editor persists through PostgreSQL.');
