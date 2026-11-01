@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
-import { canTransition } from "../website/src/server/postgres/payments/events";
-import { normalizeSnapEvent, snap } from "../website/src/server/postgres/payments/providers/snap";
+import { canTransition } from "../apps/website/src/server/postgres/payments/events";
+import { normalizeSnapEvent, snap } from "../apps/website/src/server/postgres/payments/providers/snap";
 
 const envelope = (type: string, object: object) => ({
   id: "evt_1",

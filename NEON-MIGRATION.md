@@ -18,9 +18,9 @@ Queries and mutations use TanStack React Query over authenticated Next.js API ro
 
 ## Local setup
 
-Use Node.js 24 and pnpm 11.16.0. Install all workspace dependencies once with `pnpm install --frozen-lockfile` in the repository root. If `website/.env.local` does not already exist, copy `website/.env.example` there, then set the PostgreSQL connection, auth origin/secret, email delivery, and provider credentials needed for enabled integrations. Never commit credentials.
+Use Node.js 24 and pnpm 11.16.0. Install all workspace dependencies once with `pnpm install --frozen-lockfile` in the repository root. If `apps/website/.env.local` does not already exist, copy `apps/website/.env.example` there, then set the PostgreSQL connection, auth origin/secret, email delivery, and provider credentials needed for enabled integrations. Never commit credentials.
 
-From `website`:
+From `apps/website`:
 
 ```sh
 pnpm run db:migrate

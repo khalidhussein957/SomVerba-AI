@@ -2,12 +2,12 @@
 import {act,createElement,useLayoutEffect} from 'react';
 import {createRoot,type Root} from 'react-dom/client';
 import {afterEach,beforeEach,expect,test,vi} from 'vitest';
-vi.mock('../som-verba-ai/lib/api',()=>({openChat:vi.fn()}));
-vi.mock('../som-verba-ai/lib/chat-stream',()=>({streamChat:vi.fn()}));
-vi.mock('../som-verba-ai/lib/config',()=>({API_URL:'http://localhost/api/postgres/extension'}));
-import {openChat} from '../som-verba-ai/lib/api';
-import {streamChat} from '../som-verba-ai/lib/chat-stream';
-import {useChat} from '../som-verba-ai/lib/use-chat';
+vi.mock('../apps/extension/lib/api',()=>({openChat:vi.fn()}));
+vi.mock('../apps/extension/lib/chat-stream',()=>({streamChat:vi.fn()}));
+vi.mock('../apps/extension/lib/config',()=>({API_URL:'http://localhost/api/postgres/extension'}));
+import {openChat} from '../apps/extension/lib/api';
+import {streamChat} from '../apps/extension/lib/chat-stream';
+import {useChat} from '../apps/extension/lib/use-chat';
 const clearStoredToken=vi.fn();
 let current:ReturnType<typeof useChat>,root:Root,container:HTMLDivElement;
 function Harness({token}:{token:string}){const state=useChat(token,clearStoredToken);useLayoutEffect(()=>{current=state});return null;}
@@ -42,7 +42,7 @@ test('expired extension sessions clear credentials and disable sending',async()=
   expect(clearStoredToken).toHaveBeenCalledOnce();expect(current.conversationId).toBeNull();await act(async()=>current.setDraft('Unsent'));await act(async()=>current.send());expect(streamChat).not.toHaveBeenCalled();
 });
 test('chat API maps only unauthorized responses to an expired session',async()=>{
-  const api=await vi.importActual<typeof import('../som-verba-ai/lib/api')>('../som-verba-ai/lib/api');
+  const api=await vi.importActual<typeof import('../apps/extension/lib/api')>('../apps/extension/lib/api');
   const fetcher=vi.fn().mockResolvedValueOnce({ok:false,status:401,json:async()=>({error:'Expired'})}).mockResolvedValueOnce({ok:false,status:503,json:async()=>({error:'Unavailable'})});vi.stubGlobal('fetch',fetcher);
   expect(await api.openChat('expired')).toBeNull();await expect(api.openChat('valid')).rejects.toThrow('Unavailable');
 });

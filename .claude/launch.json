@@ -4,7 +4,7 @@
     {
       "name": "website",
       "runtimeExecutable": "node",
-      "runtimeArgs": ["website/node_modules/next/dist/bin/next", "dev", "website"],
+      "runtimeArgs": ["apps/website/node_modules/next/dist/bin/next", "dev", "apps/website"],
       "port": 3000
     }
   ]

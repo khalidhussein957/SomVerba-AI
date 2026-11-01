@@ -17,7 +17,7 @@ Typed timestamps return `Date`, PostgreSQL `bigint`/`bigserial` return JavaScrip
 
 ## Migration ownership
 
-Existing installations continue using Better Auth's migration API followed by `website/src/server/postgres/schema.ts`. The numbered SQL files under `website/postgres` and their `sv_schema_migrations` checksums remain authoritative. Do not run Drizzle `push` or `migrate` against these installations: that would introduce a second migration history and can alter authorization constraints.
+Existing installations continue using Better Auth's migration API followed by `apps/website/src/server/postgres/schema.ts`. The numbered SQL files under `apps/website/postgres` and their `sv_schema_migrations` checksums remain authoritative. Do not run Drizzle `push` or `migrate` against these installations: that would introduce a second migration history and can alter authorization constraints.
 
 For each future schema change, add a new ordered SQL migration, update the Drizzle declarations, and run the PostgreSQL integration suite. Its parity regression builds both the authoritative migrations and the Drizzle declarations into separate disposable local databases, then compares their catalogs. Never rewrite previously applied SQL.
 

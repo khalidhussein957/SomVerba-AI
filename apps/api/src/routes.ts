@@ -2,20 +2,20 @@ type Handler=(request:Request,context:{params:Promise<Record<string,unknown>>})=
 // Lazy initialization keeps health checks and simple endpoints from booting
 // document parsers and all AI SDKs. Bundled imports never fetch remote code.
 const modules={
- account:()=>import('../../../website/src/app/api/postgres/account/[[...path]]/route'),
- admin:()=>import('../../../website/src/app/api/postgres/admin/[...path]/route'),
- ai:()=>import('../../../website/src/app/api/postgres/ai/[...path]/route'),
- auth:()=>import('../../../website/src/app/api/postgres/auth/[...all]/route'),
- billing:()=>import('../../../website/src/app/api/postgres/billing/[...path]/route'),
- editor:()=>import('../../../website/src/app/api/postgres/editor/[operation]/route'),
- extension:()=>import('../../../website/src/app/api/postgres/extension/[...path]/route'),
- upload:()=>import('../../../website/src/app/api/postgres/files/upload/route'),
- file:()=>import('../../../website/src/app/api/postgres/files/[id]/route'),
- inbox:()=>import('../../../website/src/app/api/postgres/inbox/route'),
- maintenance:()=>import('../../../website/src/app/api/postgres/maintenance/route'),
- projectOps:()=>import('../../../website/src/app/api/postgres/project-ops/route'),
- workspaceOps:()=>import('../../../website/src/app/api/postgres/workspace-ops/route'),
- core:()=>import('../../../website/src/app/api/postgres/[...path]/route'),
+ account:()=>import('../../website/src/app/api/postgres/account/[[...path]]/route'),
+ admin:()=>import('../../website/src/app/api/postgres/admin/[...path]/route'),
+ ai:()=>import('../../website/src/app/api/postgres/ai/[...path]/route'),
+ auth:()=>import('../../website/src/app/api/postgres/auth/[...all]/route'),
+ billing:()=>import('../../website/src/app/api/postgres/billing/[...path]/route'),
+ editor:()=>import('../../website/src/app/api/postgres/editor/[operation]/route'),
+ extension:()=>import('../../website/src/app/api/postgres/extension/[...path]/route'),
+ upload:()=>import('../../website/src/app/api/postgres/files/upload/route'),
+ file:()=>import('../../website/src/app/api/postgres/files/[id]/route'),
+ inbox:()=>import('../../website/src/app/api/postgres/inbox/route'),
+ maintenance:()=>import('../../website/src/app/api/postgres/maintenance/route'),
+ projectOps:()=>import('../../website/src/app/api/postgres/project-ops/route'),
+ workspaceOps:()=>import('../../website/src/app/api/postgres/workspace-ops/route'),
+ core:()=>import('../../website/src/app/api/postgres/[...path]/route'),
 };
 export function selectRoute(pathname:string):{name:keyof typeof modules;params:Record<string,unknown>}|null{
  if(!pathname.startsWith('/api/postgres/'))return null;

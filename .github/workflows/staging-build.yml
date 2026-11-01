@@ -1,0 +1,40 @@
+name: Build staging artifacts
+
+on:
+  push:
+    branches: [codex/staging-deployment]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: staging-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      NODE_OPTIONS: --max-old-space-size=6144
+      PLASMO_PUBLIC_WEB_URL: https://somverba-web-staging.somalia.workers.dev
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.16.0
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter website exec opennextjs-cloudflare build --env staging
+      - run: pnpm --filter som-verba-ai build
+      - run: tar --dereference -czf staging-web.tar.gz -C apps/website .open-next
+      - uses: actions/upload-artifact@v4
+        with:
+          name: staging-artifacts
+          path: |
+            staging-web.tar.gz
+            apps/extension/build/chrome-mv3-prod/
+          retention-days: 7

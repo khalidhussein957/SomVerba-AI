@@ -1,7 +1,7 @@
 // @vitest-environment node
 import {afterEach,expect,test,vi} from 'vitest';
 import type {Pool} from 'pg';
-import {dropTestDatabase} from '../website/src/server/postgres/test-database';
+import {dropTestDatabase} from '../apps/website/src/server/postgres/test-database';
 const url='postgresql://postgres:local-test-only@127.0.0.1:55432/somverba_test';
 afterEach(()=>vi.useRealTimers());
 test('cleanup waits for a closing client absent from the pool before dropping without FORCE',async()=>{

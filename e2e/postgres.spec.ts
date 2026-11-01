@@ -825,8 +825,8 @@ test('standalone document access changes revoke a connected collaborator while p
     await other.getByRole('button',{name:'Export current notes recovery',exact:true}).click();
     const stream=await (await download).createReadStream();
     const chunks:Buffer[]=[];for await(const chunk of stream!)chunks.push(Buffer.from(chunk));
-    const {readEditorRecovery}=await import('../website/src/lib/postgres/editor-recovery');
-    const {postgresEditorSchema}=await import('../website/src/lib/postgres/editor-schema');
+    const {readEditorRecovery}=await import('../apps/website/src/lib/postgres/editor-recovery');
+    const {postgresEditorSchema}=await import('../apps/website/src/lib/postgres/editor-schema');
     const {Step}=await import('@tiptap/pm/transform');
     const recovery=readEditorRecovery(Buffer.concat(chunks).toString('utf8'))!;
     expect(recovery).not.toBeNull();
@@ -898,7 +898,7 @@ for(const lostRole of ['viewer',null] as const) test(`standalone access recovery
     await expect(other.getByTestId('editor-status')).toHaveText('Shared notes saved.');
     await expect(remote).toContainText('Owner work. ');
     await expect(remote).toContainText('Pending recovered edits');
-    const {postgresEditorSchema}=await import('../website/src/lib/postgres/editor-schema');
+    const {postgresEditorSchema}=await import('../apps/website/src/lib/postgres/editor-schema');
     const latest=await (await page.request.get(`/api/postgres/documents/${id}/document`)).json();
     const text=postgresEditorSchema.nodeFromJSON(latest.content).textContent;
     expect(text.split('Pending recovered edits')).toHaveLength(2);
@@ -1350,8 +1350,8 @@ test('standalone expired session preserves quota-blocked edits as downloadable r
   const chunks: Buffer[] = [];
   for await (const chunk of stream!) chunks.push(Buffer.from(chunk));
   const raw = Buffer.concat(chunks).toString('utf8');
-  const {readEditorRecovery} = await import('../website/src/lib/postgres/editor-recovery');
-  const {postgresEditorSchema} = await import('../website/src/lib/postgres/editor-schema');
+  const {readEditorRecovery} = await import('../apps/website/src/lib/postgres/editor-recovery');
+  const {postgresEditorSchema} = await import('../apps/website/src/lib/postgres/editor-schema');
   const {Step} = await import('@tiptap/pm/transform');
   const recovery = readEditorRecovery(raw)!;
   expect(recovery).not.toBeNull();
@@ -1502,8 +1502,8 @@ for (const quota of [false,true]) test(`standalone restore preserves unsaved col
     await other.getByRole('button',{name:'Export current notes recovery',exact:true}).click();
     const stream=await (await download).createReadStream();
     const chunks:Buffer[]=[];for await(const chunk of stream!)chunks.push(Buffer.from(chunk));
-    const {readEditorRecovery}=await import('../website/src/lib/postgres/editor-recovery');
-    const {postgresEditorSchema}=await import('../website/src/lib/postgres/editor-schema');
+    const {readEditorRecovery}=await import('../apps/website/src/lib/postgres/editor-recovery');
+    const {postgresEditorSchema}=await import('../apps/website/src/lib/postgres/editor-schema');
     const {Step}=await import('@tiptap/pm/transform');
     const recovery=readEditorRecovery(Buffer.concat(chunks).toString('utf8'))!;
     expect(recovery).not.toBeNull();

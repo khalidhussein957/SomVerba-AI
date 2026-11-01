@@ -8,7 +8,7 @@ export default defineConfig({ testDir: ".", testMatch: /postgres(?:-.*)?\.spec\.
     { name: "mobile-webkit", use: { ...devices["iPhone 13"] } },
     { name: "mobile-chromium", use: { ...devices["Pixel 7"] } } ],
   use: { baseURL: "http://localhost:3200", trace: "retain-on-failure" },
-  webServer: { command: "pnpm run build && pnpm run start -p 3200", cwd: "../website", url: "http://localhost:3200/postgres",
+  webServer: { command: "pnpm run build && pnpm run start -p 3200", cwd: "../apps/website", url: "http://localhost:3200/postgres",
     reuseExistingServer: false, timeout: 600000, env: {
       SOMVERBA_API_ORIGIN: '',
       NEON_DATABASE_URL: "postgresql://postgres:local-test-only@127.0.0.1:55432/somverba_test",
