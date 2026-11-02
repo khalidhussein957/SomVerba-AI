@@ -2,8 +2,18 @@ import {newClientContext} from './postgres-fixtures';
 import {recordPageErrors} from './page-errors';
 import { test, expect, type Page } from "./postgres-fixtures";
 
+async function editorText(page:Page){
+  return page.locator('.sv-postgres-editor').evaluate(element=>{
+    const content=element.cloneNode(true) as HTMLElement;
+    content.querySelectorAll('.ProseMirror-widget').forEach(widget=>widget.remove());
+    return content.textContent;
+  });
+}
+
 test('main dashboard uses PostgreSQL authentication and preserves navigation with the PostgreSQL backend',async({page,browserName})=>{
   const errors=recordPageErrors(page,browserName);
+  let grammarRequests=0;
+  page.on('request',request=>{if(new URL(request.url()).pathname==='/api/postgres/editor/ai.grammar.check')grammarRequests++;});
   const subnet=crypto.randomUUID().slice(0,8).match(/.{4}/g)!.join(':');
   await page.context().setExtraHTTPHeaders({'x-forwarded-for':`2001:db8:${subnet}::1`,'cf-connecting-ip':`2001:db8:${subnet}::1`});
   await page.goto('/dashboard');await expect(page).toHaveURL(/\/auth\/sign-in/);
@@ -24,6 +34,7 @@ test('main dashboard uses PostgreSQL authentication and preserves navigation wit
   await expect(page.getByTestId('editor-status')).toHaveText('Shared notes saved.');
   await errors.reload();await expect(editor).toContainText('Main editor persists through PostgreSQL.');
   await expect.poll(errors.unexpected).toEqual([]);
+  expect(grammarRequests).toBe(0);
 });
 
 test('PostgreSQL teams share documents and research, then revoke inherited access',async({page,browser})=>{
@@ -144,14 +155,14 @@ test("dashboard PostgreSQL documents authenticate, collaborate, and resume indep
     await expect(page.locator('[data-editor-recovery-failed="true"]')).toBeVisible();
     page.once("dialog",dialog => dialog.dismiss());
     await page.getByRole("button",{name:"All documents",exact:true}).click();
-    await expect(editor).toContainText("Keep these unsaved standalone edits.");
+    await expect.poll(()=>editorText(page)).toContain("Keep these unsaved standalone edits.");
     await page.unroute("**/steps");
     await expect(page.getByTestId("editor-status")).toHaveText("Shared notes saved.");
     await expect(page.locator('[data-editor-recovery-failed="true"]')).toHaveCount(0);
     await page.getByRole("button",{name:"All documents",exact:true}).click();
     await expect(page.getByLabel("Document title",{exact:true})).toBeVisible();
     await page.goto(url);
-    await expect(editor).toContainText("Keep these unsaved standalone edits.");
+    await expect.poll(()=>editorText(page)).toContain("Keep these unsaved standalone edits.");
     await page.getByRole("button",{name:"Sign out",exact:true}).click();
     await expect(page.getByLabel("Password",{exact:true})).toBeVisible();
     expect((await page.request.get("/api/postgres/documents")).status()).toBe(401);

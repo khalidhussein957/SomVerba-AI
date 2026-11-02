@@ -99,3 +99,13 @@ test.each(['workspaces.listMine','workspaces.deleteWorkspace'])('reload only cla
  expect(isReloadedCursorCancellation(rpc,'webkit',[old,fresh])).toBe(operation==='workspaces.listMine');
  expect(isReloadedCursorCancellation(rpc,'webkit',[old,{...fresh,status:403}])).toBe(false);
 });
+
+test.each(['auth/get-session','account/writing'])('reload requires exact successful GETs for %s',endpoint=>{
+ const rpcUrl=`http://localhost:3200/api/postgres/${endpoint}`;
+ const rpc={...event,stack:`Fetch API cannot load ${rpcUrl} due to access control checks.`};
+ const old={url:rpcUrl,method:'GET',status:200,started:9},fresh={...old,started:21};
+ expect(isReloadedCursorCancellation(rpc,'webkit',[old,fresh])).toBe(true);
+ expect(isReloadedCursorCancellation(rpc,'webkit',[old,{...fresh,status:403}])).toBe(false);
+ expect(isReloadedCursorCancellation(rpc,'webkit',[{...old,method:'POST'},fresh])).toBe(false);
+ expect(isReloadedCursorCancellation({...rpc,reload:undefined},'webkit',[old,fresh])).toBe(false);
+});

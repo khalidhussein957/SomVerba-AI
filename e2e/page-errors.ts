@@ -12,6 +12,8 @@ export function isReloadedCursorCancellation(error:RecordedPageError,browser:str
  if(url.origin!==error.reload.origin)return false;
  const cursor=!url.search&&/^\/api\/postgres\/(documents|projects)\/[^/]+\/cursors$/.test(url.pathname);
  const steps=/^\?version=\d+$/.test(url.search)&&/^\/api\/postgres\/(documents|projects)\/[^/]+\/steps$/.test(url.pathname);
+ const sessionRead=!url.search&&/^\/api\/postgres\/(auth\/get-session|account\/writing)$/.test(url.pathname);
+ if(sessionRead)return successes.some(old=>old.url===url.href&&old.method==='GET'&&old.status===200&&old.started<error.reload!.start&&successes.some(fresh=>fresh.url===old.url&&fresh.method==='GET'&&fresh.status===200&&fresh.started>error.reload!.end!));
  const readRpc=!url.search&&/^\/api\/postgres\/editor\/(documents\.get|versions\.list|workspaces\.listMembers|claims\.listForDocument|users\.myUsage|presence\.cursors)$/.test(url.pathname);
  const workspaceRpc=!url.search&&url.pathname==='/api/postgres/workspace-ops';
  if(readRpc||workspaceRpc){
@@ -55,6 +57,7 @@ export function recordPageErrors(page:Page,browser:string){
   return !cancelled.some(({request:old,time})=>{
    if(old.url!==match[1])return false;
    const url=new URL(old.url);if(url.origin!==new URL(page.url()).origin)return false;
+   if(old.method==='GET'&&!url.search&&/^\/api\/postgres\/(auth\/get-session|account\/writing)$/.test(url.pathname))return successes.some(fresh=>fresh.url===old.url&&fresh.method==='GET'&&fresh.status===200&&fresh.started>time);
    if(old.method==='GET'&&/^\/api\/postgres\/(documents|projects)\/[^/]+\/steps$/.test(url.pathname)&&/^\?version=\d+$/.test(url.search))return successes.some(fresh=>fresh.url===old.url&&fresh.method==='GET'&&fresh.status===200&&fresh.started>time);
    if(old.method!=='POST'||!old.body||url.search)return false;
    let read=/^\/api\/postgres\/editor\/(documents\.get|versions\.list|workspaces\.listMembers|claims\.listForDocument|users\.myUsage|presence\.cursors)$/.test(url.pathname);

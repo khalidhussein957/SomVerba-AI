@@ -497,6 +497,9 @@ function DocumentEditorUI({docId,controls}:{docId:Id<"documents">;controls:Edito
 
   const runGrammarCheck = useCallback(async () => {
     if (!editor) return;
+    if (!useUIStore.persist.hasHydrated()) return;
+    const preferences = useUIStore.getState();
+    if (!preferences.editorPanelOpen || preferences.editorPanelTab !== "grammar") return;
     if (grammarLoadingRef.current) return;
     const fullText = editor.state.doc.textBetween(
       0,
