@@ -1,6 +1,6 @@
 # Project instructions
 
-The website and browser extension use PostgreSQL (Neon), Better Auth and TanStack React Query. Keep backend services in website/src/server/postgres and pure reusable code in shared. Read website/AGENTS.md before modifying the Next.js application.
+The website and browser extension use PostgreSQL (Neon), Better Auth and TanStack React Query. Keep backend services in apps/website/src/server/postgres and pure reusable code in shared. Read apps/website/AGENTS.md before modifying the Next.js application.
 
 The repository is a pnpm/Turborepo workspace. apps/api hosts the Hono Cloudflare
 Worker adapter; website hosts the OpenNext web adapter. packages/database owns

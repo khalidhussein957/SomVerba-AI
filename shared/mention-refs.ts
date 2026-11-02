@@ -1,7 +1,7 @@
 /**
  * Shared parser for `@[Name](userId)` comment-body mention tokens.
- * Both the server-side notifier (`website/src/server/postgres/discussions.ts`) and the
- * client-side renderer (`website/.../mention-input.tsx`) import
+ * Both the server-side notifier (`apps/website/src/server/postgres/discussions.ts`) and the
+ * client-side renderer (`apps/website/.../mention-input.tsx`) import
  * from here so a future rename (e.g. adding an email field to the
  * token) touches one file.
  *

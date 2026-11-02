@@ -7,7 +7,7 @@ export default defineConfig({
   outputDir: './postgres-workers-test-results',
   webServer: [
     {
-      command: 'node test/browser.mjs', cwd: '../website',
+      command: 'node test/browser.mjs', cwd: '../apps/website',
       url: 'http://localhost:3200/api/postgres/auth/get-session', reuseExistingServer: false, timeout: 180000,
       env: {
         CLOUDFLARE_INCLUDE_PROCESS_ENV: 'false',

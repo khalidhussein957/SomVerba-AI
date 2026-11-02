@@ -1,0 +1,32 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "somverba-web",
+  "main": "cloudflare-worker.ts",
+  "compatibility_date": "2026-10-28",
+  "compatibility_flags": ["nodejs_compat"],
+  "assets": { "directory": ".open-next/assets", "binding": "ASSETS" },
+  "images": { "binding": "IMAGES" },
+  "services": [{ "binding": "API", "service": "somverba-api" }],
+  "observability": { "enabled": true },
+  "workers_dev": false,
+  "env": {
+    "staging": {
+      "name": "somverba-web-staging",
+      "account_id": "aa4ddf134bcc0bb45df66a06a3e62afd",
+      "workers_dev": true,
+      "services": [{"binding": "API", "service": "somverba-api-staging"}],
+      "vars": {
+        "SOMVERBA_ENVIRONMENT": "staging",
+        "NEON_AUTH_URL": "https://somverba-web-staging.somalia.workers.dev"
+      },
+      "previews": {
+        "vars": {
+          "SOMVERBA_ENVIRONMENT": "preview",
+          "NEON_AUTH_URL": "https://somverba-web-staging.somalia.workers.dev"
+        },
+        "services": [],
+        "observability": {"enabled": true}
+      }
+    }
+  }
+}

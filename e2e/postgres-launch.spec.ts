@@ -8,13 +8,13 @@ async function billingReady(page:Page,navigate:()=>Promise<unknown>){
   // endpoints are real requests; the public catalog may be a test fixture.
   const responses=['status','invoices','usage','credits'].map(async path=>{
     const response=await page.waitForResponse(response=>new URL(response.url()).pathname===`/api/postgres/billing/${path}`&&response.request().method()==='GET');
-    const failure=await response.finished();
-    if(failure)throw failure;
     if(!response.ok())throw new Error(`Billing ${path} returned ${response.status()}`);
-    // finished() waits for the body; reading it again can fail after a redirect
-    // evicts the old page response from Chromium’s network cache.
   });
   await Promise.all([...responses,navigate()]);
+  // Assert data reached the UI. WebKit can leave finished() pending when a
+  // redirect disposes the originating document after its response headers.
+  await expect(page.getByRole('main').getByText('Standard AI actions',{exact:true})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'AI credits',exact:true}).locator('..').getByText(/^[\d,]+ credits$/)).toBeVisible();
 }
 
 test('public policy links and extension availability have usable destinations',async({page})=>{

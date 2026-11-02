@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
 import {fileURLToPath} from 'node:url';
 import {unstable_dev} from 'wrangler';
-const require=createRequire(new URL('../../../website/package.json',import.meta.url));
+const require=createRequire(new URL('../../website/package.json',import.meta.url));
 const {Document,Packer,Paragraph}=require('docx');
 // Synthetic local credentials only. No secrets or remote databases are loaded.
 process.env.CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE='postgresql://postgres:local-test-only@127.0.0.1:55432/somverba_test';

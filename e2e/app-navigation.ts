@@ -17,7 +17,7 @@ export async function clickAppLink(page:Page,path:string){
  await expect(link).toBeVisible();await link.click();await expect(page).toHaveURL(url=>url.pathname===target);await closeMobileSidebar(page);
 }
 export async function openSubscription(page:Page){
- await expect(page.getByRole('heading',{name:'Hello, Student 0.',exact:true})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'What are you working on?',exact:true})).toBeVisible();
  const account=page.getByRole('button',{name:/Student 0/}).last();
  if(!await account.isVisible())await page.getByRole('button',{name:'Toggle Sidebar',exact:true}).first().click();
  await account.click();await page.getByRole('menuitem',{name:'Subscription',exact:true}).click();await expect(page).toHaveURL(/\/dashboard\/subscription$/);await closeMobileSidebar(page);

@@ -16,13 +16,15 @@ test('reload synchronization matches a successful metadata poll for the exact do
  for(const changed of [{...poll,status:403},{...poll,method:'GET'},{...poll,documentId:'document-two'},{...poll,url:'http://localhost:3200/api/postgres/editor/documents.list'}])expect(isSuccessfulDocumentPoll(changed,'document-one')).toBe(false);
 });
 
-test('steps cancellation requires an in-flight GET at reload and a fresh successful GET of the exact version',()=>{
+test('steps cancellation requires a verified successful GET of the exact old version after reload',()=>{
  const stepsUrl=url.replace('/cursors','/steps?version=20');
  const steps={...event,stack:`Fetch API cannot load ${stepsUrl} due to access control checks.`,reload:{...event.reload!,inFlight:[{url:stepsUrl,method:'GET'}]}};
- const success=[{url:stepsUrl,method:'GET',started:21}];
+ const success=[{url:stepsUrl,method:'GET',status:200,started:21}];
  expect(isReloadedCursorCancellation(steps,'webkit',success)).toBe(true);
  for(const changed of [[],[{...success[0],method:'POST'}],[{...success[0],started:19}],[{...success[0],url:stepsUrl.replace('20','21')}]])expect(isReloadedCursorCancellation(steps,'webkit',changed)).toBe(false);
- for(const changed of [{...steps,reload:undefined},{...steps,reload:{...steps.reload,inFlight:[]}},{...steps,reload:{...steps.reload,inFlight:[{url:stepsUrl,method:'POST'}]}},{...steps,stack:steps.stack.replace('version=20','version=20&other=true')},{...steps,stack:steps.stack.replace('localhost:3200','evil.example')}])expect(isReloadedCursorCancellation(changed,'webkit',success)).toBe(false);
+ expect(isReloadedCursorCancellation({...steps,reload:{...steps.reload,inFlight:[]}},'webkit',success)).toBe(true);
+ expect(isReloadedCursorCancellation(steps,'webkit',[{...success[0],status:403}])).toBe(false);
+ for(const changed of [{...steps,reload:undefined},{...steps,stack:steps.stack.replace('version=20','version=20&other=true')},{...steps,stack:steps.stack.replace('localhost:3200','evil.example')}])expect(isReloadedCursorCancellation(changed,'webkit',success)).toBe(false);
 });
 
 test.each([{afterCommit:false,method:'GET'},{afterCommit:true,method:'GET'},{afterCommit:false,method:'POST'},{afterCommit:true,method:'POST'}])('reload tracks only old-document $method polls; afterCommit=$afterCommit',async({afterCommit,method})=>{
@@ -74,4 +76,36 @@ test.each(['workspaces.listMine','workspaces.deleteWorkspace'])('only cancelled 
  await new Promise(resolve=>setTimeout(resolve,2));
  const fresh={...request} as Request;page.emit('request',fresh);page.emit('response',{ok:()=>true,status:()=>200,url:()=>rpcUrl,request:()=>fresh});
  expect(recorder.unexpected()).toHaveLength(operation==='workspaces.listMine'?0:1);
+});
+
+test('WebKit unload rejection without a request event requires an identical successful read before and after reload',()=>{
+ const rpcUrl='http://localhost:3200/api/postgres/editor/presence.cursors';
+ const rpc={...event,stack:`Fetch API cannot load ${rpcUrl} due to access control checks.`,reload:{...event.reload!,inFlight:[]}};
+ const old={url:rpcUrl,method:'POST',body:'{"documentId":"one"}',status:200,started:9};
+ const fresh={...old,started:21};
+ expect(isReloadedCursorCancellation(rpc,'webkit',[old,fresh])).toBe(true);
+ for(const previous of [{...old,status:403},{...old,method:'GET'},{...old,body:'{"documentId":"two"}'},{...old,started:11}])expect(isReloadedCursorCancellation(rpc,'webkit',[previous,fresh])).toBe(false);
+ expect(isReloadedCursorCancellation(rpc,'webkit',[fresh])).toBe(false);
+ expect(isReloadedCursorCancellation(rpc,'webkit',[old,{...fresh,status:403}])).toBe(false);
+ expect(isReloadedCursorCancellation({...rpc,reload:undefined},'webkit',[old,fresh])).toBe(false);
+ const writeUrl=rpcUrl.replace('presence.cursors','documents.updateContent');
+ expect(isReloadedCursorCancellation({...rpc,stack:rpc.stack.replace(rpcUrl,writeUrl)},'webkit',[{...old,url:writeUrl},{...fresh,url:writeUrl}])).toBe(false);
+});
+
+test.each(['workspaces.listMine','workspaces.deleteWorkspace'])('reload only classifies a verified workspace read: %s',operation=>{
+ const rpcUrl='http://localhost:3200/api/postgres/workspace-ops',body=JSON.stringify({operation,args:{}});
+ const rpc={...event,stack:`Fetch API cannot load ${rpcUrl} due to access control checks.`,reload:{...event.reload!,inFlight:[]}};
+ const old={url:rpcUrl,method:'POST',body,status:200,started:9},fresh={...old,started:21};
+ expect(isReloadedCursorCancellation(rpc,'webkit',[old,fresh])).toBe(operation==='workspaces.listMine');
+ expect(isReloadedCursorCancellation(rpc,'webkit',[old,{...fresh,status:403}])).toBe(false);
+});
+
+test.each(['auth/get-session','account/writing'])('reload requires exact successful GETs for %s',endpoint=>{
+ const rpcUrl=`http://localhost:3200/api/postgres/${endpoint}`;
+ const rpc={...event,stack:`Fetch API cannot load ${rpcUrl} due to access control checks.`};
+ const old={url:rpcUrl,method:'GET',status:200,started:9},fresh={...old,started:21};
+ expect(isReloadedCursorCancellation(rpc,'webkit',[old,fresh])).toBe(true);
+ expect(isReloadedCursorCancellation(rpc,'webkit',[old,{...fresh,status:403}])).toBe(false);
+ expect(isReloadedCursorCancellation(rpc,'webkit',[{...old,method:'POST'},fresh])).toBe(false);
+ expect(isReloadedCursorCancellation({...rpc,reload:undefined},'webkit',[old,fresh])).toBe(false);
 });

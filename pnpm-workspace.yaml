@@ -1,6 +1,4 @@
 packages:
-  - website
-  - som-verba-ai
   - shared
   - apps/*
   - packages/*

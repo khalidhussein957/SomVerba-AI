@@ -30,7 +30,7 @@
     "test:watch": "vitest",
     "test:postgres": "vitest run -c vitest.postgres.config.ts",
     "e2e:postgres": "playwright test -c e2e/postgres.config.ts",
-    "e2e:setup": "tsx website/scripts/setup-postgres-e2e.ts",
+    "e2e:setup": "tsx apps/website/scripts/setup-postgres-e2e.ts",
     "e2e": "playwright test -c e2e/postgres.config.ts"
   },
   "devDependencies": {

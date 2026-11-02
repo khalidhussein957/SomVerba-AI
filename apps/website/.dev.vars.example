@@ -1,0 +1,6 @@
+# Local OpenNext Worker settings. Copy to .dev.vars if it does not exist.
+# Configure the API service binding in Wrangler; no database/provider keys here.
+SOMVERBA_ENVIRONMENT=development
+NEON_AUTH_URL=http://localhost:3000
+# Use the same local website origin on the API. Adjust the port for your harness.
+# Standard Next.js development uses .env.local instead of this file.

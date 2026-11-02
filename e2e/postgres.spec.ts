@@ -2,25 +2,39 @@ import {newClientContext} from './postgres-fixtures';
 import {recordPageErrors} from './page-errors';
 import { test, expect, type Page } from "./postgres-fixtures";
 
+async function editorText(page:Page){
+  return page.locator('.sv-postgres-editor').evaluate(element=>{
+    const content=element.cloneNode(true) as HTMLElement;
+    content.querySelectorAll('.ProseMirror-widget').forEach(widget=>widget.remove());
+    return content.textContent;
+  });
+}
+
 test('main dashboard uses PostgreSQL authentication and preserves navigation with the PostgreSQL backend',async({page,browserName})=>{
   const errors=recordPageErrors(page,browserName);
+  let grammarRequests=0;
+  page.on('request',request=>{if(new URL(request.url()).pathname==='/api/postgres/editor/ai.grammar.check')grammarRequests++;});
   const subnet=crypto.randomUUID().slice(0,8).match(/.{4}/g)!.join(':');
   await page.context().setExtraHTTPHeaders({'x-forwarded-for':`2001:db8:${subnet}::1`,'cf-connecting-ip':`2001:db8:${subnet}::1`});
   await page.goto('/dashboard');await expect(page).toHaveURL(/\/auth\/sign-in/);
   await page.getByLabel('Email address',{exact:true}).fill('postgres-e2e-0@example.test');
   await page.getByLabel('Password',{exact:true}).fill('Postgres-e2e-password-123!');
   await page.getByRole('button',{name:'Sign in',exact:true}).click();
-  await expect(page.getByRole('heading',{name:'Hello, Student 0.',exact:true})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'What are you working on?',exact:true})).toBeVisible();
   for(const [path,heading] of [['/dashboard/inbox','Inbox'],['/dashboard/settings','Your account'],['/dashboard/organization','Universities, schools & institutions']]){
     const destination=await page.context().newPage();const destinationErrors=recordPageErrors(destination,browserName);try{await destination.goto(path);await expect(destination.getByRole('heading',{name:heading,exact:true})).toBeVisible();expect(destinationErrors.unexpected()).toEqual([]);}finally{await destination.close();}
   }
   await page.getByRole('button',{name:'New document',exact:true}).click();
   await expect(page).toHaveURL(/\/dashboard\/documents\//);
   const editor=page.locator('.sv-postgres-editor');await expect(editor).toHaveAttribute('contenteditable','true');
+  // Persistence is tested independently of optional, metered grammar actions.
+  const suggestions=page.getByRole('button',{name:'Hide suggestions',exact:true});
+  if(await suggestions.isVisible())await suggestions.click();
   await editor.fill('Main editor persists through PostgreSQL.');
   await expect(page.getByTestId('editor-status')).toHaveText('Shared notes saved.');
   await errors.reload();await expect(editor).toContainText('Main editor persists through PostgreSQL.');
   await expect.poll(errors.unexpected).toEqual([]);
+  expect(grammarRequests).toBe(0);
 });
 
 test('PostgreSQL teams share documents and research, then revoke inherited access',async({page,browser})=>{
@@ -141,14 +155,14 @@ test("dashboard PostgreSQL documents authenticate, collaborate, and resume indep
     await expect(page.locator('[data-editor-recovery-failed="true"]')).toBeVisible();
     page.once("dialog",dialog => dialog.dismiss());
     await page.getByRole("button",{name:"All documents",exact:true}).click();
-    await expect(editor).toContainText("Keep these unsaved standalone edits.");
+    await expect.poll(()=>editorText(page)).toContain("Keep these unsaved standalone edits.");
     await page.unroute("**/steps");
     await expect(page.getByTestId("editor-status")).toHaveText("Shared notes saved.");
     await expect(page.locator('[data-editor-recovery-failed="true"]')).toHaveCount(0);
     await page.getByRole("button",{name:"All documents",exact:true}).click();
     await expect(page.getByLabel("Document title",{exact:true})).toBeVisible();
     await page.goto(url);
-    await expect(editor).toContainText("Keep these unsaved standalone edits.");
+    await expect.poll(()=>editorText(page)).toContain("Keep these unsaved standalone edits.");
     await page.getByRole("button",{name:"Sign out",exact:true}).click();
     await expect(page.getByLabel("Password",{exact:true})).toBeVisible();
     expect((await page.request.get("/api/postgres/documents")).status()).toBe(401);
@@ -828,8 +842,8 @@ test('standalone document access changes revoke a connected collaborator while p
     await other.getByRole('button',{name:'Export current notes recovery',exact:true}).click();
     const stream=await (await download).createReadStream();
     const chunks:Buffer[]=[];for await(const chunk of stream!)chunks.push(Buffer.from(chunk));
-    const {readEditorRecovery}=await import('../website/src/lib/postgres/editor-recovery');
-    const {postgresEditorSchema}=await import('../website/src/lib/postgres/editor-schema');
+    const {readEditorRecovery}=await import('../apps/website/src/lib/postgres/editor-recovery');
+    const {postgresEditorSchema}=await import('../apps/website/src/lib/postgres/editor-schema');
     const {Step}=await import('@tiptap/pm/transform');
     const recovery=readEditorRecovery(Buffer.concat(chunks).toString('utf8'))!;
     expect(recovery).not.toBeNull();
@@ -901,7 +915,7 @@ for(const lostRole of ['viewer',null] as const) test(`standalone access recovery
     await expect(other.getByTestId('editor-status')).toHaveText('Shared notes saved.');
     await expect(remote).toContainText('Owner work. ');
     await expect(remote).toContainText('Pending recovered edits');
-    const {postgresEditorSchema}=await import('../website/src/lib/postgres/editor-schema');
+    const {postgresEditorSchema}=await import('../apps/website/src/lib/postgres/editor-schema');
     const latest=await (await page.request.get(`/api/postgres/documents/${id}/document`)).json();
     const text=postgresEditorSchema.nodeFromJSON(latest.content).textContent;
     expect(text.split('Pending recovered edits')).toHaveLength(2);
@@ -1357,8 +1371,8 @@ test('standalone expired session preserves quota-blocked edits as downloadable r
   const chunks: Buffer[] = [];
   for await (const chunk of stream!) chunks.push(Buffer.from(chunk));
   const raw = Buffer.concat(chunks).toString('utf8');
-  const {readEditorRecovery} = await import('../website/src/lib/postgres/editor-recovery');
-  const {postgresEditorSchema} = await import('../website/src/lib/postgres/editor-schema');
+  const {readEditorRecovery} = await import('../apps/website/src/lib/postgres/editor-recovery');
+  const {postgresEditorSchema} = await import('../apps/website/src/lib/postgres/editor-schema');
   const {Step} = await import('@tiptap/pm/transform');
   const recovery = readEditorRecovery(raw)!;
   expect(recovery).not.toBeNull();
@@ -1509,8 +1523,8 @@ for (const quota of [false,true]) test(`standalone restore preserves unsaved col
     await other.getByRole('button',{name:'Export current notes recovery',exact:true}).click();
     const stream=await (await download).createReadStream();
     const chunks:Buffer[]=[];for await(const chunk of stream!)chunks.push(Buffer.from(chunk));
-    const {readEditorRecovery}=await import('../website/src/lib/postgres/editor-recovery');
-    const {postgresEditorSchema}=await import('../website/src/lib/postgres/editor-schema');
+    const {readEditorRecovery}=await import('../apps/website/src/lib/postgres/editor-recovery');
+    const {postgresEditorSchema}=await import('../apps/website/src/lib/postgres/editor-schema');
     const {Step}=await import('@tiptap/pm/transform');
     const recovery=readEditorRecovery(Buffer.concat(chunks).toString('utf8'))!;
     expect(recovery).not.toBeNull();
