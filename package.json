@@ -18,6 +18,10 @@
     "pdf-parse": "1.1.1"
   },
   "scripts": {
+    "word:manifest": "node scripts/word-addin-manifest.mjs",
+    "word:validate": "pnpm dlx office-addin-manifest@3.0.1 validate apps/word-addin/manifest.xml",
+    "test:word:manifest": "node --test scripts/word-addin-manifest.test.mjs",
+    "e2e:word": "playwright test -c e2e/word-addin.config.ts",
     "build": "turbo run build",
     "typecheck": "turbo run typecheck",
     "lint": "turbo run lint",

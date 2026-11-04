@@ -1,5 +1,7 @@
 "use client";
 
+import {confirmAction} from "@/lib/app-dialogs";
+
 import {useUiText} from "@/i18n/use-ui-text";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
@@ -27,8 +29,8 @@ const pendingEditors = new Set<() => PendingEditorRecovery | null>();
 export function capturePendingEditors() {
   return Array.from(pendingEditors, capture => capture()).filter((value): value is PendingEditorRecovery => value !== null);
 }
-export function canLeavePostgresEditor() {
-  return !document.querySelector('[data-editor-recovery-failed="true"]') || window.confirm("Browser recovery is unavailable. Leave and risk losing unsaved document edits?");
+export async function canLeavePostgresEditor() {
+  return !document.querySelector('[data-editor-recovery-failed="true"]') || await confirmAction("Browser recovery is unavailable. Leave and risk losing unsaved document edits?");
 }
 export type EditorSyncState = {version:number;pending:boolean};
 export type EditorControls={editor:Editor;flush:()=>Promise<number>;refresh:()=>Promise<unknown>;pending:boolean};
@@ -256,8 +258,8 @@ function SharedEditor({ project, userId, snapshot, recoveryKey, onPending, resou
 
   },[editor]);
   const status=hasPending && message==='Shared notes saved.'?'Saving shared notes…':message;
-  return <section data-editor-recovery-failed={!!storageWarning && hasPending}><p role="status" data-testid="editor-status">{changes.error?.message ?? status}</p>
-    <button onClick={exportCurrent}>{ui("Export current notes recovery")}</button>
+  return <section data-editor-recovery-failed={!!storageWarning && hasPending}>
+    <p role="status" data-testid="editor-status" className={renderEditor && !hasPending && !changes.error ? "sr-only" : "mb-3 text-sm text-muted-foreground"}>{changes.error?.message ?? status}</p>
     {denied && !conflict && !rejected && <p role="alert">{ui("Editing stopped after an access error. Your unsaved edits are preserved. ")}<button disabled={resume.isPending} onClick={()=>resume.mutate()}>{ui("Check access and resume editing")}</button></p>}
     {resume.error && <p role="alert">{resume.error.message}</p>}
     {conflict && <p role="alert">{ui("A remote change would discard unsaved edits. Your editor and recovery have been kept unchanged. Export your notes, or ")}<button onClick={preserveAndReload}>{ui("Preserve recovery and reload latest")}</button>{ui(" to continue with the server document.")}</p>}
@@ -268,5 +270,9 @@ function SharedEditor({ project, userId, snapshot, recoveryKey, onPending, resou
       <EditorContent editor={editor} />
       {resource==="documents" && editor && <DocumentDiscussions id={project.id} userId={userId} editor={editor} editable={editable && ready}/>}
     </>}
+    <details open={hasPending || !!storageWarning || !!changes.error || denied || conflict || rejected} className="mt-4 text-xs text-muted-foreground">
+      <summary className="cursor-pointer py-2">{ui("Export current notes recovery")}</summary>
+      <button className="min-h-11 underline underline-offset-4" onClick={exportCurrent}>{ui("Export current notes recovery")}</button>
+    </details>
     </section>;
 }

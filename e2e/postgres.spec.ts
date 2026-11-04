@@ -76,8 +76,8 @@ test('PostgreSQL teams share documents and research, then revoke inherited acces
     })).toBe('Team notes persist.');
     await expect(other.locator('.sv-postgres-editor')).toHaveAttribute('contenteditable','false');
     await page.goto('/postgres/teams');await page.getByRole('button',{name:`${name} (admin)`,exact:true}).click();
-    page.once('dialog',dialog=>dialog.accept());
     await selected.locator('li').filter({hasText:'postgres-e2e-1@example.test'}).getByRole('button',{name:'Remove member',exact:true}).click();
+    await page.getByRole("dialog").getByRole("button", {name: "Confirm", exact: true}).click();
     // Comments and history can report revocation in the same polling cycle.
     await expect(other.getByRole('alert').filter({hasText:'Document not found'}).first()).toBeVisible();
     const documentId=new URL(documentUrl).pathname.split('/').pop();
@@ -153,8 +153,8 @@ test("dashboard PostgreSQL documents authenticate, collaborate, and resume indep
     });
     await editor.fill("Keep these unsaved standalone edits.");
     await expect(page.locator('[data-editor-recovery-failed="true"]')).toBeVisible();
-    page.once("dialog",dialog => dialog.dismiss());
     await page.getByRole("button",{name:"All documents",exact:true}).click();
+    await page.getByRole("dialog").getByRole("button", {name: "Cancel", exact: true}).click();
     await expect.poll(()=>editorText(page)).toContain("Keep these unsaved standalone edits.");
     await page.unroute("**/steps");
     await expect(page.getByTestId("editor-status")).toHaveText("Shared notes saved.");
@@ -298,8 +298,8 @@ test("chapter recovery survives navigation, refresh and a failed save without cr
   await chapter.fill("Keep this quota-blocked edit");
   await expect(page.getByText("Chapter recovery storage is unavailable. Save or copy your chapter before leaving this page.")).toBeVisible();
   page.removeAllListeners("dialog");
-  page.once("dialog", dialog => dialog.dismiss());
   await page.getByRole("button", { name: "All projects", exact: true }).click();
+  await page.getByRole("dialog").getByRole("button", {name: "Cancel", exact: true}).click();
   await expect(chapter).toHaveValue("Keep this quota-blocked edit");
   await page.getByRole("button", { name: "Save chapter 1", exact: true }).click();
   await expect(page.getByRole("button", { name: "Save chapter 1", exact: true })).toBeDisabled();
@@ -380,8 +380,8 @@ test("evidence edits recover from navigation and failed saves, with quota protec
   });
   await field.fill("Quota-blocked analysis");
   await expect(page.getByText("Evidence recovery storage is unavailable. Record or copy your analysis before leaving this page.")).toBeVisible();
-  page.removeAllListeners("dialog"); page.once("dialog", d => d.dismiss());
   await page.getByRole("button", { name: "All projects", exact: true }).click();
+  await page.getByRole("dialog").getByRole("button", {name: "Cancel", exact: true}).click();
   await expect(field).toHaveValue("Quota-blocked analysis");
 });
 
@@ -730,8 +730,8 @@ test("an abandoned recovery copy can be opened without deleting its source", asy
     { key, draft: { ...project.draft, value: { ...project.draft.value, context: "Recovered student edits" } } });
   await page.reload();
   await page.getByText(/Other browser recovery copies/).click();
-  page.once("dialog", dialog => dialog.accept());
   await page.getByRole("button", { name: "Open recovery", exact: true }).click();
+  await page.getByRole("dialog").getByRole("button", {name: "Confirm", exact: true}).click();
   await expect(page.getByLabel("Research context")).toHaveValue("Recovered student edits");
   await expect(page.getByTestId("draft-status")).toHaveText("Draft saved to project.");
   expect(await page.evaluate(key => localStorage.getItem(key), key)).toContain("Recovered student edits");
@@ -827,11 +827,11 @@ test('standalone document access changes revoke a connected collaborator while p
     await other.route('**/steps',route=>route.request().method()==='POST'?route.abort():route.continue());
     await remote.fill('Keep my work after access ends');
     await expect(other.getByRole('button',{name:'Save version',exact:true})).toBeDisabled();
-    page.once('dialog',dialog=>dialog.dismiss());
     await member.getByRole('button',{name:'Remove collaborator',exact:true}).click();
+    await page.getByRole("dialog").getByRole("button", {name: "Cancel", exact: true}).click();
     await expect(member).toBeVisible();
-    page.once('dialog',dialog=>dialog.accept());
     await member.getByRole('button',{name:'Remove collaborator',exact:true}).click();
+    await page.getByRole("dialog").getByRole("button", {name: "Confirm", exact: true}).click();
     await expect(member).toHaveCount(0);
     await expect(other.getByRole('alert').filter({hasText:'Document access ended'})).toBeVisible();
     await expect(remote).toHaveAttribute('contenteditable','false');
@@ -982,8 +982,8 @@ test('standalone discussions preserve retries, replies, mentions and revoked not
     expect((await page.request.post(`/api/postgres/documents/${id}/members`,{headers,data:{userId:viewer.userId,expectedRole:'viewer',role:null}})).ok()).toBe(true);
     expect((await (await viewerPage.request.get('/api/postgres/notifications')).json()).items.filter((n:{document_id:string})=>n.document_id===id)).toEqual([]);
     expect((await viewerPage.request.get(`/api/postgres/documents/${id}/comments`)).status()).toBe(404);
-    page.once('dialog',dialog=>dialog.accept());
     await comments.getByRole('button',{name:'Delete comment',exact:true}).click();
+    await page.getByRole("dialog").getByRole("button", {name: "Confirm", exact: true}).click();
     await expect(comments.getByRole('button',{name:/Comment by Student 0/})).toHaveCount(0);
   }finally{await Promise.all(contexts.map(context=>context.close()));}
 });
@@ -1306,9 +1306,8 @@ test('standalone browser Back cancellation preserves edits and forward history',
   await standalone(page);
   const url = page.url();
   await memoryOnly(page);
-  const dialog = page.waitForEvent('dialog');
   await page.evaluate(() => history.back());
-  await (await dialog).dismiss();
+  await page.getByRole('dialog').getByRole('button', {name: 'Cancel', exact: true}).click();
   await expect(page).toHaveURL(url);
   await expect(page.locator('.sv-postgres-editor')).toHaveText('Memory-only document regression');
   await page.unroute('**/steps');
@@ -1384,11 +1383,11 @@ test('standalone expired session preserves quota-blocked edits as downloadable r
   await page.getByRole('button',{name:'Continue',exact:true}).click();
   await expect(page.getByText('Signed in as Student 0')).toBeVisible();
   await expect(page.getByRole('button',{name:'Download expired session recovery 1',exact:true})).toBeVisible();
-  page.once('dialog',dialog => dialog.dismiss());
   await page.getByRole('button',{name:'Dismiss expired session recovery',exact:true}).click();
+  await page.getByRole("dialog").getByRole("button", {name: "Cancel", exact: true}).click();
   await expect(page.getByRole('button',{name:'Download expired session recovery 1',exact:true})).toBeVisible();
-  page.once('dialog',dialog => dialog.accept());
   await page.getByRole('button',{name:'Dismiss expired session recovery',exact:true}).click();
+  await page.getByRole("dialog").getByRole("button", {name: "Confirm", exact: true}).click();
   await expect(page.getByRole('region',{name:'Expired session recovery'})).toHaveCount(0);
 });
 
@@ -1419,8 +1418,8 @@ test('standalone history restores connected editors and rejects a stale restore'
     await expect.poll(()=>content(remote)).toBe('Later collaborative text');
     await page.getByRole('button',{name:/View version: Approved baseline/}).click();
     await expect(page.getByRole('region',{name:'Selected version'})).toContainText('First approved text');
-    page.once('dialog',dialog=>dialog.accept());
     await page.getByRole('button',{name:'Restore selected version',exact:true}).click();
+    await page.getByRole("dialog").getByRole("button", {name: "Confirm", exact: true}).click();
     await expect.poll(()=>content(editor)).toBe('First approved text');
     await expect.poll(()=>content(remote)).toBe('First approved text');
     await page.getByRole('button',{name:/View version: restore-checkpoint/}).click();
@@ -1429,8 +1428,8 @@ test('standalone history restores connected editors and rejects a stale restore'
     await remote.fill('New collaborator work');
     await expect(other.getByTestId('editor-status')).toHaveText('Shared notes saved.');
     await expect.poll(()=>content(editor)).toBe('New collaborator work');
-    page.once('dialog',dialog=>dialog.accept());
     await page.getByRole('button',{name:'Restore selected version',exact:true}).click();
+    await page.getByRole("dialog").getByRole("button", {name: "Confirm", exact: true}).click();
     await expect(page.getByRole('alert').filter({hasText:'Document changed. Select the version again'})).toBeVisible();
     await expect.poll(()=>content(editor)).toBe('New collaborator work');
     await page.route('**/steps',route=>route.abort());

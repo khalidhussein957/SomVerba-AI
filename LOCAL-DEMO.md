@@ -6,6 +6,8 @@ Run `pnpm bootstrap:dev`, then `pnpm dev:demo`. The first command creates a new 
 
 `pnpm demo:stop` removes only the container whose ID, name, ownership label and local port match the saved record. Use it after an interrupted shell or machine restart. Do not delete the ownership record before cleanup. No remote database, existing Docker volume or `.env.local` file is modified. Demo data is disposable; do not use it for real work.
 
+If Docker Desktop was restarted, `pnpm dev:demo` restarts the owned demo container and updates its temporary local port while preserving its data. If Docker reports an HTTP 500, wait until `docker --context default info` succeeds, then retry. The script verifies container ownership and loopback binding before resuming.
+
 The demo deliberately disables inherited provider credentials and `.env` provider defaults. Login and local editing work; new signups, reset emails, OAuth, paid AI and payment checkout need separately configured providers and are not certified by this demo. It does not pretend to deliver emails, generate live AI responses or accept payments.
 
 Run bootstrap safeguard tests with `node --test scripts/local-dev.test.mjs`.

@@ -1,4 +1,5 @@
 'use client';
+import {confirmAction} from '@/lib/app-dialogs';
 
 import {useUiText} from "@/i18n/use-ui-text";
 import { useState } from 'react';
@@ -30,7 +31,7 @@ export function Research({workspace,userId}:{workspace:Workspace;userId:string})
     {canWrite && <form onSubmit={e=>{e.preventDefault();save.mutate({title,doi:doi||undefined,authors:[],content:'',provider:'manual'});}}><label>{ui("Source title ")}<input required maxLength={1000} value={title} onChange={e=>setTitle(e.target.value)}/></label><label>{ui("DOI (optional) ")}<input maxLength={1000} value={doi} onChange={e=>setDoi(e.target.value)}/></label><button disabled={save.isPending}>{ui("Add reference")}</button></form>}
     {save.isSuccess && <p role="status">{ui("Source saved.")}</p>}
     {[sources.error,citations.error,search.error,save.error,remove.error].filter(Boolean).map((error,i)=><p role="alert" key={i}>{error!.message}</p>)}
-    <h3>{ui("Saved sources")}</h3><ul>{sources.data?.pages.flatMap(page=>page.items).map(source=><li className="my-3 rounded border p-3" key={source.id}><p>{source.metadata.title}</p><p>{source.metadata.doi}</p><SourceMetadata provenance={source.metadata.provenance} openAccess={source.metadata.openAccess}/>{canWrite && <button disabled={remove.isPending} onClick={()=>{if(window.confirm('Delete this saved source?'))remove.mutate(source.id);}}>{ui("Delete source")}</button>}</li>)}</ul>
+    <h3>{ui("Saved sources")}</h3><ul>{sources.data?.pages.flatMap(page=>page.items).map(source=><li className="my-3 rounded border p-3" key={source.id}><p>{source.metadata.title}</p><p>{source.metadata.doi}</p><SourceMetadata provenance={source.metadata.provenance} openAccess={source.metadata.openAccess}/>{canWrite && <button disabled={remove.isPending} onClick={async ()=>{if(await confirmAction('Delete this saved source?'))remove.mutate(source.id);}}>{ui("Delete source")}</button>}</li>)}</ul>
     {sources.hasNextPage && <button disabled={sources.isFetchingNextPage} onClick={()=>void sources.fetchNextPage()}>{ui("More sources")}</button>}
     <label>{ui("Citation style ")}<select value={style} onChange={e=>setStyle(e.target.value)}>{['apa','mla','ieee','chicago'].map(value=><option key={value}>{value}</option>)}</select></label>
     <ol>{citations.data?.pages.flatMap(page=>page.items).map(item=><li key={item.id} className="my-3"><p>{item.inText}</p><p>{item.footnote}</p><p>{item.bibliography}</p></li>)}</ol>

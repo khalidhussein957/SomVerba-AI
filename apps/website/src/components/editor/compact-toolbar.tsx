@@ -2,6 +2,7 @@
 
 
 import {useUiText} from "@/i18n/use-ui-text";
+import type {ReactNode} from "react";
 import { useEditorState, type Editor } from "@tiptap/react";
 import {
   Bold,
@@ -11,14 +12,15 @@ import {
   ListOrdered,
   RemoveFormatting,
   Underline,
+  Undo,
+  Redo,
 } from "lucide-react";
 import { insertLinkPrompt, RBtn } from "./editor-ribbon";
 
 /**
- * Grammarly-style compact formatting bar, pinned to the bottom of the
- * document column, with a word-count pill beside it. The default
+ * Compact formatting bar above the writing surface, with an inline word count. The default
  * editor chrome; everything else (insert, layout, references, export)
- * lives in the full ribbon (the editor's "Ribbon" toggle).
+ * is available from the File and Tools menus.
  */
 
 type Chain = ReturnType<Editor["chain"]>;
@@ -33,16 +35,20 @@ export function CompactToolbar({
   editor,
   canEdit,
   wordCount,
+  actions,
 }: {
   editor: Editor | null;
   canEdit: boolean;
   wordCount: number;
+  actions?: ReactNode;
 }) {
   const ui = useUiText();
 
   const state = useEditorState({
     editor,
     selector: ({ editor: e }) => ({
+      canUndo: e?.can().undo() ?? false,
+      canRedo: e?.can().redo() ?? false,
       bold: e?.isActive("bold") ?? false,
       italic: e?.isActive("italic") ?? false,
       underline: e?.isActive("underline") ?? false,
@@ -58,18 +64,20 @@ export function CompactToolbar({
   const chain = () => editor.chain().focus();
 
   return (
-    // pointer-events-none on the full-width row so the empty space
-    // around the two pills doesn't block clicks on the page below.
-    <div className="pointer-events-none sticky bottom-4 z-10 grid grid-cols-[1fr_auto_1fr] items-end gap-3">
-      <div className="pointer-events-auto justify-self-start rounded-xl border border-border bg-card/95 px-3 py-2 text-xs shadow-sm backdrop-blur">
+    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-card px-3 py-2">
+      <div className="order-2 px-2 text-xs tabular-nums">
         <span className="font-semibold text-foreground">
           {wordCount.toLocaleString()}
         </span>{" "}
         <span className="text-muted-foreground">{ui("words")}</span>
       </div>
 
-      {canEdit && (
-        <div className="pointer-events-auto flex items-center gap-0.5 rounded-xl border border-border bg-card/95 p-1 shadow-sm backdrop-blur">
+      <div className="flex flex-wrap items-center gap-1">
+        {actions}
+        {canEdit && <>
+          <Divider />
+          <RBtn label={ui("Undo")} disabled={!state.canUndo} onClick={() => chain().undo().run()}><Undo className="size-4" /></RBtn>
+          <RBtn label={ui("Redo")} disabled={!state.canRedo} onClick={() => chain().redo().run()}><Redo className="size-4" /></RBtn>
           <select
             aria-label={ui("Text style")}
             value={state.style}
@@ -125,8 +133,8 @@ export function CompactToolbar({
           >
             <RemoveFormatting className="size-4" />
           </RBtn>
-        </div>
-      )}
+        </>}
+      </div>
     </div>
   );
 }

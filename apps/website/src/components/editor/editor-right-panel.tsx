@@ -1,5 +1,7 @@
 "use client";
 
+import {confirmAction} from "@/lib/app-dialogs";
+
 
 import {useUiText} from "@/i18n/use-ui-text";
 import { api } from "@/lib/postgres/editor-api";
@@ -1120,8 +1122,8 @@ const ThreadCard = memo(function ThreadCard({
           <Button
             variant="ghost"
             size="sm"
-            onClick={() => {
-              if (window.confirm("Delete this comment thread?"))
+            onClick={async () => {
+              if (await confirmAction("Delete this comment thread?"))
                 void remove({ threadRowId: t._id, expectedRevision:t.revision });
             }}
           >

@@ -41,7 +41,9 @@ function ExtensionConnect() {
   const ui = useUiText();
 
   const searchParams = useSearchParams();
-  const extensionId = searchParams.get("ext") || null;
+  const isWord = searchParams.get("client") === "word";
+  // Word uses manual code transfer, never Chrome extension messaging.
+  const extensionId = isWord ? null : searchParams.get("ext") || null;
   const extensionAllowed =
     extensionId === null || ALLOWED_EXTENSION_IDS.includes(extensionId);
   const returnTo = searchParams.get("returnTo");
@@ -115,6 +117,7 @@ function ExtensionConnect() {
 
   if (!isAuthenticated) {
     const params=new URLSearchParams();
+    if(isWord)params.set("client","word");
     if(extensionId)params.set("ext",extensionId);
     if(returnTo)params.set("returnTo",returnTo);
     const next=encodeURIComponent(`/extension/connect${params.size?`?${params}`:""}`);
@@ -122,9 +125,9 @@ function ExtensionConnect() {
       <Shell>
         <Puzzle className="mx-auto size-10 text-primary" />
         <h1 className="mt-6 text-2xl font-semibold">
-          {ui("Connect the SomVerba extension")}</h1>
+          {ui(isWord ? "Connect SomVerba to Word" : "Connect the SomVerba extension")}</h1>
         <p className="mt-3 text-sm text-muted-foreground">
-          {ui("Sign in to link the browser extension to your account.")}</p>
+          {ui(isWord ? "Sign in to connect the Word add-in to your account." : "Sign in to link the browser extension to your account.")}</p>
         <Link
           href={`/auth/sign-in?redirect=${next}`}
           className="mt-6 inline-flex h-10 items-center rounded-lg bg-primary px-5 text-sm font-semibold text-primary-foreground hover:opacity-90"
@@ -139,9 +142,9 @@ function ExtensionConnect() {
       <Shell>
         <Puzzle className="mx-auto size-10 text-primary" />
         <h1 className="mt-6 text-2xl font-semibold">
-          {ui("Connect the SomVerba extension")}</h1>
+          {ui(isWord ? "Connect SomVerba to Word" : "Connect the SomVerba extension")}</h1>
         <p className="mt-3 text-sm text-muted-foreground">
-          {ui("This will let the extension use SomVerba on your behalf.")}</p>
+          {ui(isWord ? "Create a one-time code to connect the SomVerba Word add-in. Keep this code private." : "This will let the extension use SomVerba on your behalf.")}</p>
         <Button type="button" className="mt-6" onClick={() => void startHandoff()}>
           {ui("Connect")}</Button>
       </Shell>
@@ -153,7 +156,7 @@ function ExtensionConnect() {
       <Shell>
         <LoaderCircle className="mx-auto size-8 animate-spin text-primary" />
         <p className="mt-4 text-sm text-muted-foreground">
-          {ui("Creating a secure link to the extension…")}</p>
+          {ui(isWord ? "Creating a secure link to Word…" : "Creating a secure link to the extension…")}</p>
       </Shell>
     );
   }
@@ -174,7 +177,7 @@ function ExtensionConnect() {
       <CheckCircle2 className="mx-auto size-10 text-primary" />
       <h1 className="mt-4 text-xl font-semibold">{ui("One more step")}</h1>
       <p className="mt-3 text-sm text-muted-foreground">
-        {ui("Copy this code, open the SomVerba extension, and paste it in the “Paste connection code” field.")}</p>
+        {ui(isWord ? "Copy this code, return to the SomVerba panel in Word, and paste it into the connection code field. The code can be used once and expires in five minutes." : "Copy this code, open the SomVerba extension, and paste it in the “Paste connection code” field.")}</p>
       <div className="mt-6 flex items-center gap-2 rounded-lg border border-border bg-card p-2">
         <code className="flex-1 truncate rounded bg-muted px-3 py-2 font-mono text-xs">
           {state.token}
@@ -182,9 +185,14 @@ function ExtensionConnect() {
         <Button
           type="button"
           size="sm"
-          onClick={() => {
-            void navigator.clipboard?.writeText(state.token);
-            toast.success("Code copied to clipboard.");
+          onClick={async () => {
+            try {
+              if (!navigator.clipboard) throw new Error("Clipboard unavailable");
+              await navigator.clipboard.writeText(state.token);
+              toast.success("Code copied to clipboard.");
+            } catch {
+              toast.error("Could not copy the code. Select and copy it manually.");
+            }
           }}
         >
           <Copy className="size-3.5" />{ui(" Copy")}</Button>

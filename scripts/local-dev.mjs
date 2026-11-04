@@ -16,9 +16,13 @@ export function validateState(state){
 export function localDockerEndpoint(host){
   return /^unix:\/\/\//.test(host) || /^npipe:\/\/\/\/\.\/pipe\/[\w.-]+$/.test(host);
 }
-function run(command,args,options={}){
+export function run(command,args,options={}){
   const result=spawnSync(command,args,{cwd:root,encoding:'utf8',windowsHide:true,...options});
-  if(result.error || result.status!==0)throw Error(`${command} failed. Check that Docker and workspace dependencies are available.`);
+  if(result.error || result.status!==0){
+    const reason=result.error?.code??`exit ${result.status ?? result.signal}`;
+    const details=command==='docker'?result.stderr?.trim():'';
+    throw Error(`${command} failed (${reason}).${details?`\n${details}`:''}${command==='docker'?'\nStart Docker Desktop and wait for its engine, then check: docker --context default info':''}`);
+  }
   return result.stdout?.trim()??'';
 }
 function docker(args,options){return run('docker',['--context','default',...args],options);}
@@ -27,12 +31,35 @@ function checkDocker(){
   if(!localDockerEndpoint(context[0]?.Endpoints?.docker?.Host??''))throw Error('Demo requires the default Docker context to use a local Unix socket or Windows named pipe.');
   docker(['info','--format','{{.ServerVersion}}']);
 }
-function owned(state){
+export function validateContainer(state,container){
   validateState(state);
-  const container=JSON.parse(docker(['inspect',state.id]))[0];
   if(container.Id!==state.id || container.Name!==`/${state.name}` || container.Config.Labels?.[label]!==state.owner)throw Error('Container ownership mismatch; refusing to modify it.');
-  const binding=container.NetworkSettings.Ports?.['5432/tcp'];
-  if(binding?.length!==1 || binding[0].HostIp!=='127.0.0.1' || binding[0].HostPort!==new URL(state.databaseUrl).port)throw Error('Container port does not match the local demo database.');
+  const running=container.State?.Running===true;
+  const binding=running?container.NetworkSettings.Ports?.['5432/tcp']:container.HostConfig.PortBindings?.['5432/tcp'];
+  if(binding?.length!==1 || binding[0].HostIp!=='127.0.0.1' || (binding[0].HostPort!==new URL(state.databaseUrl).port && (running || binding[0].HostPort!=='')))throw Error('Container port does not match the local demo database.');
+  return container;
+}
+function owned(state){return validateContainer(state,JSON.parse(docker(['inspect',state.id]))[0]);}
+async function waitForDatabase(id){
+  for(let attempt=0;attempt<60;attempt++){
+    const ready=spawnSync('docker',['--context','default','exec',id,'pg_isready','-U','postgres','-d','somverba_demo'],{windowsHide:true,stdio:'ignore'});
+    if(ready.status===0)return;
+    await new Promise(resolve=>setTimeout(resolve,500));
+  }
+  throw Error('Local PostgreSQL did not become ready.');
+}
+export async function resume(state,command=docker,save=value=>writeFileSync(statePath,JSON.stringify(value,null,2)+'\n',{mode:0o600}),wait=waitForDatabase){
+  const container=validateContainer(state,JSON.parse(command(['inspect',state.id]))[0]);
+  if(!container.State.Running){
+    command(['start',state.id]);
+    const port=command(['port',state.id,'5432/tcp']).match(/^127\.0\.0\.1:(\d+)$/)?.[1];
+    if(!port)throw Error('Docker did not provide an isolated loopback port.');
+    const url=new URL(state.databaseUrl);url.port=port;
+    const updated={...state,databaseUrl:url.href};
+    validateContainer(updated,JSON.parse(command(['inspect',state.id]))[0]);
+    save(updated);Object.assign(state,updated);
+  }
+  await wait(state.id);
 }
 export function isolatedEnvironment(parent,envFiles,state){
   const env={};
@@ -67,12 +94,7 @@ async function bootstrap(){
     const state={id,name,owner,databaseUrl:`postgresql://postgres:${password}@127.0.0.1:${port}/somverba_demo`,authSecret:randomBytes(32).toString('hex'),password:randomBytes(24).toString('hex')};
     validateState(state);owned(state);
     writeFileSync(statePath,JSON.stringify(state,null,2)+'\n',{flag:'wx',mode:0o600});recordWritten=true;
-    for(let attempt=0;attempt<60;attempt++){
-      const ready=spawnSync('docker',['--context','default','exec',id,'pg_isready','-U','postgres','-d','somverba_demo'],{windowsHide:true,stdio:'ignore'});
-      if(ready.status===0)break;
-      if(attempt===59)throw Error('Local PostgreSQL did not become ready.');
-      await new Promise(resolve=>setTimeout(resolve,500));
-    }
+    await waitForDatabase(id);
     run(process.execPath,[resolve(root,'node_modules/tsx/dist/cli.mjs'),'apps/website/scripts/seed-local-demo.ts'],{env:environment(state)});
     console.log('Local demo prepared. Login: demo@example.test. Password is stored in the ignored .env.demo.json file; it is never printed. Run pnpm dev:demo.');
     return state;
@@ -90,7 +112,7 @@ async function main(){
   const state=existsSync(statePath)?validateState(JSON.parse(readFileSync(statePath,'utf8'))):mode==='demo'?await bootstrap():null;
   if(!state)throw Error('No owned demo exists.');
   if(mode==='stop'){stop(state);return;}
-  checkDocker();owned(state);
+  checkDocker();await resume(state);
   console.log('Disposable demo: http://localhost:3310 — database is removed when this process exits. AI, email and payment providers are not configured.');
   const next=resolve(root,'apps/website/node_modules/next/dist/bin/next');
   const child=spawn(process.execPath,[next,'dev','--hostname','127.0.0.1','--port','3310'],{cwd:resolve(root,'apps/website'),env:environment(state),stdio:'inherit',windowsHide:true});

@@ -1,4 +1,5 @@
 "use client";
+import {confirmAction} from "@/lib/app-dialogs";
 
 
 import {useUiText} from "@/i18n/use-ui-text";
@@ -275,7 +276,7 @@ function OrganizationDetail({ organization }: { organization: Organization }) {
     invitationId: Id<"organizationInvitations">,
     email: string,
   ) => {
-    if (!window.confirm(`Revoke pending invitation to ${email}?`)) return;
+    if (!(await confirmAction(`Revoke pending invitation to ${email}?`))) return;
     try {
       await revokeInvitation({ invitationId });
       toast.success("Invitation revoked.");
@@ -298,9 +299,7 @@ function OrganizationDetail({ organization }: { organization: Organization }) {
     const isDemotion = ORG_ROLE_ORDER.indexOf(newRole) < ORG_ROLE_ORDER.indexOf(currentRole);
     if (
       isDemotion &&
-      !window.confirm(
-        `Demote ${displayLabel} to ${ROLE_LABEL[newRole]}?`,
-      )
+      !(await confirmAction(`Demote ${displayLabel} to ${ROLE_LABEL[newRole]}?`))
     ) {
       return;
     }
@@ -320,7 +319,7 @@ function OrganizationDetail({ organization }: { organization: Organization }) {
     memberUserId: Id<"users">,
     displayLabel: string,
   ) => {
-    if (!window.confirm(`Remove ${displayLabel} from the organization?`))
+    if (!(await confirmAction(`Remove ${displayLabel} from the organization?`)))
       return;
     try {
       await removeMember({
@@ -660,9 +659,7 @@ function AssignmentsSection({
     displayTitle: string,
   ) => {
     if (
-      !window.confirm(
-        `Delete “${displayTitle}”? Student workspaces will be preserved.`,
-      )
+      !(await confirmAction(`Delete “${displayTitle}”? Student workspaces will be preserved.`))
     )
       return;
     try {
@@ -825,9 +822,7 @@ function AssignmentRow({
     displayLabel: string,
   ) => {
     if (
-      !window.confirm(
-        `Remove ${displayLabel} from the assignment? Their workspace will be preserved.`,
-      )
+      !(await confirmAction(`Remove ${displayLabel} from the assignment? Their workspace will be preserved.`))
     )
       return;
     try {

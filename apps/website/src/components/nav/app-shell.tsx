@@ -2,7 +2,6 @@
 
 import {usePathname} from "@/i18n/navigation";
 import { useUiText } from "@/i18n/use-ui-text";
-import { LanguageSwitcher } from "@/i18n/language-switcher";
 import { api } from "@/lib/postgres/workspace-api";
 import { useOperationMutation as useMutation } from "@/lib/postgres/operations";
 import { useEffect, type ReactNode } from "react";
@@ -64,10 +63,9 @@ export function AppShell({ children, section }: Props) {
       <SidebarInset className={isChat ? "h-dvh min-h-0 overflow-hidden" : undefined}>
         {!focusMode && (
           <header className="sticky top-0 z-30 flex h-14 shrink-0 items-center gap-2 border-b border-border bg-background/85 px-4 backdrop-blur-xl">
-            <SidebarTrigger />
-            <LanguageSwitcher />
+            <SidebarTrigger className="size-11 shrink-0" />
             <Separator orientation="vertical" className="mx-1 h-6" />
-            <span className="text-xs font-semibold uppercase tracking-[0.14em] text-muted-foreground">
+            <span className="min-w-0 truncate text-xs font-semibold uppercase tracking-[0.14em] text-muted-foreground">
               {section === "admin" ? ui("Admin") : ui("Workspace")}
             </span>
             {section === "user" && (

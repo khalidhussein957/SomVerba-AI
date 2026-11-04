@@ -1,4 +1,5 @@
 "use client";
+import {confirmAction} from "@/lib/app-dialogs";
 
 import {personalizedPrompts, type Personalization} from "@somverba/shared/personalization";
 import {useUiText} from "@/i18n/use-ui-text";
@@ -105,9 +106,11 @@ function AssistantWorkspace({userId}: {userId: string}) {
     } finally {locks.current.delete(key); if (id) locks.current.delete(id);}
   };
   const remove = async (id: string) => {
-    if (creating || streaming.isStreaming(id) || deleteLocks.current.has(id) || !window.confirm(ui("Delete this conversation?"))) return;
+    if (creating || streaming.isStreaming(id) || deleteLocks.current.has(id)) return;
     deleteLocks.current.add(id); setDeleting(old => [...old, id]);
-    try {await del({conversationId: id}); updateDrafts(old => {const next = {...old}; delete next[id]; return next;}); if (new URL(window.location.href).searchParams.get("conversation") === id) select(null, true);}
+    try {
+      if (!await confirmAction(ui("Delete this conversation?")) || streaming.isStreaming(id)) return;
+      await del({conversationId: id}); updateDrafts(old => {const next = {...old}; delete next[id]; return next;}); if (new URL(window.location.href).searchParams.get("conversation") === id) select(null, true);}
     catch (error) {toast.error(errorMessage(error, ui("Could not delete conversation.")));}
     finally {deleteLocks.current.delete(id); setDeleting(old => old.filter(item => item !== id));}
   };

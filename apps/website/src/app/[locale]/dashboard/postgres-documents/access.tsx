@@ -1,4 +1,5 @@
 "use client";
+import {confirmAction} from "@/lib/app-dialogs";
 
 import {useUiText} from "@/i18n/use-ui-text";
 import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -33,8 +34,8 @@ export function DocumentAccess({id,userId}:{id:string;userId:string}) {
             onChange={event=>update(member,event.target.value as "editor"|"viewer")}>
             <option value="editor">{ui("Editor")}</option><option value="viewer">{ui("Viewer")}</option>
           </select></label>
-          <button disabled={change.isPending} onClick={()=>{
-            if(window.confirm(`Remove ${member.email} from this document?`))update(member,null);
+          <button disabled={change.isPending} onClick={async ()=>{
+            if((await confirmAction(`Remove ${member.email} from this document?`)))update(member,null);
           }}>{ui("Remove collaborator")}</button>
         </>}
       </section>)}

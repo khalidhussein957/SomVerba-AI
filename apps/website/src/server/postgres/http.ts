@@ -37,6 +37,6 @@ export async function response(work: () => Promise<unknown>) {
     const status = error instanceof ApiError ? error.status : error instanceof ZodError ? 400 : 500;
     const message = error instanceof ApiError ? error.message : status === 400 ? "Invalid request" : "Request failed";
     if (status === 500) console.error("PostgreSQL request failed", error instanceof Error ? error.name : "Unknown error");
-    return Response.json({ error: message }, { status, headers: { "Cache-Control": "no-store" } });
+    return Response.json({ error: message, ...(error instanceof ApiError && error.code ? {code: error.code} : {}) }, { status, headers: { "Cache-Control": "no-store" } });
   }
 }

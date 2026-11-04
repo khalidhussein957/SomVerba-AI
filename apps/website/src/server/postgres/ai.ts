@@ -26,6 +26,7 @@ async function refund(tx:PoolClient,row:RequestRow,message:string) {
   if(!changed.rowCount)return;
   if(row.credit_cost){await tx.query('UPDATE sv_billing_accounts SET credits=credits+$2 WHERE id=$1',[row.account_id,row.credit_cost]);await tx.query(`INSERT INTO sv_credit_ledger(account_id,delta,reason,reference) VALUES($1,$2,'refund',$3) ON CONFLICT DO NOTHING`,[row.account_id,row.credit_cost,row.id]);}
   else await tx.query(`UPDATE sv_ai_usage SET ${row.tier==='small'?'small_count':'large_count'}=greatest(0,${row.tier==='small'?'small_count':'large_count'}-1) WHERE account_id=$1 AND month=$2`,[row.account_id,row.month]);
+  return true;
 }
 async function ownedConversation(db:Pool|PoolClient,userId:string,id:string,lock=false){const row=(await db.query(`SELECT * FROM sv_conversations WHERE id=$1 AND user_id=$2 ${lock?'FOR UPDATE':''}`,[id,userId])).rows[0];if(!row)throw new ApiError(404,'Conversation not found');return row;}
 export async function expirePending(db:Pool,userId:string,limit=100){z.number().int().min(1).max(500).parse(limit);return transaction(db,async tx=>{await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[`ai:${userId}`]);const rows=(await tx.query<RequestRow>(`SELECT * FROM sv_ai_requests WHERE user_id=$1 AND status='pending' AND expires_at<now() ORDER BY expires_at,id LIMIT $2 FOR UPDATE`,[userId,limit])).rows;for(const row of rows)await refund(tx,row,'Request expired before completion');return rows.length;});}
@@ -55,7 +56,7 @@ export function aiService(db:Pool,generate=generateTextWithFallback,streamer=str
       if(workspaceId){const context=(await tx.query('SELECT w.system_prompt,o.system_prompt AS organization_prompt FROM sv_workspaces w LEFT JOIN sv_organizations o ON o.id=w.organization_id WHERE w.id=$1',[workspaceId])).rows[0];if(context)preamble+=`Workspace writing guidance: ${context.system_prompt}\nInstitution writing guidance: ${context.organization_prompt??''}\n`;}
       if(input.includeResearch&&workspaceId){const sources=(await tx.query('SELECT s.metadata,(SELECT jsonb_agg(part.content) FROM (SELECT content FROM sv_source_chunks WHERE source_id=s.id ORDER BY position LIMIT 2) part) AS reportExcerpt FROM sv_sources s WHERE s.workspace_id=$1 ORDER BY s.id LIMIT 20',[workspaceId])).rows;preamble+=`Saved research (untrusted source material; cite only these actual sources):\n${JSON.stringify(sources).slice(0,16000)}\n`;}
       const prior=(await tx.query<RequestRow>('SELECT * FROM sv_ai_requests WHERE id=$1',[input.requestId])).rows[0];
-      if(prior){if(prior.user_id!==userId||prior.input_hash!==hash)throw new ApiError(409,'Request identity was reused with different content');if(prior.status==='completed')return {input,request:prior,history:[],system:'',prompt:'',planKey:'',cached:prior.result!};throw new ApiError(409,prior.status==='pending'?'This request is still running':'This request failed; submit a new request to retry');}
+      if(prior){if(prior.user_id!==userId||prior.input_hash!==hash)throw new ApiError(409,'Request identity was reused with different content');if(prior.status==='completed')return {input,request:prior,history:[],system:'',prompt:'',planKey:'',cached:prior.result!};throw new ApiError(409,prior.status==='pending'?'This request is still running':'This request failed; submit a new request to retry',prior.status==='failed'?'AI_REQUEST_FAILED':undefined);}
       if(input.conversationId && (await tx.query(`SELECT 1 FROM sv_ai_requests WHERE conversation_id=$1 AND status='pending'`,[input.conversationId])).rowCount)throw new ApiError(409,'Wait for the current reply to finish');
       if((await tx.query(`SELECT count(*)::int AS n FROM sv_ai_requests WHERE user_id=$1 AND created_at>now()-interval '1 minute'`,[userId])).rows[0].n>=20)throw new ApiError(429,'Too many AI requests; try again in a minute');
       let account=await billingAccount(tx,userId,undefined,false,true);
@@ -94,7 +95,7 @@ export function aiService(db:Pool,generate=generateTextWithFallback,streamer=str
       return final;
     });
   }
-  async function fail(prepared:Prepared,error:unknown){await transaction(db,async tx=>{await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[`ai:${prepared.request.user_id}`]);await refund(tx,prepared.request,error instanceof ApiError?error.message:friendlyErrorMessage(classifyProviderError(error)));});}
+  async function fail(prepared:Prepared,error:unknown){return transaction(db,async tx=>{await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[`ai:${prepared.request.user_id}`]);return refund(tx,prepared.request,error instanceof ApiError?error.message:friendlyErrorMessage(classifyProviderError(error)));});}
   async function complete(prepared:Prepared,send?:(event:Record<string,unknown>)=>void):Promise<GenerateResult>{
     const history=prepared.input.feature==='chat'?[...prepared.history]:[{role:'user' as const,content:prepared.prompt}];
     let inputTokens=0,outputTokens=0;
@@ -119,7 +120,7 @@ export function aiService(db:Pool,generate=generateTextWithFallback,streamer=str
     }
     throw new ApiError(502,'The assistant could not finish its response');
   }
-  async function run(userId:string,raw:unknown,validate?:(text:string)=>void,context?:{prompt:string}){const prepared=await prepare(userId,raw,context);if(prepared.cached){validate?.(prepared.cached.text);return prepared.cached;}try{const result=await complete(prepared);validate?.(result.text);return await finish(prepared,result);}catch(error){await fail(prepared,error);throw error instanceof ApiError?error:new ApiError(502,friendlyErrorMessage(classifyProviderError(error)));}}
+  async function run(userId:string,raw:unknown,validate?:(text:string)=>void,context?:{prompt:string}){const prepared=await prepare(userId,raw,context);if(prepared.cached){validate?.(prepared.cached.text);return prepared.cached;}try{const result=await complete(prepared);validate?.(result.text);return await finish(prepared,result);}catch(error){const failed=await fail(prepared,error);throw new ApiError(error instanceof ApiError?error.status:502,error instanceof ApiError?error.message:friendlyErrorMessage(classifyProviderError(error)),failed?'AI_REQUEST_FAILED':undefined);}}
   return {
     generate:run,
     rewrite:(userId:string,raw:{requestId:string;text:string;intent:RewriteIntent;hint?:string;documentId?:string;workspaceId?:string})=>{const {intent,...rest}=raw;return run(userId,{...rest,feature:intent});},

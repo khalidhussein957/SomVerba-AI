@@ -125,6 +125,10 @@ export function WorkspaceSwitcher() {
               )}
             </DropdownMenuGroup>
             <DropdownMenuSeparator />
+            {current && <>
+              <DropdownMenuItem asChild><Link href={`/dashboard/workspace/billing?workspaceId=${encodeURIComponent(current._id)}`}>{ui("Plans & billing")}</Link></DropdownMenuItem>
+              <DropdownMenuItem asChild><Link href={`/dashboard/workspace/usage?workspaceId=${encodeURIComponent(current._id)}`}>{ui("Usage")}</Link></DropdownMenuItem>
+            </>}
             <DropdownMenuItem asChild className="gap-2 p-2">
               <Link href="/dashboard/workspace/settings">
                 <Settings className="size-4 text-muted-foreground" />

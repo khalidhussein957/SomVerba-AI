@@ -6,6 +6,7 @@
  */
 
 export type ProviderFailureKind =
+  | "configuration"
   | "credit"
   | "auth"
   | "rate"
@@ -15,6 +16,7 @@ export type ProviderFailureKind =
   | "unknown";
 
 export function classifyProviderError(err: unknown): ProviderFailureKind {
+  if (err instanceof MissingProviderKeyError) return "configuration";
   const status =
     (typeof err === "object" && err && "status" in err
       ? Number((err as { status?: unknown }).status)
@@ -47,6 +49,8 @@ export function classifyProviderError(err: unknown): ProviderFailureKind {
 
 export function friendlyErrorMessage(kind: ProviderFailureKind): string {
   switch (kind) {
+    case "configuration":
+      return "AI writing is not configured yet. Ask your administrator to add an AI provider key, then try again.";
     case "credit":
       return "AI credits are exhausted on this deployment. An admin needs to top up the provider account.";
     case "auth":
@@ -63,3 +67,5 @@ export function friendlyErrorMessage(kind: ProviderFailureKind): string {
       return "AI action failed. Please try again.";
   }
 }
+
+export class MissingProviderKeyError extends Error {}

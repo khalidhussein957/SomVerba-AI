@@ -1,4 +1,5 @@
 "use client";
+import {confirmAction} from "@/lib/app-dialogs";
 
 import {useUiText} from "@/i18n/use-ui-text";
 import { useState } from "react";
@@ -44,8 +45,8 @@ export function DocumentHistory({doc,userId,sync}:{doc:PostgresDocument;userId:s
     {preview.data && selected && <section aria-label={ui("Selected version")}>
       <h4>{preview.data.title}</h4>
       <pre className="whitespace-pre-wrap">{postgresEditorSchema.nodeFromJSON(preview.data.content).textBetween(0,postgresEditorSchema.nodeFromJSON(preview.data.content).content.size,"\n")}</pre>
-      {doc.role!=="viewer" && <button disabled={disabled || selected.expectedVersion<0} onClick={()=>{
-        if(window.confirm("Restore this saved title and content? A checkpoint of the current document will be kept."))restore.mutate(selected);
+      {doc.role!=="viewer" && <button disabled={disabled || selected.expectedVersion<0} onClick={async ()=>{
+        if((await confirmAction("Restore this saved title and content? A checkpoint of the current document will be kept.")))restore.mutate(selected);
       }}>{ui("Restore selected version")}</button>}
     </section>}
     {(list.error || preview.error || save.error || restore.error) && <p role="alert">{(list.error || preview.error || save.error || restore.error)?.message}</p>}

@@ -1,6 +1,7 @@
 "use client";
 
 import { useUiText } from "@/i18n/use-ui-text";
+import { LanguageSwitcher } from "@/i18n/language-switcher";
 import { request } from "@/lib/postgres/client";
 import {
   useAppAuth,
@@ -11,6 +12,7 @@ import { useMutation } from "@tanstack/react-query";
 import {
   ChevronsUpDown,
   CreditCard,
+  Gauge,
   Loader2,
   LogOut,
   Settings,
@@ -68,7 +70,7 @@ import {
  *     for admins). SidebarGroupLabel hides when the sidebar is
  *     collapsed to icons so the strip stays compact.
  *   - Footer — user menu (avatar + name/email + chevron) → dropdown
- *     with Settings, Subscription, admin toggle, and Sign out.
+ *     with Settings, Plans & billing, Usage, admin toggle, and Sign out.
  */
 type Props = {
   section: "user" | "admin";
@@ -236,6 +238,7 @@ function UserMenu({
           <DropdownMenuTrigger asChild>
             <SidebarMenuButton
               size="lg"
+              aria-label={ui("Account menu")}
               className="data-[state=open]:bg-sidebar-accent data-[state=open]:text-sidebar-accent-foreground"
               disabled={signingOut}
             >
@@ -257,7 +260,7 @@ function UserMenu({
             </SidebarMenuButton>
           </DropdownMenuTrigger>
           <DropdownMenuContent
-            className="w-(--radix-dropdown-menu-trigger-width) min-w-60 rounded-lg"
+            className="w-(--radix-dropdown-menu-trigger-width) min-w-60 max-w-[calc(100vw-1rem)] rounded-lg [&_[role=menuitem]]:min-h-11"
             align="end"
             side={isMobile ? "bottom" : "right"}
             sideOffset={4}
@@ -268,7 +271,7 @@ function UserMenu({
                   {user?.image && <AvatarImage src={user.image} alt={name} />}
                   <AvatarFallback>{initial}</AvatarFallback>
                 </Avatar>
-                <div className="grid flex-1 text-left leading-tight">
+                <div className="grid min-w-0 flex-1 text-left leading-tight">
                   <span className="truncate font-medium">{name}</span>
                   {email && (
                     <span className="truncate text-xs text-muted-foreground">
@@ -289,8 +292,11 @@ function UserMenu({
               <DropdownMenuItem asChild>
                 <Link href="/dashboard/subscription">
                   <CreditCard />
-                  <span>{ui("Subscription")}</span>
+                  <span>{ui("Plans & billing")}</span>
                 </Link>
+              </DropdownMenuItem>
+              <DropdownMenuItem asChild>
+                <Link href="/dashboard/usage"><Gauge /><span>{ui("Usage")}</span></Link>
               </DropdownMenuItem>
               <DropdownMenuItem asChild>
                 <Link href="/dashboard/settings">
@@ -307,6 +313,8 @@ function UserMenu({
                 </DropdownMenuItem>
               )}
             </DropdownMenuGroup>
+            <DropdownMenuSeparator />
+            <LanguageSwitcher menu />
             <DropdownMenuSeparator />
             <DropdownMenuItem
               variant="destructive"

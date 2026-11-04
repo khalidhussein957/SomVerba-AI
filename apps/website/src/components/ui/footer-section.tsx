@@ -9,6 +9,7 @@ import {usePathname} from "@/i18n/navigation";
 
 import type { ComponentProps, ReactNode } from "react";
 import { scrollToTop } from "@/lib/scroll";
+import {usePostgresSession} from "@/lib/postgres/session";
 
 interface FooterLink {
   title: string;
@@ -62,6 +63,7 @@ const footerLinks: FooterSection[] = [
 
 export function Footer() {
   const ui = useUiText();
+  const signedIn = !!usePostgresSession().data?.user;
 
   const pathname = usePathname();
   const onBrandClick = (event: React.MouseEvent<HTMLAnchorElement>) => {
@@ -109,14 +111,16 @@ export function Footer() {
                   {ui(section.label)}
                 </h3>
                 <ul className="mt-4 space-y-2 text-sm text-muted-foreground">
-                  {section.links.map((link) => (
+                  {section.links.filter(link => !signedIn || link.href !== "/auth/sign-up").map((link): FooterLink =>
+                    signedIn && link.href === "/auth/sign-in" ? {title: "Dashboard", href: "/dashboard"} : link
+                  ).map((link) => (
                     <li key={ui(link.title)}>
                       <Link
                         href={link.href}
                         className="inline-flex items-center transition-all duration-300 hover:text-foreground"
                       >
                         {link.icon && <link.icon className="me-1.5 size-4" />}
-                        {link.title}
+                        {ui(link.title)}
                       </Link>
                     </li>
                   ))}

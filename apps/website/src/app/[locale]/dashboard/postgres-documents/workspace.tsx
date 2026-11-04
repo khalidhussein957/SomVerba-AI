@@ -1,4 +1,5 @@
 "use client";
+import {cancelAppDialog,confirmAction} from "@/lib/app-dialogs";
 
 import {useLocale} from 'next-intl';
 import {localePath,type Locale} from '@/i18n/paths';
@@ -59,13 +60,13 @@ function Session(options: Options) {
       {recovery.map((copy,index) => <p key={index}>
         <button onClick={() => exportRecovery(copy)}>{ui("Download expired session recovery ")}{index + 1}</button>
       </p>)}
-      <button onClick={() => {if (window.confirm("Remove these recovery copies from memory? Download them first to keep your edits.")) setRecovery([]);}}>{ui("Dismiss expired session recovery")}</button>
+      <button onClick={async () => {if ((await confirmAction("Remove these recovery copies from memory? Download them first to keep your edits."))) setRecovery([]);}}>{ui("Dismiss expired session recovery")}</button>
     </section>}
     {session.isPending ? <p role="status">{ui("Loading session…")}</p> : session.error && !session.data ? null :
       !session.data?.user.emailVerified ? <AuthPanel {...options} callbackURL={home} /> : <>
         <p>{ui("Signed in as ")}{session.data.user.name}</p>
         <DocumentInbox userId={session.data.user.id}/>
-        <button disabled={signOut.isPending} onClick={() => { if (canLeavePostgresEditor()) signOut.mutate(); }}>{ui("Sign out")}</button>
+        <button disabled={signOut.isPending} onClick={async () => { if (await canLeavePostgresEditor()) signOut.mutate(); }}>{ui("Sign out")}</button>
         {signOut.error && <p role="alert">{signOut.error.message}</p>}
         <Documents key={session.data.user.id} userId={session.data.user.id} />
       </>}
@@ -77,25 +78,32 @@ function Documents({ userId }: { userId: string }) {
   const params = useSearchParams();
   const [selected,setSelected] = useState(params.get("document") ?? "");
   const historyIndex = useRef(0);
+  const navigationRequest = useRef(0);
   useEffect(() => {
     historyIndex.current = window.history.state?.documentIndex ?? 0;
     window.history.replaceState({...window.history.state,documentIndex:historyIndex.current},"");
     let restoring = false;
-    const pop = (event: PopStateEvent) => {
+    const pop = async (event: PopStateEvent) => {
       if (restoring) { restoring = false; event.stopImmediatePropagation(); return; }
       const next = event.state?.documentIndex;
       if (typeof next !== "number") return;
-      if (!canLeavePostgresEditor()) {
-        event.stopImmediatePropagation();
+      // Stop the router synchronously: a custom dialog resolves after dispatch.
+      event.stopImmediatePropagation();
+      const request = ++navigationRequest.current;
+      const target = new URL(window.location.href).searchParams.get("document") ?? "";
+      const allowed = await canLeavePostgresEditor();
+      if (request !== navigationRequest.current) return;
+      if (!allowed) {
         restoring = true;
         window.history.go(historyIndex.current - next);
         return;
       }
+      cancelAppDialog();
       historyIndex.current = next;
-      setSelected(new URL(window.location.href).searchParams.get("document") ?? "");
+      setSelected(target);
     };
     window.addEventListener("popstate",pop,true);
-    return () => window.removeEventListener("popstate",pop,true);
+    return () => {navigationRequest.current++;window.removeEventListener("popstate",pop,true);};
   },[]);
   const [title,setTitle] = useState("");
   const cache = useQueryClient();
@@ -103,13 +111,15 @@ function Documents({ userId }: { userId: string }) {
   const list = useInfiniteQuery({ queryKey:key, initialPageParam:null as string | null,
     queryFn: ({ signal,pageParam }) => request<DocumentPage>(`documents${pageParam ? `?cursor=${encodeURIComponent(pageParam)}` : ""}`,undefined,signal),
     getNextPageParam: page => page.nextCursor, refetchInterval:1500 });
-  function open(id: string) {
-    if (!canLeavePostgresEditor()) return;
+  async function open(id: string) {
+    const request = ++navigationRequest.current;
+    if (!await canLeavePostgresEditor() || request !== navigationRequest.current) return;
+    cancelAppDialog();
     window.history.pushState({documentIndex:++historyIndex.current},"",id ? `${home}?document=${encodeURIComponent(id)}` : home);
     setSelected(id);
   }
-  const create = useMutation({ mutationFn: () => request<PostgresDocument>("documents",{title}), onSuccess: doc => {
-    void cache.invalidateQueries({ queryKey:key }); open(doc.id);
+  const create = useMutation({ mutationFn: () => request<PostgresDocument>("documents",{title}), onSuccess: async doc => {
+    void cache.invalidateQueries({ queryKey:key }); await open(doc.id);
   } });
   if (selected) return <><button onClick={() => open("")}>{ui("All documents")}</button><Document key={selected} id={selected} userId={userId} /></>;
   return <section className="space-y-3"><form onSubmit={e => { e.preventDefault(); create.mutate(); }}>

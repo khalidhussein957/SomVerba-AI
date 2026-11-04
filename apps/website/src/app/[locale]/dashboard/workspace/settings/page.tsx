@@ -1,4 +1,5 @@
 "use client";
+import {confirmAction} from "@/lib/app-dialogs";
 
 
 import {Link} from "@/i18n/navigation";
@@ -227,7 +228,7 @@ function WorkspaceAdmin({
     invitationId: Id<"workspaceInvitations">,
     email: string,
   ) => {
-    if (!window.confirm(`Revoke pending invitation to ${email}?`)) return;
+    if (!(await confirmAction(`Revoke pending invitation to ${email}?`))) return;
     try {
       await revokeInvitation({ invitationId });
       toast.success("Invitation revoked.");
@@ -238,9 +239,7 @@ function WorkspaceAdmin({
 
   const onDelete = async () => {
     if (
-      !window.confirm(
-        `Delete “${workspace.name}”? Every document and version in this workspace will be permanently removed. This cannot be undone.`,
-      )
+      !(await confirmAction(`Delete “${workspace.name}”? Every document and version in this workspace will be permanently removed. This cannot be undone.`))
     )
       return;
     try {
@@ -304,7 +303,7 @@ function WorkspaceAdmin({
             </div>
             {billing && (
               <Link
-                href="/dashboard/workspace/billing"
+                href={`/dashboard/workspace/billing?workspaceId=${encodeURIComponent(workspace._id)}`}
                 className={
                   billing.seatsInUse >= billing.seatLimit
                     ? "rounded-full bg-destructive/10 px-3 py-1 text-[11px] font-medium text-destructive hover:bg-destructive/15"
@@ -318,7 +317,7 @@ function WorkspaceAdmin({
             <p className="mt-3 rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive">
               {ui("Seat limit reached.")}{" "}
               <Link
-                href="/dashboard/workspace/billing"
+                href={`/dashboard/workspace/billing?workspaceId=${encodeURIComponent(workspace._id)}`}
                 className="font-medium underline underline-offset-4"
               >
                 {ui("Upgrade the plan")}</Link>{" "}
@@ -440,9 +439,7 @@ function WorkspaceAdmin({
                 }}
                 onRemove={async () => {
                   if (
-                    !window.confirm(
-                      `Remove ${m.email ?? m.name ?? "this member"} from the workspace?`,
-                    )
+                    !(await confirmAction(`Remove ${m.email ?? m.name ?? "this member"} from the workspace?`))
                   )
                     return;
                   try {

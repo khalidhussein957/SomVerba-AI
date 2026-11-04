@@ -1,4 +1,5 @@
 "use client";
+import {confirmAction} from "@/lib/app-dialogs";
 
 
 import {useUiText} from "@/i18n/use-ui-text";
@@ -100,7 +101,7 @@ function Chapter({ section, revision, locked }: { section: {
     {edit && edit.revision !== revision && <p className="mt-2 text-sm">{ui("The book changed while you were editing. Your unsaved text is preserved. Copy any changes you need, then ")}<button className="underline" onClick={() => setEdit(null)}>{ui("reload the current draft")}</button>.</p>}
     <div className="mt-3 flex flex-wrap gap-2">
       <Button disabled={locked || busy || !dirty} onClick={() => void run(async () => { await save({ sectionId: section._id, expectedRevision: edit?.revision ?? revision, patch: { generatedText: text, status: "drafted" } }); setEdit(null); })}>{ui("Save draft")}</Button>
-      <Button variant="outline" disabled={locked || busy || dirty} onClick={() => { if (!section.generatedText || window.confirm("Replace this chapter draft and reopen its approvals?")) void run(() => draft({ sectionId: section._id })); }}>{ui("Draft with AI")}</Button>
+      <Button variant="outline" disabled={locked || busy || dirty} onClick={async () => { if (!section.generatedText || (await confirmAction("Replace this chapter draft and reopen its approvals?"))) void run(() => draft({ sectionId: section._id })); }}>{ui("Draft with AI")}</Button>
     </div>
     <label className="mt-3 flex gap-2 text-sm"><input type="checkbox" disabled={locked || busy || dirty} checked={checked} onChange={e => setReviewedRevision(e.target.checked ? revision : null)} />{ui(" I reviewed the saved text, evidence, and citations for this chapter.")}</label>
     <Button className="mt-3" disabled={locked || busy || dirty || !checked || !text.trim()} onClick={() => void run(() => approve({ sectionId: section._id, expectedRevision: revision, confirmed: checked }))}>{ui("Approve chapter")}</Button>

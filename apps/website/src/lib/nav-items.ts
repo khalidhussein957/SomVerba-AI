@@ -29,7 +29,7 @@ export type NavGroup = {
 
 /**
  * User dashboard nav — grouped into sections so the sidebar can render
- * a `SidebarGroupLabel` between related items. Settings + Subscription
+ * a `SidebarGroupLabel` between related items. Settings, Plans & billing and Usage
  * live in the user-menu dropdown at the footer, not the main list.
  */
 export const userNavGroups: NavGroup[] = [
@@ -55,9 +55,10 @@ export const userNav: NavItem[] = userNavGroups
   .concat([
     {
       href: "/dashboard/subscription",
-      label: "Subscription",
+      label: "Plans & billing",
       icon: CreditCard,
     },
+    { href: "/dashboard/usage", label: "Usage", icon: Activity },
     { href: "/dashboard/settings", label: "Settings", icon: Settings },
   ]);
 

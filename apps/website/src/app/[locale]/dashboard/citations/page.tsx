@@ -1,6 +1,8 @@
 "use client";
 
 
+import {LibraryNavigation} from "@/components/research/library-navigation";
+import {Link} from "@/i18n/navigation";
 import {useUiText} from "@/i18n/use-ui-text";
 import { api } from "@/lib/postgres/editor-api";
 import { useQuery } from "@/lib/postgres/editor-api";
@@ -39,14 +41,13 @@ export default function CitationsPage() {
   return (
     <div className="mx-auto max-w-5xl space-y-8">
       <header>
-        <p className="text-xs font-semibold uppercase tracking-[0.24em] text-primary">
-          {ui("Citations")}</p>
-        <h1 className="mt-3 text-3xl font-semibold tracking-tight sm:text-4xl">
-          {ui("Style-ready references")}</h1>
+        <h1 className="text-3xl font-semibold tracking-tight sm:text-4xl">
+          {ui("Citations")}</h1>
         <p className="mt-2 max-w-2xl text-sm text-muted-foreground">
           {ui("Every saved research source, rendered in the citation style you pick. Copy the in-text marker into your document; the bibliography section below is ready to paste at the end.")}</p>
       </header>
 
+      <LibraryNavigation active="citations" />
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-xs font-semibold uppercase tracking-[0.14em] text-muted-foreground">
           {ui("Style:")}</span>
@@ -98,7 +99,8 @@ function CitationsList({
     return (
       <div className="rounded-2xl border border-dashed border-border bg-muted/40 p-8 text-center text-sm text-muted-foreground">
         <BookMarked className="mx-auto mb-2 size-6 text-primary" />
-        {ui("No sources saved yet. Head to Research to add some.")}</div>
+        <p>{ui("No sources saved yet. Head to Research to add some.")}</p>
+        <Link href="/dashboard/library" className="mt-3 inline-flex min-h-11 items-center text-primary underline underline-offset-4">{ui("Back to library")}</Link></div>
     );
   }
 

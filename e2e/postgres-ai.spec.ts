@@ -20,7 +20,15 @@ test('assistant conversations survive refresh and unavailable AI can be retried 
  await page.getByRole('button',{name:'Send',exact:true}).click();await expect.poll(()=>attempts).toBe(2);await expect(composer).toHaveValue('Keep my unsent question');
  await page.reload();await page.getByRole('button',{name:'Chat history',exact:true}).click();await page.getByRole('button',{name:new RegExp(title)}).click();await expect(composer).toBeVisible();
  await page.getByRole('button',{name:'Chat history',exact:true}).click();
- const row=page.locator('li').filter({has:page.getByRole('button',{name:new RegExp(title)})});page.once('dialog',dialog=>dialog.accept());await row.getByRole('button',{name:'Delete conversation'}).click();await expect(page.getByRole('button',{name:new RegExp(title)})).toHaveCount(0);
+ const row=page.locator('li').filter({has:page.getByRole('button',{name:new RegExp(title)})});
+ await row.getByRole('button',{name:'Delete conversation'}).click();
+ const confirmation=page.getByRole('dialog');
+ await expect(confirmation).toContainText('Delete this conversation?');
+ await confirmation.getByRole('button',{name:'Cancel',exact:true}).click();
+ await expect(row).toBeVisible();
+ await row.getByRole('button',{name:'Delete conversation'}).click();
+ await confirmation.getByRole('button',{name:'Confirm',exact:true}).click();
+ await expect(page.getByRole('button',{name:new RegExp(title)})).toHaveCount(0);
 });
 
 test('subscription and credits load from PostgreSQL while ordinary users cannot access administration',async({page})=>{

@@ -68,12 +68,12 @@ export function EditorSession({ base, children }: { base: string; children: (key
   }
   return <>
     {message && <p role="alert">{message}</p>}
-    <details><summary>{ui("Shared notes recovery copies (")}{copies.length})</summary>
+    {owned ? children(owned, setPending) : <p>{ui("Opening shared notes…")}</p>}
+    <details className="mt-4 border-t border-border pt-3 text-xs text-muted-foreground"><summary className="cursor-pointer py-2">{ui("Shared notes recovery copies (")}{copies.length})</summary>
       {pending && <p>{ui("Save your current notes before opening another copy. You can export them while saving is unavailable.")}</p>}
-      {copies.map(key => <div key={key}><span>{ui("Recovery ")}{key.split(":").at(-1)}</span>
+      {copies.map(key => <div key={key} className="my-2 flex flex-wrap items-center gap-3"><span className="break-all">{ui("Recovery ")}{key.split(":").at(-1)}</span>
         <button disabled={pending} onClick={() => { setOwned(undefined); setRequested({ key }); }}>{ui("Open shared notes recovery")}</button>
         <button onClick={() => exportCopy(key)}>{ui("Export shared notes recovery")}</button></div>)}
     </details>
-    {owned ? children(owned, setPending) : <p>{ui("Opening shared notes…")}</p>}
   </>;
 }
