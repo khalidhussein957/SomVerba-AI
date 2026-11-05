@@ -25,7 +25,7 @@ test('clean editor exposes advanced tools on demand and exports the latest title
  await page.getByRole('button',{name:'File',exact:true}).click();
  await page.getByRole('menuitem',{name:'Export as DOCX',exact:true}).click();
  const file=await download;
- expect(file.suggestedFilename()).toMatch(/Latest[- ]Word[- ]title.*\.docx$/i);
+ expect(file.suggestedFilename()).toMatch(/^Latest[-_ ]Word[-_ ]title\.docx$/i);
  const path=await file.path();expect(path).not.toBeNull();
  const extracted=await mammoth.extractRawText({buffer:await readFile(path!)});
  expect(extracted.value).toContain('Latest student evidence exported without losing pending edits.');
@@ -35,16 +35,28 @@ test('clean editor exposes advanced tools on demand and exports the latest title
  await page.screenshot({path:testInfo.outputPath('clean-editor.png'),fullPage:true});
 });
 
-test('editor comments use a custom multiline dialog and cancellation preserves selected text',async({page},testInfo)=>{
+test('editor comments use a custom multiline dialog and cancellation preserves selected text',async({page,browserName,isMobile},testInfo)=>{
  await login(page);
  const id=await operation(page,'documents.create',{title:'Custom comment dialog'});
  await page.goto(`/dashboard/documents/${id}`);
  const editor=page.locator('.sv-postgres-editor');
  await expect(editor).toHaveAttribute('contenteditable','true');
  await editor.fill('Evidence needing a source');
- await editor.press('ControlOrMeta+A');
+ if(browserName==='webkit'&&isMobile){
+  // iOS emulation does not implement desktop select-all. Use the browser's
+  // selection API and real selectionchange event so the editor observes it.
+  await editor.evaluate(element=>{
+   element.focus();
+   const range=document.createRange();range.selectNodeContents(element);
+   const selection=window.getSelection()!;selection.removeAllRanges();selection.addRange(range);
+   document.dispatchEvent(new Event('selectionchange'));
+  });
+ }else await editor.press('ControlOrMeta+A');
+ // Desktop WebKit includes the paragraph's trailing line break in select-all.
+ await expect.poll(()=>page.evaluate(()=>window.getSelection()?.toString().trim())).toBe('Evidence needing a source');
  await page.getByRole('button',{name:'Tools',exact:true}).click();
  await page.getByRole('menuitem',{name:'Review',exact:true}).click();
+ await expect(page.getByRole('button',{name:'Comment',exact:true})).toBeEnabled();
  await page.getByRole('button',{name:'Comment',exact:true}).click();
  const dialog=page.getByRole('dialog');
  await expect(dialog.getByRole('textbox',{name:'Comment:',exact:true})).toBeVisible();

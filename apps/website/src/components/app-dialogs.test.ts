@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
-import {act, createElement} from "react";
+import {act, createElement, Fragment} from "react";
 import {createRoot, type Root} from "react-dom/client";
 import {afterEach, beforeEach, expect, test, vi} from "vitest";
 import {AppDialogs} from "./app-dialogs";
 import {confirmAction, promptAction} from "@/lib/app-dialogs";
+import {Sheet, SheetContent, SheetTitle, SheetDescription} from "./ui/sheet";
 
 const route = vi.hoisted(() => ({search: ""}));
 vi.mock("next/navigation", () => ({usePathname: () => "/dashboard/documents/one", useSearchParams: () => new URLSearchParams(route.search)}));
@@ -47,4 +48,24 @@ test("comments support multiple lines and cancellation leaves no pending dialog"
   await act(async () => [...document.querySelectorAll('button')].find(button => button.textContent === "Cancel")!.click());
   expect(await result).toBeNull();
   expect(document.querySelector('[role="dialog"]')).toBeNull();
+});
+
+test("confirmation above a sheet remains interactive and restores focus after cancellation", async () => {
+  let result!: Promise<boolean>;
+  await act(async () => root.render(createElement(Fragment,null,
+    createElement(Sheet,{defaultOpen:true},createElement(SheetContent,null,
+      createElement(SheetTitle,null,"Chat history"),createElement(SheetDescription,null,"Saved conversations"),
+      createElement("button",{id:"delete-conversation",onClick:()=>{result=confirmAction("Delete this conversation?");}},"Delete conversation"))),
+    createElement(AppDialogs))));
+  const opener=document.querySelector<HTMLButtonElement>('#delete-conversation')!;
+  await act(async()=>{opener.focus();opener.click();});
+  const confirmation=[...document.querySelectorAll<HTMLElement>('[role="dialog"]')].find(dialog=>dialog.textContent?.includes("Confirm action"))!;
+  const cancel=[...confirmation.querySelectorAll('button')].find(button=>button.textContent==="Cancel")!;
+  expect(document.body.style.pointerEvents).toBe("none");
+  expect(confirmation.style.pointerEvents).toBe("auto");
+  expect(document.activeElement).toBe(cancel);
+  await act(async()=>cancel.click());
+  expect(await result).toBe(false);
+  await vi.waitFor(()=>expect(document.activeElement).toBe(opener));
+  expect(document.querySelector('[data-slot="sheet-content"]')).not.toBeNull();
 });

@@ -1,6 +1,6 @@
 "use client";
 
-import {Dialog} from "@base-ui/react/dialog";
+import * as Dialog from "@radix-ui/react-dialog";
 import {useEffect, useRef, useState} from "react";
 import {usePathname, useSearchParams} from "next/navigation";
 import {Button} from "@/components/ui/button";
@@ -23,12 +23,15 @@ function AppDialog({request}: {request: AppDialogRequest}) {
   const field = useRef<HTMLInputElement>(null);
   const multilineField = useRef<HTMLTextAreaElement>(null);
   const cancel = useRef<HTMLButtonElement>(null);
+  const [opener] = useState(() => typeof document === "undefined" ? null : document.activeElement as HTMLElement | null);
   const prompt = request.kind === "prompt";
   return (
     <Dialog.Root open onOpenChange={open => {if (!open) request.finish(null);}}>
       <Dialog.Portal>
-        <Dialog.Backdrop className="fixed inset-0 z-[100] bg-foreground/35" />
-        <Dialog.Popup initialFocus={prompt ? request.multiline ? multilineField : field : cancel} className="fixed left-1/2 top-1/2 z-[101] max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-xl border border-border bg-card p-6 text-foreground shadow-xl">
+        <Dialog.Overlay className="fixed inset-0 z-[100] bg-foreground/35" />
+        <Dialog.Content aria-describedby="app-dialog-description" onOpenAutoFocus={event => {event.preventDefault(); (prompt ? request.multiline ? multilineField : field : cancel).current?.focus();}}
+          onCloseAutoFocus={event => {event.preventDefault(); if (opener?.isConnected) opener.focus();}}
+          className="fixed left-1/2 top-1/2 z-[101] max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-xl border border-border bg-card p-6 text-foreground shadow-xl">
           <Dialog.Title className="text-lg font-semibold">{prompt ? ui(request.message).replace(/:\s*$/, "") : ui("Confirm action")}</Dialog.Title>
           <Dialog.Description id="app-dialog-description" className={prompt ? "sr-only" : "mt-2 whitespace-pre-wrap break-words text-sm leading-6 text-muted-foreground"}>{ui(request.message)}</Dialog.Description>
           <form onSubmit={event => {event.preventDefault(); request.finish(prompt ? value : true);}}>
@@ -38,7 +41,7 @@ function AppDialog({request}: {request: AppDialogRequest}) {
               <Button type="submit" className="min-h-11">{ui(prompt ? "Apply" : "Confirm")}</Button>
             </div>
           </form>
-        </Dialog.Popup>
+        </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>
   );

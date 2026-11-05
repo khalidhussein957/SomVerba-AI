@@ -4,17 +4,18 @@ import {expect,test,type Page} from './postgres-fixtures';
 test.use({reducedMotion:'reduce'});
 
 async function billingReady(page:Page,navigate:()=>Promise<unknown>){
-  // Register before navigation so even fast responses are observed. These four
+  // Register before navigation so even fast responses are observed. These
   // endpoints are real requests; the public catalog may be a test fixture.
-  const responses=['status','invoices','usage','credits'].map(async path=>{
+  const responses=['status','invoices','wallets'].map(async path=>{
     const response=await page.waitForResponse(response=>new URL(response.url()).pathname===`/api/postgres/billing/${path}`&&response.request().method()==='GET');
     if(!response.ok())throw new Error(`Billing ${path} returned ${response.status()}`);
   });
   await Promise.all([...responses,navigate()]);
   // Assert data reached the UI. WebKit can leave finished() pending when a
   // redirect disposes the originating document after its response headers.
-  await expect(page.getByRole('main').getByText('Standard AI actions',{exact:true})).toBeVisible();
-  await expect(page.getByRole('heading',{name:'AI credits',exact:true}).locator('..').getByText(/^[\d,]+ credits$/)).toBeVisible();
+  await expect(page.getByRole('heading',{name:'Plans & billing',exact:true,level:1})).toBeVisible();
+  await expect(page.getByRole('region',{name:'Invoice history',exact:true})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'AI credits',exact:true})).toHaveCount(0);
 }
 
 test('public policy links and extension availability have usable destinations',async({page})=>{

@@ -1899,5 +1899,7 @@
   "Unlimited": "Aan xad lahayn",
   "times the standard cost.": "jeer kharashka caadiga ah.",
   "Invoice history": "Taariikhda qaansheegyada",
-  "Payment expired": "Waqtigii lacag-bixinta wuu dhammaaday"
+  "Payment expired": "Waqtigii lacag-bixinta wuu dhammaaday",
+  "Checkout returned. Payment may still be pending server verification. Credits appear only after verification; check your balance and activity before paying again.": "Waxaad ka soo noqotay bogga lacag-bixinta. Lacag-bixintu weli waxay sugaysaa xaqiijinta server-ka. Dhibcuhu waxay muuqdaan kaddib xaqiijinta; hubi haraagaaga iyo dhaqdhaqaaqa akoonka ka hor intaadan mar kale bixin.",
+  "Checkout was cancelled. Check your credit balance and activity before starting another payment.": "Lacag-bixinta waa la joojiyey. Hubi haraaga dhibcahaaga iyo dhaqdhaqaaqa akoonka ka hor intaadan bilaabin lacag-bixin kale."
 }

@@ -24,7 +24,8 @@ afterEach(async()=>{await act(async()=>root.unmount());container.remove();vi.uns
 
 test.each([320,768,1440])('language options live in the account menu at width %i',async width=>{
   vi.stubGlobal('innerWidth',width);
-  await act(async()=>root.render(createElement(QueryClientProvider,{client:new QueryClient()},createElement(AppShell,{section:'user',children:'Workspace content'}))));
+  const shellProps={section:'user' as const,children:'Workspace content'};
+  await act(async()=>root.render(createElement(QueryClientProvider,{client:new QueryClient()},createElement(AppShell,shellProps))));
   expect(document.querySelector('header select')).toBeNull();
   if(width<768){
     const toggle=[...document.querySelectorAll('button')].find(el=>el.textContent?.includes('Toggle Sidebar'))!;

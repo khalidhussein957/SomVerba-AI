@@ -10,7 +10,7 @@ import {BillingNavigation} from './billing-navigation';
 import {BillingPanel} from './postgres-billing';
 import {UsagePanel} from './usage-panel';
 
-export function WorkspaceBillingView({view,workspaceId}:{view:'plans'|'usage';workspaceId?:string}) {
+export function WorkspaceBillingView({view,workspaceId,creditCheckout}:{view:'plans'|'usage';workspaceId?:string;creditCheckout?:'success'|'cancel'}) {
   const ui=useUiText();
   const user=usePostgresSession().data?.user.id;
   const active=useUIStore(s=>s.activeWorkspaceId);
@@ -23,6 +23,6 @@ export function WorkspaceBillingView({view,workspaceId}:{view:'plans'|'usage';wo
   const canManage=workspace.role==='admin';
   return <div className="mx-auto w-full min-w-0 max-w-5xl space-y-6">
     <BillingNavigation view={view} workspaceId={workspace.id}/>
-    {view==='plans'?<BillingPanel key={workspace.id} workspaceId={workspace.id} workspaceName={workspace.name} canManage={canManage}/>:<UsagePanel key={workspace.id} workspaceId={workspace.id} workspaceName={workspace.name} canManage={canManage}/>}
+    {view==='plans'?<BillingPanel key={workspace.id} workspaceId={workspace.id} workspaceName={workspace.name} canManage={canManage}/>:<UsagePanel key={workspace.id} workspaceId={workspace.id} workspaceName={workspace.name} canManage={canManage} creditCheckout={creditCheckout}/>}
   </div>;
 }

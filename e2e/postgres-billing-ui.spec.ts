@@ -3,9 +3,18 @@ import {test,expect,type Page} from './postgres-fixtures';
 const workspaceId='billing-ui-workspace';
 const workspaceName='Editorial workspace';
 
-async function mockBilling(page:Page,{role='admin',fallback=false}:{role?:string;fallback?:boolean}={}){
+async function expectBillingFits(page:Page){
+  // Root overflow is hidden by the app shell, so also inspect the actual controls
+  // and text blocks. Invoice cells intentionally live in their own scroller.
+  expect(await page.getByRole('heading',{level:1}).evaluate(heading=>[...heading.closest('section')!.querySelectorAll('h1, p, input, select, button')].filter(element=>{
+    const bounds=element.getBoundingClientRect();
+    return bounds.width>0&&bounds.height>0&&(bounds.left < -1||bounds.right > innerWidth+1||element.scrollWidth>element.clientWidth+1);
+  }).map(element=>element.textContent?.trim()||element.getAttribute('aria-label')||element.tagName))).toEqual([]);
+}
+
+async function mockBilling(page:Page,{role='admin',fallback=false,workspaceLabel=workspaceName}:{role?:string;fallback?:boolean;workspaceLabel?:string}={}){
   const requests:string[]=[];
-  await page.route('**/api/postgres/workspaces',route=>route.fulfill({json:[{id:workspaceId,name:workspaceName,role}]}));
+  await page.route('**/api/postgres/workspaces',route=>route.fulfill({json:[{id:workspaceId,name:workspaceLabel,role}]}));
   await page.route('**/api/postgres/billing/**',async route=>{
     const url=new URL(route.request().url());
     const endpoint=url.pathname.split('/').at(-1)!;
@@ -50,7 +59,7 @@ for(const width of [320,1280]){
     await expect(page.getByRole('heading',{name:'Invoices',exact:true})).toBeVisible();
     await expect(page.getByRole('heading',{name:'Monthly allowance',exact:true})).toHaveCount(0);
     await expect(page.getByRole('heading',{name:'AI credits',exact:true})).toHaveCount(0);
-    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+    await expectBillingFits(page);
     await page.screenshot({path:testInfo.outputPath(`personal-plans-${width}.png`),fullPage:true});
     await page.getByRole('navigation',{name:'Billing navigation'}).getByRole('link',{name:'Usage',exact:true}).click();
     await expect(page).toHaveURL(/\/en\/dashboard\/usage$/);
@@ -59,7 +68,7 @@ for(const width of [320,1280]){
     await expect(page.getByRole('heading',{name:'AI credits',exact:true})).toBeVisible();
     await expect(page.getByRole('heading',{name:'Invoices',exact:true})).toHaveCount(0);
     await expect(page.getByRole('combobox',{name:'Prepaid plan',exact:true})).toHaveCount(0);
-    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+    await expectBillingFits(page);
     await page.screenshot({path:testInfo.outputPath(`personal-usage-${width}.png`),fullPage:true});
   });
 }
@@ -87,14 +96,14 @@ test('workspace admin pages fit mobile and retain the selected workspace',async(
   await expect(page.getByRole('heading',{name:'Plans & billing',exact:true,level:1})).toBeVisible();
   await expect(page.getByRole('heading',{name:'Invoices',exact:true})).toBeVisible();
   await expect(page.getByRole('button',{name:'Request wallet payment',exact:true})).toBeVisible();
-  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+  await expectBillingFits(page);
   await page.screenshot({path:testInfo.outputPath('workspace-admin-plans-320.png'),fullPage:true});
   await page.getByRole('navigation',{name:'Billing navigation'}).getByRole('link',{name:'Usage',exact:true}).click();
   await expect(page).toHaveURL(new RegExp(`/en/dashboard/workspace/usage\\?workspaceId=${workspaceId}$`));
   await expect(page.getByRole('heading',{name:'Workspace AI credits',exact:true})).toBeVisible();
   await expect(page.getByText('9,876 credits',{exact:true})).toBeVisible();
   await expect(page.getByRole('heading',{name:'Invoices',exact:true})).toHaveCount(0);
-  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+  await expectBillingFits(page);
   await page.screenshot({path:testInfo.outputPath('workspace-admin-usage-320.png'),fullPage:true});
 });
 
@@ -151,3 +160,105 @@ test('sidebar allowance follows personal and explicit workspace routes instead o
   await expect(allowance).toHaveAttribute('href',`/en/dashboard/workspace/usage?workspaceId=${workspaceId}`);
   await expect(allowance).toContainText('Workspace plan');
 });
+
+test('invoice history can be reached and horizontally scrolled with the keyboard at 320px',async({page},testInfo)=>{
+  await page.setViewportSize({width:320,height:900});
+  await mockBilling(page);
+  await page.goto('/en/dashboard/subscription');
+  const history=page.getByRole('region',{name:'Invoice history',exact:true});
+  const invoice=history.getByRole('link',{name:'View invoice',exact:true});
+  await expect(invoice).toBeVisible();
+  expect(await history.evaluate(element=>element.scrollWidth>element.clientWidth)).toBe(true);
+  // Start on the invoice link, then verify the scroll region is in keyboard order.
+  await invoice.focus();
+  await page.keyboard.press('Shift+Tab');
+  await expect(history).toBeFocused();
+  await history.evaluate(element=>{element.scrollLeft=0;});
+  await page.keyboard.press('ArrowRight');
+  await expect.poll(()=>history.evaluate(element=>element.scrollLeft)).toBeGreaterThan(0);
+  await page.keyboard.press('Tab');
+  await expect(invoice).toBeFocused();
+  await expectBillingFits(page);
+  await page.screenshot({path:testInfo.outputPath('invoice-keyboard-scroll-320.png'),fullPage:true});
+});
+
+test('billing pages reflow at a 200 percent zoom-equivalent layout viewport',async({page},testInfo)=>{
+  // Browser zoom at 200% halves a 1280x900 layout viewport. CSS zoom does not
+  // change media-query breakpoints and therefore is not an equivalent test.
+  await page.setViewportSize({width:640,height:450});
+  await mockBilling(page);
+  await page.goto('/en/dashboard/subscription');
+  await expect(page.getByRole('heading',{name:'Plans & billing',exact:true,level:1})).toBeVisible();
+  await expect(page.getByRole('button',{name:'Request wallet payment',exact:true})).toBeVisible();
+  await expectBillingFits(page);
+  await page.screenshot({path:testInfo.outputPath('personal-plans-200-percent.png'),fullPage:true});
+  await page.getByRole('navigation',{name:'Billing navigation'}).getByRole('link',{name:'Usage',exact:true}).click();
+  await expect(page.getByRole('heading',{name:'AI credits',exact:true})).toBeVisible();
+  await expect(page.getByRole('combobox',{name:'Credit pack',exact:true})).toBeVisible();
+  await expectBillingFits(page);
+  await page.screenshot({path:testInfo.outputPath('personal-usage-200-percent.png'),fullPage:true});
+});
+
+test('Somali billing labels and a long workspace name wrap at 320px',async({page},testInfo)=>{
+  await page.setViewportSize({width:320,height:900});
+  const longName='Kooxda cilmi-baarista iyo dib-u-eegista qoraallada jaamacadda '+ 'MagacaKooxda'.repeat(8);
+  await mockBilling(page,{workspaceLabel:longName});
+  await page.goto(`/so/dashboard/workspace/billing?workspaceId=${workspaceId}`);
+  await expect(page.getByRole('heading',{name:'Qorshayaasha iyo lacag-bixinta',exact:true,level:1})).toBeVisible();
+  await expect(page.getByText(longName,{exact:true})).toBeVisible();
+  await expectBillingFits(page);
+  await page.screenshot({path:testInfo.outputPath('workspace-plans-somali-long-320.png'),fullPage:true});
+  await page.locator(`nav a[href="/so/dashboard/workspace/usage?workspaceId=${workspaceId}"]`).click();
+  await expect(page.getByRole('heading',{name:'Xadka billaha ah',exact:true})).toBeVisible();
+  await expect(page.getByText(longName,{exact:true})).toBeVisible();
+  await expectBillingFits(page);
+  await page.screenshot({path:testInfo.outputPath('workspace-usage-somali-long-320.png'),fullPage:true});
+});
+
+for(const scoped of [false,true]){
+  const account=scoped?'workspace':'personal';
+  const path=scoped?`/en/dashboard/workspace/usage?workspaceId=${workspaceId}&`:'/en/dashboard/usage?';
+  test(`${account} credit checkout success waits for authoritative settlement`,async({page})=>{
+    await page.clock.install();
+    await mockBilling(page);
+    let settled=false;
+    const creditScopes:(string|null)[]=[],paymentRequests:string[]=[];
+    page.on('request',request=>{
+      if(request.method()==='POST'&&new URL(request.url()).pathname.startsWith('/api/postgres/billing/'))paymentRequests.push(request.url());
+    });
+    // This models a delayed webhook: the URL claims success, while the read API
+    // initially retains the old balance. No payment or database writes occur.
+    await page.route('**/api/postgres/billing/credits*',async route=>{
+      const url=new URL(route.request().url());
+      if(!url.pathname.endsWith('/credits'))return route.fallback();
+      creditScopes.push(url.searchParams.get('workspaceId'));
+      await route.fulfill({json:{balance:settled?223:123,packs:[],ledger:settled?[{delta:100,reason:'purchase',createdAt:'2026-11-01T12:00:00Z'}]:[],costs:[],largeTierMultiplier:3}});
+    });
+    await page.goto(path+'credits=success');
+    await expect(page.getByRole('status').filter({hasText:'Payment may still be pending server verification.'})).toBeVisible();
+    await expect(page.getByText('123 credits',{exact:true})).toBeVisible();
+    await expect(page.getByText('223 credits',{exact:true})).toHaveCount(0);
+    await expect(page.getByText('Credit purchase',{exact:true})).toHaveCount(0);
+    settled=true;
+    await page.clock.fastForward(15001);
+    await expect(page.getByText('223 credits',{exact:true})).toBeVisible();
+    await expect(page.getByText('Credit purchase',{exact:true})).toBeVisible();
+    expect(creditScopes.length).toBeGreaterThanOrEqual(2);
+    expect(creditScopes.every(scope=>scope===(scoped?workspaceId:null))).toBe(true);
+    expect(paymentRequests).toEqual([]);
+  });
+
+  test(`${account} credit checkout cancellation acknowledges return without granting credits`,async({page})=>{
+    await mockBilling(page);
+    const paymentRequests:string[]=[];
+    page.on('request',request=>{
+      if(request.method()==='POST'&&new URL(request.url()).pathname.startsWith('/api/postgres/billing/'))paymentRequests.push(request.url());
+    });
+    await page.goto(path+'credits=cancel');
+    await expect(page.getByRole('status').filter({hasText:'Checkout was cancelled.'})).toBeVisible();
+    await expect(page.getByText(scoped?'9,876 credits':'123 credits',{exact:true})).toBeVisible();
+    await expect(page.getByText('No credit activity yet.',{exact:true})).toBeVisible();
+    await expect(page.getByText(/Payment may still be pending server verification/)).toHaveCount(0);
+    expect(paymentRequests).toEqual([]);
+  });
+}

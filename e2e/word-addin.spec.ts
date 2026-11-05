@@ -4,7 +4,9 @@ import {createServer} from 'node:http';
 test.describe('Word support navigation',()=>{
   test.afterEach(async({page,browserName})=>{if(browserName==='firefox')await page.goto('about:blank');});
   for(const signedIn of [true,false])test(`contact navigation respects the browser session (${signedIn?'signed in':'guest'})`,async({page})=>{
-    await page.route('**/api/postgres/auth/get-session',route=>route.fulfill({json:signedIn?{user:{id:'support-student',name:'Student',email:'student@test.example',emailVerified:true}}:null}));
+    // Playwright omits the JSON MIME type for json:null; keep the guest response
+    // faithful to the API and avoid Firefox sniffing an intercepted unknown type.
+    await page.route('**/api/postgres/auth/get-session',route=>route.fulfill({contentType:'application/json',json:signedIn?{user:{id:'support-student',name:'Student',email:'student@test.example',emailVerified:true}}:null}));
     const sessionLoaded=page.waitForResponse('**/api/postgres/auth/get-session');
     await page.setViewportSize({width:1280,height:900});
     await page.goto('/en/contact');await sessionLoaded;

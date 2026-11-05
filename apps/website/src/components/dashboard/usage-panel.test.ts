@@ -6,6 +6,8 @@ import {afterEach,beforeEach,expect,test,vi} from 'vitest';
 import {UsagePanel} from './usage-panel';
 import {WorkspaceBillingView} from './workspace-billing-view';
 import {BillingNavigation} from './billing-navigation';
+import UsagePage from '@/app/[locale]/dashboard/usage/page';
+import WorkspaceUsagePage from '@/app/[locale]/dashboard/workspace/usage/page';
 const request=vi.hoisted(()=>vi.fn());
 vi.mock('@/lib/postgres/client',()=>({request}));
 vi.mock('@/lib/postgres/session',()=>({usePostgresSession:()=>({data:{user:{id:'student'}}})}));
@@ -76,4 +78,35 @@ test('existing billing customers keep credit checkout alongside configured walle
  await vi.waitFor(async()=>{await act(async()=>{await new Promise(resolve=>setTimeout(resolve,0));});expect(container.textContent).toContain('Buy 100 credits');});
  expect(container.textContent).toContain('Buy 100 credits');
  expect(container.querySelector('[data-testid=wallet]')).not.toBeNull();
+});
+
+test.each([false,true])('cancelled credit checkout shows feedback without changing credits (workspace=%s)',async scoped=>{
+ const searchParams=Promise.resolve({credits:'cancel',...(scoped?{workspaceId:'team-space'}:{})});
+ await render(await (scoped?WorkspaceUsagePage({searchParams}):UsagePage({searchParams})));
+ await vi.waitFor(async()=>{await act(async()=>{await new Promise(resolve=>setTimeout(resolve,0));});expect(container.textContent).toContain('17 credits');});
+ expect(container.textContent).toContain('Checkout was cancelled.');
+ expect(container.textContent).not.toContain('Payment may still be pending');
+ expect(request.mock.calls.every(([,body])=>body===undefined)).toBe(true);
+});
+
+test.each([false,true])('success return waits for the server balance when webhook settlement is delayed (workspace=%s)',async scoped=>{
+ let balance=17;
+ const original=request.getMockImplementation()!;
+ request.mockImplementation(async(path:string)=>path.startsWith('billing/credits')?{balance,packs:[],ledger:[],costs:[],largeTierMultiplier:3}:original(path));
+ const searchParams=Promise.resolve({credits:'success',...(scoped?{workspaceId:'team-space'}:{})});
+ await render(await (scoped?WorkspaceUsagePage({searchParams}):UsagePage({searchParams})));
+ await vi.waitFor(async()=>{await act(async()=>{await new Promise(resolve=>setTimeout(resolve,0));});expect(container.textContent).toContain('17 credits');});
+ expect(container.textContent).toContain('Payment may still be pending server verification.');
+ expect(container.textContent).not.toContain('117 credits');
+ // Only a later server response changes the balance; a success URL grants nothing.
+ balance=117;
+ await act(async()=>{await client.invalidateQueries({queryKey:['postgres','student','credits',scoped?'team-space':undefined]});});
+ await vi.waitFor(async()=>{await act(async()=>{await new Promise(resolve=>setTimeout(resolve,0));});expect(container.textContent).toContain('117 credits');});
+ expect(request.mock.calls.every(([,body])=>body===undefined)).toBe(true);
+});
+
+test.each(['paid',['success','cancel']])('unrecognized checkout query %j does not produce payment feedback',async credits=>{
+ await render(await UsagePage({searchParams:Promise.resolve({credits})}));
+ expect(container.textContent).not.toContain('Checkout returned.');
+ expect(container.textContent).not.toContain('Checkout was cancelled.');
 });

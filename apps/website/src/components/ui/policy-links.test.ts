@@ -2,6 +2,7 @@
 import * as React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {afterEach,beforeEach,expect,test,vi} from 'vitest';
+import {QueryClient,QueryClientProvider} from '@tanstack/react-query';
 vi.mock('next/navigation',()=>({usePathname:()=>'/contact'}));
 vi.mock('next/link',()=>({default:(props:React.AnchorHTMLAttributes<HTMLAnchorElement>)=>React.createElement('a',props)}));
 vi.mock('next/image',()=>({default:(props:React.ImgHTMLAttributes<HTMLImageElement>)=>React.createElement('img',props)}));
@@ -12,7 +13,7 @@ import TermsPage from "@/app/[locale]/(policies)/terms/page";
 
 beforeEach(()=>vi.stubGlobal('React',React));
 afterEach(()=>vi.unstubAllGlobals());
-function rendered(component:React.ComponentType){const container=document.createElement('div');container.innerHTML=renderToStaticMarkup(React.createElement(component));return container;}
+function rendered(component:React.ComponentType){const container=document.createElement('div');container.innerHTML=renderToStaticMarkup(React.createElement(QueryClientProvider,{client:new QueryClient()},React.createElement(component)));return container;}
 
 test('footer policy links lead to the public policy pages instead of placeholder anchors',()=>{
   const footer=rendered(Footer);
