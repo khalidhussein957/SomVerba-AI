@@ -8,18 +8,56 @@ import {editorOperations} from './editor-operations';
 import {documentService} from './documents';
 import {editorFiles} from './editor-files';
 import {claimSources} from './editor-interactions';
+import {convertDocxBuffer} from '../../../../../shared/docx-import';
+import {createRequire} from 'node:module';
+const require=createRequire(import.meta.url);
+const JSZip=createRequire(require.resolve('docx'))('jszip');
 const url=new URL(process.env.POSTGRES_TEST_URL??'postgresql://postgres:local-test-only@127.0.0.1:55432/somverba_test');
 if(!['localhost','127.0.0.1'].includes(url.hostname)||url.port!=='55432'||url.pathname!=='/somverba_test')throw new Error('Only disposable local PostgreSQL tests are allowed');
 const admin=new Pool({connectionString:url.toString()}),name=`sv_editor_test_${crypto.randomUUID().replaceAll('-','')}`;url.pathname=`/${name}`;
 const db=new Pool({connectionString:url.toString()});
 const auth=createPostgresAuth(db,{url:'http://localhost:3200',secret:'test-secret-at-least-thirty-two-characters',sendOtp:async()=>{}});
-const users=['owner','viewer','outsider'];
+const users=['owner','viewer','outsider','word-owner','word-viewer','word-outsider'];
 beforeAll(async()=>{
   await admin.query(`CREATE DATABASE "${name}"`);await (await getMigrations(auth.options)).runMigrations();await migrateSchema(db);
   for(const id of users)await db.query('INSERT INTO sv_auth_user(id,name,email,"emailVerified","createdAt","updatedAt") VALUES($1,$1,$2,true,now(),now())',[id,`${id}@test.example`]);
 });
 afterAll(async()=>{vi.unstubAllEnvs();await db.end();await dropTestDatabase(admin,name);await admin.end();});
 const run=(user:string,name:string,args:Record<string,unknown>)=>editorOperations(db)(user,name,args);
+test('Word export uses the saved title and collaborative content and rejects stale or unauthorized exports',async()=>{
+ const doc=await documentService(db).create('word-owner',{title:'Original Word title'});
+ const content={type:'doc',content:[{type:'paragraph',content:[{type:'text',text:'Latest saved collaborative writing'}]}]};
+ await run('word-owner','documents.updateContent',{id:doc.id,contentJson:JSON.stringify(content)});
+ await documentService(db).rename('word-owner',doc.id,{title:'Latest Word title',expectedRevision:0});
+ const saved=(await db.query('SELECT version,revision FROM sv_documents WHERE id=$1',[doc.id])).rows[0];
+ const args={documentId:doc.id,expectedVersion:saved.version,expectedRevision:saved.revision};
+ await expect(run('word-owner','exportDocx.run',{...args,expectedVersion:saved.version+1})).rejects.toMatchObject({status:409});
+ await expect(run('word-owner','exportDocx.run',{...args,expectedRevision:saved.revision-1})).rejects.toMatchObject({status:409});
+ await expect(run('word-outsider','exportDocx.run',args)).rejects.toMatchObject({status:404});
+ await documentService(db).share('word-owner',doc.id,{email:'word-viewer@test.example',role:'viewer'});
+ const result=await run('word-viewer','exportDocx.run',args) as {base64:string;fileName:string;warnings:string[]};
+ expect(result.fileName).toBe('Latest Word title.docx');expect(result.warnings).toEqual([]);
+ expect((await convertDocxBuffer(Buffer.from(result.base64,'base64'))).json).toContain('Latest saved collaborative writing');
+});
+test('Word export embeds only accessible image bytes and never fetches remote or unauthorized images',async()=>{
+ const doc=await documentService(db).create('word-owner',{title:'Word images'}),privateDoc=await documentService(db).create('word-outsider',{title:'Private image'}),files=editorFiles(db);
+ const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aD1sAAAAASUVORK5CYII=','base64');
+ async function image(actor:string,documentId:string){
+  const uploadUrl=await files.begin(actor,'image',{documentId}),token=new URL(uploadUrl,'http://localhost').searchParams.get('token')!;
+  const upload=await files.upload(actor,token,new Request('http://localhost',{method:'POST',headers:{'Content-Type':'image/png'},body:new Uint8Array(png)}));
+  return (await files.image(actor,{documentId,storageId:upload.storageId})).url;
+ }
+ const own=await image('word-owner',doc.id),foreign=await image('word-outsider',privateDoc.id);
+ await run('word-owner','documents.updateContent',{id:doc.id,contentJson:JSON.stringify({type:'doc',content:[{type:'image',attrs:{src:own,alt:'Accessible'}},{type:'image',attrs:{src:foreign,alt:'Unavailable'}},{type:'image',attrs:{src:'https://127.0.0.1/private',alt:'Remote'}}]})});
+ const fetch=vi.spyOn(globalThis,'fetch').mockRejectedValue(new Error('Export must not fetch remote images'));
+ try{
+  const result=await run('word-owner','exportDocx.run',{documentId:doc.id}) as {base64:string;imageCount:number;warnings:string[]};
+  const zip=await JSZip.loadAsync(Buffer.from(result.base64,'base64'));
+  expect(Object.keys(zip.files).filter(path=>path.startsWith('word/media/')&&!path.endsWith('/'))).toHaveLength(1);
+  expect(result.imageCount).toBe(2);expect(result.warnings.join(' ')).toContain('2 image');expect(fetch).not.toHaveBeenCalled();
+  const xml=await zip.file('word/document.xml').async('string');expect(xml).not.toContain(foreign);expect(xml).not.toContain('127.0.0.1');
+ }finally{fetch.mockRestore();}
+});
 test('main editor operations preserve rich content, history and reader isolation',async()=>{
  const doc=await documentService(db).create('owner',{title:'Rich editor'});
  const json={type:'doc',content:[{type:'paragraph',attrs:{textAlign:'center',lineHeight:'2'},content:[{type:'text',text:'Rich paragraph',marks:[{type:'textStyle',attrs:{fontSize:'18px',fontFamily:'Georgia'}}]}]},{type:'pageBreak'},{type:'paragraph'}]};

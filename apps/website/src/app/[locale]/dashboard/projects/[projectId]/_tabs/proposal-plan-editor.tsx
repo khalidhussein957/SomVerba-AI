@@ -1,4 +1,5 @@
 "use client";
+import {confirmAction} from "@/lib/app-dialogs";
 
 import {useUiText} from "@/i18n/use-ui-text";
 import { useState } from "react";
@@ -43,11 +44,11 @@ function Editor({project, chapters, userId}: Props & {userId:string}) {
     <summary className="cursor-pointer font-semibold">{ui("1. Develop and confirm your research plan")}</summary>
     <p className="my-3 whitespace-pre-wrap text-sm">{project.universityGuidelines}</p>
     <p role="status" className="text-sm">{message}</p>
-    <div className="my-2 flex gap-2"><Button variant="outline" onClick={retrySave}>{ui("Retry saving")}</Button><Button variant="outline" onClick={() => { if(window.confirm("Discard this browser's edits and load the draft saved to the project? Copy anything you need first.")) loadSaved(); }}>{ui("Load saved draft")}</Button></div>
+    <div className="my-2 flex gap-2"><Button variant="outline" onClick={retrySave}>{ui("Retry saving")}</Button><Button variant="outline" onClick={async () => { if((await confirmAction("Discard this browser's edits and load the draft saved to the project? Copy anything you need first."))) loadSaved(); }}>{ui("Load saved draft")}</Button></div>
     {recoveries.length > 0 && <details className="my-3 rounded border border-border p-3">
       <summary className="cursor-pointer text-sm">{ui("Other browser recovery copies (")}{recoveries.length})</summary>
       <p className="my-2 text-xs text-muted-foreground">{ui("Each editing session keeps its own copy. Opening one preserves this session’s recovery and checks it against the saved project version.")}</p>
-      {recoveries.map((copy,i)=><div key={copy.key} className="my-2 flex items-center gap-2 text-sm"><span>{ui("Copy ")}{i+1}: {copy.recovery.value.context.slice(0,80) || "Proposal edits"}</span><Button variant="outline" onClick={()=>{if(window.confirm("Open this recovery copy? Your current browser recovery is kept separately.")) restoreRecovery(copy.key);}}>{ui("Open recovery")}</Button></div>)}
+      {recoveries.map((copy,i)=><div key={copy.key} className="my-2 flex items-center gap-2 text-sm"><span>{ui("Copy ")}{i+1}: {copy.recovery.value.context.slice(0,80) || "Proposal edits"}</span><Button variant="outline" onClick={async ()=>{if((await confirmAction("Open this recovery copy? Your current browser recovery is kept separately."))) restoreRecovery(copy.key);}}>{ui("Open recovery")}</Button></div>)}
     </details>}
     {value.baseRevision !== workflow.revision && <p role="alert" className="text-sm">{ui("The project changed since this draft began. Your work is preserved; check it against the current rules before confirming.")}</p>}
     <p className="text-sm text-muted-foreground">{ui("Adapt chapter titles to your university. Results belong in chapter ")}{workflow.chapters === 5 ? 4 : 5}{ui(". Draft saving never approves a plan or chapter.")}</p>

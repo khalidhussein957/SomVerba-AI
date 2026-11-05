@@ -1,5 +1,15 @@
 # Website design
 
+## Plans, billing and usage
+
+Personal Plans & billing retains `/dashboard/subscription`; personal Usage lives at `/dashboard/usage`. Workspaces use `/dashboard/workspace/billing` and `/dashboard/workspace/usage`, with an explicit `workspaceId` in cross-links and payment returns. An unavailable explicit workspace never falls back to another account. Account-menu links remain personal; workspace-menu links name their scope through the selected workspace. Sidebar allowances follow personal and explicit workspace billing routes.
+
+Plans & billing owns subscription status, comparison, seats, renewal, payment controls and invoices. Usage owns monthly allowances, remaining actions, reset information, prepaid credits and credit activity. Workspace members retain read access without payment or invoice-management controls. Non-Team workspaces explicitly identify the personal allowance fallback and link to personal Usage instead of displaying workspace credits alongside it. AI Chat continues to use personal allowances.
+
+Both surfaces retain the existing colors and typography, with named accounts, readable numeric summaries, stacked mobile controls, semantic progress indicators and keyboard-accessible invoice scrolling. Wallet checkout separates plan/seat purchases from credit purchases. Plan selection transfers its interval and seat count, moves focus to the payment section, and shows a review amount; prorated seat charges remain subject to the phone approval amount. Pending and unknown payment safeguards and retry identities are retained. Loading, error/retry, empty and unavailable states are distinct. Labels, status names, dates and currency formatting follow the interface locale.
+
+Validation on 2026-11-04: 21 targeted browser scenarios passed across runs (seven each in Chromium, Firefox and WebKit), using disposable local PostgreSQL and mocked billing responses on an isolated Next development server. Screenshots checked mobile and desktop layouts. An initial cold-compilation timeout required a local-only longer readiness allowance; a Firefox native context-disposal failure was resolved in this suite by draining routes and explicitly closing the page. Development-server logs still included aborted-request warnings. The final billing/usage React regressions passed, as did backend scope/authorization, existing payment/webhook and signup/pricing handoff tests. All 26 real-PostgreSQL AI billing integration tests passed. TypeScript and scoped component lint passed. Independent review corrected legacy credit-checkout eligibility and sidebar account scope. This was targeted validation, not a full repository suite or physical-device/live-payment acceptance run.
+
 ## Purpose
 The landing page helps a first-time visitor understand SomVerba and start a writing request. The user requested an uncluttered page that anyone can understand, while retaining the AI textarea and paid plans.
 

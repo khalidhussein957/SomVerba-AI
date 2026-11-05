@@ -9,6 +9,7 @@ const eslintConfig = defineConfig([
   globalIgnores([
     // Default ignores of eslint-config-next:
     ".next/**",
+    ".next-word-e2e/**",
     ".open-next/**",
     ".wrangler/**",
     "out/**",

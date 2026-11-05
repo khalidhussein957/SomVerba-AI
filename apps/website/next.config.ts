@@ -3,6 +3,8 @@ import path from "node:path";
 import createNextIntlPlugin from "next-intl/plugin";
 
 const nextConfig: NextConfig = {
+  // The mocked Word suite must not lock the user's running Word HTTPS server.
+  distDir: process.env.SOMVERBA_WORD_E2E === "1" ? ".next-word-e2e" : ".next",
   transpilePackages: ["@somverba/ui", "@somverba/shared", "@somverba/database"],
   // Node tracing misses pg's Worker-only socket implementation. OpenNext must
   // still resolve it when bundling the shared server modules for workerd.

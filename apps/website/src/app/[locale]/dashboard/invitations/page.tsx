@@ -1,4 +1,5 @@
 "use client";
+import {confirmAction} from "@/lib/app-dialogs";
 
 
 import {useUiText} from "@/i18n/use-ui-text";
@@ -68,7 +69,7 @@ export default function InvitationsPage() {
   };
 
   const onDecline = async (invitationId: Id<"workspaceInvitations">) => {
-    if (!window.confirm("Decline this invitation?")) return;
+    if (!(await confirmAction("Decline this invitation?"))) return;
     setBusyId(invitationId);
     try {
       await decline({ invitationId });
@@ -101,7 +102,7 @@ export default function InvitationsPage() {
   };
 
   const onDeclineOrg = async (invitationId: Id<"organizationInvitations">) => {
-    if (!window.confirm("Decline this invitation?")) return;
+    if (!(await confirmAction("Decline this invitation?"))) return;
     setBusyId(invitationId);
     try {
       await declineOrg({ invitationId });

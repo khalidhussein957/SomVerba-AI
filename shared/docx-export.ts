@@ -2,6 +2,14 @@ import {
   AlignmentType,
   Bookmark,
   Document,
+  ExternalHyperlink,
+  InternalHyperlink,
+  FootnoteReferenceRun,
+  Header,
+  Footer,
+  ImageRun,
+  PageOrientation,
+  type ParagraphChild,
   HeadingLevel,
   LevelFormat,
   Packer,
@@ -32,15 +40,47 @@ type PMNode = {
 };
 
 
-export async function exportDocxDocument(doc:{title:string;contentJson:string}) {
+export type DocxImage = {bytes: Uint8Array; type: "png" | "jpg"};
+export type DocxExportOptions = {resolveImage?: (src: string) => Promise<DocxImage | null>};
+export async function exportDocxDocument(doc:{title:string;contentJson:string}, options: DocxExportOptions = {}) {
     let json: PMNode;
     try {
       json = JSON.parse(doc.contentJson) as PMNode;
     } catch {
-      json = { type: "doc", content: [{ type: "paragraph" }] };
+      throw new Error("The document content could not be read. Reload the document before exporting.");
     }
-    const body = renderDoc(json);
-    const imageCount = countImages(json);
+    if (!json || json.type !== "doc" || !Array.isArray(json.content)) throw new Error("The document content is invalid.");
+    const warnings = new Set<string>();
+    const images = new Map<string, DocxImage>();
+    const attemptedImages = new Set<string>();
+    const footnotes = new Map<string, {id: number; node: PMNode}>();
+    const referencedFootnotes = new Set([...walkNodes(json)].filter(node => node.type === "footnote").map(node => String(node.attrs?.refId)));
+    const orderedLists = new Map<PMNode, string>();
+    let imageBytes = 0;
+    for (const node of walkNodes(json)) {
+      if (node.type === "image" && typeof node.attrs?.src === "string" && !attemptedImages.has(node.attrs.src)) {
+        attemptedImages.add(node.attrs.src);
+        const image = await options.resolveImage?.(node.attrs.src);
+        if (image) {
+          imageBytes += image.bytes.byteLength;
+          if (imageBytes > MAX_DOCX_BYTES) throw new Error("Images exceed the 8 MB Word export limit. Reduce their size before exporting.");
+          images.set(node.attrs.src, image);
+        }
+      }
+      if (node.type === "footnoteItem" && typeof node.attrs?.refId === "string" && referencedFootnotes.has(node.attrs.refId) && !footnotes.has(node.attrs.refId)) footnotes.set(node.attrs.refId, {id: footnotes.size + 1, node});
+      if (node.type === "orderedList") orderedLists.set(node, `sv-ol-${orderedLists.size}`);
+      if (node.type === "orderedList" && node.attrs?.listStyle && node.attrs.listStyle !== "1") warnings.add("Custom list-marker styles use standard Word numbering; review their appearance after export.");
+      if (Array.isArray(node.attrs?.colwidth) && node.attrs.colwidth.some(value => typeof value === "number" && value > 0)) warnings.add("Custom table column widths use Word's automatic sizing; review table layout after export.");
+      if (node.marks?.some(mark => mark.type === "highlight" && mark.attrs?.color && !["yellow", "#ffff00"].includes(String(mark.attrs.color).toLowerCase()))) warnings.add("Custom highlight colors use yellow in Word; review highlighted text after export.");
+      if (node.marks?.some(mark => mark.type === "textStyle" && mark.attrs?.letterSpacing && mark.attrs.letterSpacing !== "normal" && Number.parseFloat(String(mark.attrs.letterSpacing)) !== 0)) warnings.add("Custom letter spacing uses Word's default spacing.");
+      if (node.marks?.some(mark => ["comment", "claim"].includes(mark.type))) warnings.add("Discussion threads and claim metadata stay in SomVerba; their document text is exported.");
+    }
+    const paper = pageMeasurements(json);
+    const ctx: Ctx = {listLevel: 0, images, footnotes, warnings, orderedLists, imageMaxWidth: (paper.width - 2 * paper.margin) / 15};
+    const body = renderDoc(json, ctx).map(section => ({...section, ...pageLayout(json, section)}));
+    const imageCount = [...walkNodes(json)].filter(node => node.type === "image" && !images.has(String(node.attrs?.src ?? ""))).length;
+    if (imageCount) warnings.add(`${imageCount} image(s) could not be embedded; descriptive placeholders remain in the document.`);
+    if (json.attrs?.watermark) warnings.add("The page watermark is not included in the Word export.");
 
     // Numbering config for ordered lists. `docx` needs an explicit
     // definition per numbering reference — we ship a single reference
@@ -53,10 +93,10 @@ export async function exportDocxDocument(doc:{title:string;contentJson:string}) 
     const dx = new Document({
       creator: "SomVerba AI",
       title: doc.title,
+      footnotes: Object.fromEntries([...footnotes.values()].map(({id, node}) => [String(id), {children: [new Paragraph({children: paragraphRuns(node, false, ctx)})]}])),
       numbering: {
-        config: [
-          {
-            reference: "sv-ol",
+        config: [...orderedLists].map(([node, reference]) => ({
+            reference,
             levels: [
               numberingLevel(0, LevelFormat.DECIMAL, "%1."),
               numberingLevel(1, LevelFormat.LOWER_LETTER, "%2."),
@@ -64,9 +104,8 @@ export async function exportDocxDocument(doc:{title:string;contentJson:string}) 
               numberingLevel(3, LevelFormat.DECIMAL, "%4."),
               numberingLevel(4, LevelFormat.LOWER_LETTER, "%5."),
               numberingLevel(5, LevelFormat.LOWER_ROMAN, "%6."),
-            ],
-          },
-        ],
+            ].map(level => ({...level,start: typeof node.attrs?.start === "number" && Number.isSafeInteger(node.attrs.start) && node.attrs.start > 0 ? node.attrs.start : 1})),
+          })),
       },
       sections: body,
     });
@@ -74,12 +113,12 @@ export async function exportDocxDocument(doc:{title:string;contentJson:string}) 
     const buffer = await Packer.toBuffer(dx);
     if (buffer.byteLength > MAX_DOCX_BYTES) {
       throw new Error(
-        `Exported DOCX is ${(buffer.byteLength / 1024 / 1024).toFixed(1)} MB, above the ${(MAX_DOCX_BYTES / 1024 / 1024).toFixed(0)} MB inline limit. Split the document or use the storage-based export (coming soon).`,
+        `Exported DOCX is ${(buffer.byteLength / 1024 / 1024).toFixed(1)} MB, above the ${(MAX_DOCX_BYTES / 1024 / 1024).toFixed(0)} MB inline limit. Split the document or reduce embedded image sizes.`,
       );
     }
     const base64 = buffer.toString("base64");
     const fileName = `${safeFileName(doc.title)}.docx`;
-    return { fileName, base64, imageCount };
+    return { fileName, base64, imageCount, warnings: [...warnings] };
 }
 function numberingLevel(
   level: number,
@@ -122,7 +161,7 @@ type DocxSection = ConstructorParameters<typeof Document>[0]["sections"][number]
  * Any run of "plain" blocks accumulates into a single default
  * section — small docs land as one section like before.
  */
-function renderDoc(root: PMNode): DocxSection[] {
+function renderDoc(root: PMNode, ctx: Ctx): DocxSection[] {
   sectionBookmarkCounter = 0;
   columnBookmarkCounter = 0;
   const sections: DocxSection[] = [];
@@ -158,7 +197,7 @@ function renderDoc(root: PMNode): DocxSection[] {
       const count = child.attrs?.count === 3 ? 3 : 2;
       const bookmarkId = `sv-columns-${columnBookmarkCounter++}-${count}`;
       const rendered = (child.content ?? []).flatMap((c) =>
-        renderBlock(c, { listLevel: 0 }),
+        renderBlock(c, ctx),
       );
       const columnChildren: (Paragraph | Table)[] = [
         new Paragraph({
@@ -181,7 +220,7 @@ function renderDoc(root: PMNode): DocxSection[] {
       });
       continue;
     }
-    for (const emitted of renderBlock(child, { listLevel: 0 })) {
+    for (const emitted of renderBlock(child, ctx)) {
       current.push(emitted);
     }
   }
@@ -206,6 +245,11 @@ function renderDoc(root: PMNode): DocxSection[] {
 
 type Ctx = {
   listLevel: number;
+  images?: Map<string, DocxImage>;
+  footnotes?: Map<string, {id: number; node: PMNode}>;
+  warnings?: Set<string>;
+  orderedLists?: Map<PMNode, string>;
+  imageMaxWidth?: number;
   // Extra left-indent (in twentieths of a point) applied to any
   // paragraph emitted underneath a blockquote. Nested quotes stack.
   indentLeft?: number;
@@ -275,23 +319,21 @@ function renderBlock(node: PMNode, ctx: Ctx): (Paragraph | Table)[] {
       ];
     }
     case "image": {
-      // No fetch inside the translator; drop a placeholder run that
-      // references the src so the exported document at least points
-      // at the asset. Client surfaces a note about this limitation.
-      const src = String(node.attrs?.src ?? "");
-      const alt = String(node.attrs?.alt ?? "image");
-      return [
-        new Paragraph({
-          indent: indentFromCtx(ctx),
-          children: [
-            new TextRun({
-              text: `[Image: ${alt}${src ? ` — ${src}` : ""}]`,
-              italics: true,
-            }),
-          ],
-        }),
-      ];
+      const src = String(node.attrs?.src ?? ""), alt = String(node.attrs?.alt ?? "image");
+      const image = ctx.images?.get(src);
+      const children: ParagraphChild[] = image ? [new ImageRun({type: image.type, data: image.bytes, transformation: imageDimensions(image, node, ctx.imageMaxWidth), altText: {title: alt, description: alt, name: alt}})] : [new TextRun({text: `[Image: ${alt}]`, italics: true})];
+      return [new Paragraph({indent: indentFromCtx(ctx), children}), ...(node.attrs?.caption ? [new Paragraph({children: [new TextRun({text: String(node.attrs.caption), italics: true})]})] : [])];
     }
+    case "footnoteList": {
+      // The editor deliberately retains notes after their body reference is deleted.
+      // Native Word footnotes without a reference are invisible, so keep those notes in the body.
+      const orphaned = (node.content ?? []).filter(item => ctx.footnotes?.get(String(item.attrs?.refId))?.node !== item);
+      if (orphaned.length) ctx.warnings?.add("Unreferenced footnotes were preserved as ordinary text at the end of the document.");
+      return orphaned.map(item => new Paragraph({children: paragraphRuns(item, false, ctx)}));
+    }
+    case "mathBlock":
+      ctx.warnings?.add("Equations are exported as editable LaTeX text, not Word equation objects.");
+      return [new Paragraph({children: [new TextRun({text: String(node.attrs?.expr ?? node.attrs?.latex ?? node.attrs?.expression ?? ""), font: "Consolas"})]})];
     case "table":
       return [renderTable(node, ctx)];
     case "columns": {
@@ -349,19 +391,21 @@ function renderList(
   const out: (Paragraph | Table)[] = [];
   const level = Math.min(ctx.listLevel, 5); // docx numbering cap
   for (const item of node.content ?? []) {
+    let firstParagraph = true;
     for (const child of item.content ?? []) {
       if (child.type === "paragraph") {
         out.push(
           new Paragraph({
-            children: paragraphRuns(child),
+            children: paragraphRuns(child, false, ctx),
             indent: indentFromCtx(ctx),
             numbering:
-              kind === "number"
-                ? { reference: "sv-ol", level }
+              kind === "number" && firstParagraph
+                ? { reference: ctx.orderedLists?.get(node) ?? "sv-ol", level }
                 : undefined,
-            bullet: kind === "bullet" ? { level } : undefined,
+            bullet: kind === "bullet" && firstParagraph ? { level } : undefined,
           }),
         );
+        firstParagraph = false;
       } else if (child.type === "bulletList" || child.type === "orderedList") {
         // Nested list — recurse with incremented depth so numbering
         // levels advance and bullets render with proper indent.
@@ -390,7 +434,7 @@ function renderTaskList(node: PMNode, ctx: Ctx): Paragraph[] {
         out.push(
           new Paragraph({
             indent: indentFromCtx(ctx),
-            children: [new TextRun({ text: prefix }), ...paragraphRuns(c)],
+            children: [new TextRun({ text: prefix }), ...paragraphRuns(c, false, ctx)],
           }),
         );
       } else {
@@ -417,11 +461,14 @@ function renderParagraph(
   } = {},
 ): Paragraph {
   const align = mapAlign(node.attrs?.textAlign as string | undefined);
+  const hanging = cssTwips(node.attrs?.hangingIndent);
+  const line = Number(node.attrs?.lineHeight);
   return new Paragraph({
     heading: extra.headingLevel,
     alignment: align,
-    indent: indentFromCtx(ctx),
-    children: paragraphRuns(node),
+    indent: hanging ? {left: (ctx.indentLeft ?? 0) + hanging, hanging} : indentFromCtx(ctx),
+    spacing: {before: cssTwips(node.attrs?.spaceBefore), after: cssTwips(node.attrs?.spaceAfter), line: Number.isFinite(line) && line > 0 ? Math.round(line * 240) : undefined},
+    children: paragraphRuns(node, false, ctx),
   });
 }
 
@@ -430,16 +477,29 @@ function indentFromCtx(ctx: Ctx): { left: number } | undefined {
   return { left: ctx.indentLeft };
 }
 
-function paragraphRuns(node: PMNode, forceBold = false): TextRun[] {
-  const runs: TextRun[] = [];
+function paragraphRuns(node: PMNode, forceBold = false, ctx: Ctx = {listLevel: 0}): ParagraphChild[] {
+  const runs: ParagraphChild[] = [];
   for (const child of node.content ?? []) {
-    runs.push(...inlineRuns(child, forceBold));
+    runs.push(...inlineRuns(child, forceBold, ctx));
   }
   if (runs.length === 0) runs.push(new TextRun({ text: "", bold: forceBold }));
   return runs;
 }
 
-function inlineRuns(node: PMNode, forceBold = false): TextRun[] {
+function inlineRuns(node: PMNode, forceBold = false, ctx: Ctx = {listLevel: 0}): ParagraphChild[] {
+  if (node.type === "mention") return [new TextRun(`@${String(node.attrs?.name ?? "User")}`)];
+  if (node.type === "footnote") {
+    const note = ctx.footnotes?.get(String(node.attrs?.refId));
+    if (note) return [new FootnoteReferenceRun(note.id)];
+    ctx.warnings?.add("A footnote reference has no matching note; check it before sharing.");
+    return [new TextRun("[Missing footnote]")];
+  }
+  if (node.type === "mathInline") {
+    ctx.warnings?.add("Equations are exported as editable LaTeX text, not Word equation objects.");
+    return [new TextRun({text: String(node.attrs?.expr ?? node.attrs?.latex ?? node.attrs?.expression ?? ""), font: "Consolas"})];
+  }
+  if (node.type === "bookmark") return [new Bookmark({id: String(node.attrs?.name ?? "bookmark"), children: []})];
+  if (node.type === "crossReference") return [new InternalHyperlink({anchor: String(node.attrs?.name ?? "bookmark"), children: [new TextRun(String(node.attrs?.name ?? "Reference"))]})];
   if (node.type === "hardBreak") {
     return [new TextRun({ break: 1 })];
   }
@@ -475,6 +535,8 @@ function inlineRuns(node: PMNode, forceBold = false): TextRun[] {
     size: style.size, // half-points
     smallCaps: style.smallCaps,
   });
+  const href = node.marks?.find(mark => mark.type === "link")?.attrs?.href;
+  if (typeof href === "string" && /^(https?:\/\/|mailto:)/i.test(href)) return [new ExternalHyperlink({link: href, children: [run]})];
   return [run];
 }
 
@@ -566,9 +628,9 @@ function renderTable(node: PMNode, ctx: Ctx): Table {
         // TextRun.options (a private field that would break on any
         // docx version bump).
         if (isHeader && c.type === "paragraph") {
-          return [new Paragraph({ children: paragraphRuns(c, true) })];
+          return [new Paragraph({ children: paragraphRuns(c, true, ctx) })];
         }
-        return renderBlock(c, ctx).filter((p): p is Paragraph => p instanceof Paragraph);
+        return renderBlock(c, ctx);
       });
       cells.push(
         new TableCell({
@@ -597,12 +659,6 @@ function renderTable(node: PMNode, ctx: Ctx): Table {
 function collectPlainText(node: PMNode): string {
   if (node.type === "text") return node.text ?? "";
   return (node.content ?? []).map(collectPlainText).join("");
-}
-
-function countImages(node: PMNode): number {
-  let count = node.type === "image" ? 1 : 0;
-  for (const child of node.content ?? []) count += countImages(child);
-  return count;
 }
 
 function mapAlign(a: string | undefined) {
@@ -641,9 +697,55 @@ function clamp(n: number, lo: number, hi: number): number {
 }
 
 function safeFileName(s: string): string {
-  const trimmed = (s || "Untitled").trim();
+  const trimmed = s?.trim() || "Untitled";
   return trimmed
     .replace(/[\\/:*?"<>|]/g, "-")
     .replace(/\s+/g, " ")
     .slice(0, 80);
+}
+
+function* walkNodes(node: PMNode): Generator<PMNode> {
+  yield node;
+  for (const child of node.content ?? []) yield* walkNodes(child);
+}
+function pageMeasurements(root: PMNode) {
+  const sizes: Record<string, [number, number]> = {Letter: [12240,15840], A4: [11906,16838], Legal: [12240,20160], A5: [8391,11906]};
+  const [width,height] = sizes[String(root.attrs?.paperSize)] ?? sizes.Letter;
+  const margin = root.attrs?.margin === "narrow" ? 720 : root.attrs?.margin === "wide" ? 2160 : 1440;
+  return {width: root.attrs?.orientation === "landscape" ? height : width,height: root.attrs?.orientation === "landscape" ? width : height,margin};
+}
+function pageLayout(root: PMNode, section: DocxSection): Partial<DocxSection> {
+  // docx swaps the supplied portrait dimensions itself for landscape.
+  const sizes: Record<string, [number, number]> = {Letter: [12240,15840], A4: [11906,16838], Legal: [12240,20160], A5: [8391,11906]};
+  const [width,height] = sizes[String(root.attrs?.paperSize)] ?? sizes.Letter;
+  const {margin} = pageMeasurements(root);
+  return {
+    properties: {...section.properties, page: {size: {width,height,orientation: root.attrs?.orientation === "landscape" ? PageOrientation.LANDSCAPE : PageOrientation.PORTRAIT}, margin: {top: margin,bottom: margin,left: margin,right: margin}}},
+    headers: root.attrs?.headerText ? {default: new Header({children: [new Paragraph(String(root.attrs.headerText))]})} : undefined,
+    footers: root.attrs?.footerText ? {default: new Footer({children: [new Paragraph(String(root.attrs.footerText))]})} : undefined,
+  };
+}
+function imageDimensions(image: DocxImage, node: PMNode, maxWidth = 576) {
+  const bytes = Buffer.from(image.bytes);
+  let width = 480, height = 320;
+  if (image.type === "png" && bytes.length >= 24) {width = bytes.readUInt32BE(16); height = bytes.readUInt32BE(20);}
+  else if (image.type === "jpg") {
+    for (let offset = 2; offset + 9 < bytes.length;) {
+      if (bytes[offset] !== 255) break;
+      const marker = bytes[offset + 1], length = bytes.readUInt16BE(offset + 2);
+      if ([192,193,194].includes(marker)) {height = bytes.readUInt16BE(offset + 5);width = bytes.readUInt16BE(offset + 7);break;}
+      if (length < 2) break;offset += length + 2;
+    }
+  }
+  if (!width || !height) {width = 480;height = 320;}
+  const requested = Number(node.attrs?.width);
+  const scale = Math.min(1, (Number.isFinite(requested) && requested > 0 ? requested : maxWidth) / width, maxWidth / width, 768 / height);
+  return {width: Math.max(1, Math.round(width * scale)),height: Math.max(1, Math.round(height * scale))};
+}
+function cssTwips(value: unknown): number | undefined {
+  if (typeof value !== "string") return undefined;
+  const match = /^(\d+(?:\.\d+)?)(px|pt|in|cm|mm)$/.exec(value.trim());
+  if (!match) return undefined;
+  const factors: Record<string, number> = {px:15,pt:20,in:1440,cm:1440/2.54,mm:1440/25.4};
+  return Math.round(Number(match[1]) * factors[match[2]]);
 }

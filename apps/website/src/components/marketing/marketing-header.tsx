@@ -10,6 +10,7 @@ import {LanguageSwitcher} from "@/i18n/language-switcher";
 import {Sheet, SheetContent, SheetTitle, SheetTrigger} from "@/components/ui/sheet";
 import {saveLandingDraft} from "@/lib/landing-draft";
 import {scrollToTop} from "@/lib/scroll";
+import {usePostgresSession} from "@/lib/postgres/session";
 import styles from "./marketing-header.module.css";
 
 const links = [
@@ -41,6 +42,9 @@ function Brand({onNavigate}: {onNavigate?: () => void}) {
 export function MarketingHeader() {
   const ui = useUiText();
   const pathname = usePathname();
+  const signedIn = !!usePostgresSession().data?.user;
+  const destination = signedIn ? "/dashboard" : "/auth/sign-up";
+  const actionLabel = signedIn ? "Dashboard" : "Get started";
   const [open, setOpen] = useState(false);
   useEffect(() => {
     const desktop = window.matchMedia("(min-width: 1100px)");
@@ -70,11 +74,11 @@ export function MarketingHeader() {
         </nav>
         <div className={styles.actions}>
           <div className={styles.language}><LanguageSwitcher /></div>
-          <Link href="/auth/sign-in" className={styles.signIn} onClick={authNavigate}>{ui("Sign in")}</Link>
-          <Link href="/auth/sign-up" className={styles.start} onClick={authNavigate}>{ui("Get started")}</Link>
+          {!signedIn && <Link href="/auth/sign-in" className={styles.signIn} onClick={authNavigate}>{ui("Sign in")}</Link>}
+          <Link href={destination} className={styles.start} onClick={authNavigate}>{ui(actionLabel)}</Link>
         </div>
         <div className={styles.mobileActions}>
-          <Link href="/auth/sign-up" className={styles.start} onClick={authNavigate}>{ui("Get started")}</Link>
+          <Link href={destination} className={styles.start} onClick={authNavigate}>{ui(actionLabel)}</Link>
           <Sheet open={open} onOpenChange={setOpen}>
             <SheetTrigger asChild>
               <button type="button" className={styles.menuButton} aria-label={ui("Open navigation")}><Menu size={22} aria-hidden /></button>
@@ -90,8 +94,8 @@ export function MarketingHeader() {
               </nav>
               <div className={styles.panelFooter}>
                 <div className={styles.panelLanguage}><span>{ui("Language")}</span><LanguageSwitcher /></div>
-                <Link href="/auth/sign-up" className={styles.start} onClick={authNavigate}>{ui("Get started")}</Link>
-                <Link href="/auth/sign-in" className={styles.panelSignIn} onClick={authNavigate}>{ui("Sign in")}</Link>
+                <Link href={destination} className={styles.start} onClick={authNavigate}>{ui(actionLabel)}</Link>
+                {!signedIn && <Link href="/auth/sign-in" className={styles.panelSignIn} onClick={authNavigate}>{ui("Sign in")}</Link>}
               </div>
             </SheetContent>
           </Sheet>

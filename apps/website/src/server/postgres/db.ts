@@ -37,5 +37,5 @@ export async function transaction<T>(db: Pool, work: (client: PoolClient) => Pro
 }
 
 export class ApiError extends Error {
-  constructor(public status: number, message: string) { super(message); }
+  constructor(public status: number, message: string, public code?: string) { super(message); }
 }

@@ -75,7 +75,27 @@ export function editorOperations(db:Pool){
  case 'importDocx.fromGoogleDocs':{const result=await importGoogleDoc(z.string().max(2048).parse(a.url));return {...result,json:await files.importImages(user,result.json)};}
  case 'files.retryProcessing':{const row=(await db.query('SELECT user_id,workspace_id,name FROM sv_editor_uploads WHERE id=$1',[a.fileId??a.id])).rows[0];if(!row)throw new ApiError(404,'File not found');await fileAccess(db,user,row,true);await files.process(user,{storageId:a.fileId??a.id,workspaceId:row.workspace_id,name:row.name});return null;}
  case 'importDocx.run':return files.convert(user,id.parse(a.storageId),a.documentId===undefined?undefined:id.parse(a.documentId));
- case 'exportDocx.run':{const doc=await document(user,key());return exportDocxDocument(doc);}
+ case 'exportDocx.run':{
+  const documentId=key();
+  const expectedVersion=z.number().int().nonnegative().optional().parse(a.expectedVersion);
+  const expectedRevision=z.number().int().nonnegative().optional().parse(a.expectedRevision);
+  const doc=await transaction(db,async tx=>{
+   await documentAccess(tx,user,documentId);
+   const row=(await tx.query('SELECT title,content,version,revision FROM sv_documents WHERE id=$1',[documentId])).rows[0];
+   if(!row)throw new ApiError(404,'Document not found');
+   if((expectedVersion!==undefined&&row.version!==expectedVersion)||(expectedRevision!==undefined&&row.revision!==expectedRevision))throw new ApiError(409,'The document changed while preparing the export. Wait for saving to finish and export again.');
+   return {title:row.title,contentJson:JSON.stringify(row.content)};
+  });
+  return exportDocxDocument(doc,{resolveImage:async src=>{
+   // Resolve only local uploads through their existing access check; never fetch arbitrary URLs.
+   const match=/^\/api\/postgres\/files\/([a-f0-9-]{36})$/.exec(src);if(!match)return null;
+   try {
+    const response=await files.download(user,match[1]),type=response.headers.get('content-type');
+    if(type!=='image/png'&&type!=='image/jpeg')return null;
+    return {bytes:new Uint8Array(await response.arrayBuffer()),type:type==='image/png'?'png':'jpg'};
+   } catch(error){if(error instanceof ApiError&&[403,404,409].includes(error.status))return null;throw error;}
+  }});
+ }
  default:return editorInteractions(db)(user,name,a);
  }
  };

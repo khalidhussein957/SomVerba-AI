@@ -1,5 +1,7 @@
 "use client";
 
+import {confirmAction} from "@/lib/app-dialogs";
+
 
 import {useUiText} from "@/i18n/use-ui-text";
 import { Dialog } from "@base-ui/react/dialog";
@@ -14,12 +16,10 @@ import type { Id } from "@/lib/postgres/ids";
 
 import {
   AlertTriangle,
-  BookOpen,
   Eye,
   Loader2,
   Maximize2,
   Minimize2,
-  PanelTop,
   PanelRightClose,
   PanelRightOpen,
   Sparkles,
@@ -40,6 +40,7 @@ import { convertDocx } from "@/lib/import-docx";
 
 
 import { useUIStore } from "@/stores/ui";
+import {prepareDocumentExport} from "./prepare-document-export";
 import { CompactToolbar } from "./compact-toolbar";
 import { MarginNotes } from "./margin-notes";
 import { EditorRibbon } from "./editor-ribbon";
@@ -197,6 +198,9 @@ function DocumentEditorUI({docId,controls}:{docId:Id<"documents">;controls:Edito
   const importFileInputRef = useRef<HTMLInputElement>(null);
 
   const [title, setTitle] = useState("");
+  const [exportWarnings, setExportWarnings] = useState<string[]>([]);
+  const [exportBusy, setExportBusy] = useState(false);
+  const exportInProgress = useRef(false);
   const [saveStatus, setSaveStatus] = useState<SaveStatus>("idle");
   // `suggestionSeed` locks in the ProseMirror range (from/to) + the
   // original text at the moment the user clicked an AI action. The
@@ -226,11 +230,9 @@ function DocumentEditorUI({docId,controls}:{docId:Id<"documents">;controls:Edito
   const focusMode = useUIStore((s) => s.focusMode);
   const toggleFocusMode = useUIStore((s) => s.toggleFocusMode);
   const setFocusMode = useUIStore((s) => s.setFocusMode);
-  const ribbonVisible = useUIStore((s) => s.ribbonVisible);
-  const setRibbonVisible = useUIStore((s) => s.setRibbonVisible);
   // Focus mode belongs to the editor: leaving it (All documents, the
   // sidebar, back button) must bring the app chrome back.
-  useEffect(() => () => setFocusMode(false), [setFocusMode]);
+  useEffect(() => () => {setFocusMode(false); setPanelOpen(false);}, [setFocusMode, setPanelOpen]);
   const wordCountGoal = useUIStore(
     (s) => s.wordCountGoals[String(docId)] ?? null,
   );
@@ -424,8 +426,9 @@ function DocumentEditorUI({docId,controls}:{docId:Id<"documents">;controls:Edito
   // Saves still on the wire; a reload/close would kill them, so the
   // beforeunload handler below warns while this is non-zero.
   const savesInFlight = useRef(0);
+  const lastTitleSaveError = useRef<unknown>(null);
   const persist = useCallback(
-    async (patch: { title?: string; contentJson?: string }) => {
+    async (patch: { title?: string; contentJson?: string; expectedRevision?: number }) => {
       const backoffMs = [500, 1000, 2000];
       let lastError: unknown = null;
       savesInFlight.current++;
@@ -434,7 +437,8 @@ function DocumentEditorUI({docId,controls}:{docId:Id<"documents">;controls:Edito
           try {
             setSaveStatus(attempt === 0 ? "saving" : "retrying");
             if(patch.contentJson)await controls.flush();
-            await updateContent({ id: docId, title:patch.title, expectedRevision:doc?.revision });
+            await updateContent({ id: docId, title:patch.title, expectedRevision:patch.expectedRevision ?? doc?.revision });
+            if (patch.title !== undefined) lastTitleSaveError.current = null;
             setSaveStatus("saved");
             return;
           } catch (err) {
@@ -448,6 +452,7 @@ function DocumentEditorUI({docId,controls}:{docId:Id<"documents">;controls:Edito
         savesInFlight.current--;
       }
       setSaveStatus("error");
+      if (patch.title !== undefined) lastTitleSaveError.current = lastError;
       toast.error(
         `Save failed after 3 attempts: ${errorMessage(lastError, "unknown error")}`,
       );
@@ -456,7 +461,7 @@ function DocumentEditorUI({docId,controls}:{docId:Id<"documents">;controls:Edito
   );
 
   const debouncedSaveTitle = useDebouncedCallback(
-    (nextTitle: string) => void persist({ title: nextTitle }),
+    (nextTitle: string, expectedRevision: number | undefined) => void persist({ title: nextTitle, expectedRevision }),
     500,
   );
 
@@ -659,7 +664,7 @@ function DocumentEditorUI({docId,controls}:{docId:Id<"documents">;controls:Edito
   }, [editor, focusMode, panelOpen, setPanelOpen, toggleFocusMode]);
 
   const onDelete = async () => {
-    if (!window.confirm("Delete this document? This can't be undone.")) return;
+    if (!await confirmAction("Delete this document? This can't be undone.")) return;
     try {
       await remove({ id: docId });
       router.replace("/dashboard/documents");
@@ -669,14 +674,16 @@ function DocumentEditorUI({docId,controls}:{docId:Id<"documents">;controls:Edito
   };
 
   /**
-   * Export the current document. Uses browser download of a Blob so
-   * we don't need a round-trip to the server. DOCX / PDF need a heavier
-   * server-side conversion pipeline — deferred to a follow-up.
+   * Export the current document. DOCX waits for saved edits and is generated
+   * on the server; the other formats use the live editor in the browser.
    */
   const onExport = async (
     format: "html" | "markdown" | "text" | "docx" | "pdf",
   ) => {
-    if (!editor) return;
+    if (!editor || exportInProgress.current) return;
+    exportInProgress.current = true;
+    setExportBusy(true);
+    try {
     const filename =
       (title.trim() || "Untitled").replace(/[^\w\s-]/g, "").replace(/\s+/g, "-") ||
       "document";
@@ -685,8 +692,24 @@ function DocumentEditorUI({docId,controls}:{docId:Id<"documents">;controls:Edito
     if (format === "docx") {
       const t = toast.loading("Building DOCX…");
       try {
-        const { fileName, base64, imageCount } = await exportDocxAction({
-          documentId: docId,
+        const saved = await prepareDocumentExport({
+          flush: controls.flush,
+          settleTitle: async () => {
+            // Flush only an actual local edit, retaining the revision captured
+            // when it was typed. A clean cached title must never rename a
+            // collaborator's newer document during export.
+            debouncedSaveTitle.flush();
+            const deadline = Date.now() + 20_000;
+            while (savesInFlight.current > 0) {
+              if (editor.isDestroyed || Date.now() > deadline) throw new Error("Wait for title saving to finish, then export again.");
+              await new Promise(resolve => setTimeout(resolve, 50));
+            }
+            if (lastTitleSaveError.current) throw new Error("Your title could not be saved. Resolve the save error before exporting.");
+          },
+          read: () => callEditor(api.documents.get, {id: docId}),
+        });
+        const { fileName, base64, warnings = [] } = await exportDocxAction({
+          documentId: docId, ...saved,
         });
         const bin = atob(base64);
         const bytes = new Uint8Array(bin.length);
@@ -696,14 +719,8 @@ function DocumentEditorUI({docId,controls}:{docId:Id<"documents">;controls:Edito
         });
         triggerDownload(blob, fileName);
         toast.success("Exported as DOCX.", { id: t });
-        // The translator can't inline image binaries yet — surface
-        // the placeholder note once so users aren't surprised when
-        // they open the file and see `[Image: alt — url]` runs.
-        if (imageCount > 0) {
-          toast.info(
-            `${imageCount} image${imageCount === 1 ? "" : "s"} rendered as placeholder text — inline image support arrives in a follow-up.`,
-          );
-        }
+        setExportWarnings(warnings);
+        if (warnings.length) toast.warning(warnings.join(" "));
       } catch (err) {
         toast.error(errorMessage(err, "DOCX export failed."), {
           id: t,
@@ -777,6 +794,10 @@ function DocumentEditorUI({docId,controls}:{docId:Id<"documents">;controls:Edito
     const blob = new Blob([content], { type: `${mime};charset=utf-8` });
     triggerDownload(blob, `${filename}.${ext}`);
     toast.success(`Exported as ${ext.toUpperCase()}.`);
+    } finally {
+      exportInProgress.current = false;
+      setExportBusy(false);
+    }
   };
 
   const onPrint = () => {
@@ -1335,14 +1356,14 @@ function DocumentEditorUI({docId,controls}:{docId:Id<"documents">;controls:Edito
     : 0;
 
   return (
-    <div className="grid gap-6">
+    <div className={`mx-auto grid w-full gap-4 ${panelOpen ? "max-w-7xl" : "max-w-4xl"}`}>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <Link
           href="/dashboard/documents"
           className="text-xs font-semibold text-muted-foreground hover:text-foreground"
         >
           {ui("← All documents")}</Link>
-        <div className="flex items-center gap-3 text-xs text-muted-foreground">
+        <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
           <CollabPresence docId={docId} />
           <SaveIndicator
             status={worstStatus(
@@ -1350,17 +1371,6 @@ function DocumentEditorUI({docId,controls}:{docId:Id<"documents">;controls:Edito
               unsynced ? "saving" : "saved",
             )}
           />
-          <span className="inline-flex items-center gap-1.5">
-            {grammarLoading ? (
-              <>
-                <Loader2 className="size-3 animate-spin text-primary" />
-                {ui("Suggesting…")}</>
-            ) : (
-              <>
-                <BookOpen className="size-3 text-primary" />
-                {ui("Live suggestions on")}</>
-            )}
-          </span>
           {truncated && (
             <span
               className="inline-flex items-center gap-1.5 rounded-full bg-destructive/10 px-2 py-0.5 text-[10px] font-semibold text-destructive"
@@ -1388,19 +1398,6 @@ function DocumentEditorUI({docId,controls}:{docId:Id<"documents">;controls:Edito
           <Button
             variant="outline"
             size="sm"
-            onClick={() => setRibbonVisible(!ribbonVisible)}
-            aria-pressed={ribbonVisible}
-            title={
-              ribbonVisible
-                ? ui("Switch to the compact toolbar")
-                : ui("Show the full ribbon (insert, layout, references, export)")
-            }
-          >
-            <PanelTop className="size-4" />
-            {ui("Ribbon")}</Button>
-          <Button
-            variant="outline"
-            size="sm"
             onClick={toggleFocusMode}
             aria-label={focusMode ? ui("Exit focus mode") : ui("Enter focus mode")}
             title={focusMode ? ui("Exit focus mode") : ui("Enter focus mode")}
@@ -1416,48 +1413,51 @@ function DocumentEditorUI({docId,controls}:{docId:Id<"documents">;controls:Edito
             variant="outline"
             size="sm"
             onClick={() => setPanelOpen(!panelOpen)}
-            aria-label={panelOpen ? ui("Hide suggestions") : ui("Show suggestions")}
+            aria-label={panelOpen ? ui("Close assistant") : ui("Open assistant")}
           >
             {panelOpen ? (
               <PanelRightClose className="size-4" />
             ) : (
               <PanelRightOpen className="size-4" />
             )}
-            {panelOpen ? ui("Hide") : ui("Show")}
+            {panelOpen ? ui("Close assistant") : ui("Research & AI")}
             {!panelOpen && grammarCount > 0 && (
               <span className="ms-1 rounded-full bg-primary px-1.5 text-[10px] font-bold text-primary-foreground">
                 {grammarCount}
               </span>
             )}
           </Button>
-          {canEdit && (
-            <Button variant="outline" size="sm" onClick={onDelete}>
-              {ui("Delete")}</Button>
-          )}
         </div>
       </div>
+
+      {exportWarnings.length > 0 && <aside role="status" className="rounded-lg border border-border bg-muted/30 p-3 text-sm">
+        <p className="font-medium">{ui("DOCX export notes")}</p>
+        <ul className="mt-1 list-disc space-y-1 ps-5">{exportWarnings.map(warning => <li key={warning}>{warning}</li>)}</ul>
+        <Button variant="ghost" size="sm" className="mt-2" onClick={() => setExportWarnings([])}>{ui("Dismiss")}</Button>
+      </aside>}
 
       <Input
         value={title}
         onChange={(e) => {
           setTitle(e.target.value);
-          debouncedSaveTitle(e.target.value);
+          debouncedSaveTitle(e.target.value, doc?.revision);
         }}
         placeholder={ui("Untitled")}
-        readOnly={!canEdit}
-        className="h-14 rounded-none border-0 bg-transparent px-8 text-3xl font-semibold tracking-tight shadow-none focus-visible:ring-0 read-only:cursor-default"
+        readOnly={!canEdit || exportBusy}
+        aria-label={ui("Document title")}
+        className="h-14 rounded-lg border-transparent bg-transparent px-2 text-2xl font-semibold tracking-tight shadow-none md:text-3xl focus-visible:ring-2 read-only:cursor-default"
       />
 
       <div
         className={
           panelOpen
-            ? "grid gap-6 lg:grid-cols-[minmax(0,1fr)_22rem]"
-            : "grid gap-6"
+            ? "grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_20rem]"
+            : "grid gap-5"
         }
       >
-        <div className="grid min-w-0 gap-3">
-          {ribbonVisible && (
+        <div className="grid min-w-0 content-start gap-0 overflow-hidden rounded-xl border border-border bg-card">
             <EditorRibbon
+              toolbar={actions => <CompactToolbar editor={editor} canEdit={canEdit} wordCount={wordCount} actions={actions} />}
               editor={editor}
               canEdit={canEdit}
               hasSelection={hasSelection}
@@ -1472,6 +1472,7 @@ function DocumentEditorUI({docId,controls}:{docId:Id<"documents">;controls:Edito
               onInsertImage={(file) => void onInsertImage(file)}
               onImportDocx={() => importFileInputRef.current?.click()}
               onExport={onExport}
+              exportBusy={exportBusy}
               onPrint={onPrint}
               onDelete={() => void onDelete()}
               panelOpen={panelOpen}
@@ -1484,10 +1485,9 @@ function DocumentEditorUI({docId,controls}:{docId:Id<"documents">;controls:Edito
                 setCitationStyle(String(docId), style)
               }
             />
-          )}
           <div
             ref={editorCardRef}
-            className="relative overflow-hidden rounded-2xl border border-border bg-card"
+            className="relative min-h-[65svh] overflow-x-auto bg-card [&_.sv-editor-root]:min-h-[65svh] [&_.sv-editor-root]:rounded-none [&_.sv-editor-root]:border-0 [&_.sv-editor-root]:py-10 [&_.sv-editor-root]:outline-none"
           >
             <EditorContent editor={editor} />
             <MarginNotes
@@ -1500,17 +1500,10 @@ function DocumentEditorUI({docId,controls}:{docId:Id<"documents">;controls:Edito
               }}
             />
           </div>
-          {!ribbonVisible && (
-            <CompactToolbar
-              editor={editor}
-              canEdit={canEdit}
-              wordCount={wordCount}
-            />
-          )}
         </div>
 
         {panelOpen && (
-          <div className="lg:sticky lg:top-6 lg:h-[calc(100svh-6rem)]">
+          <div className="xl:sticky xl:top-6 xl:h-[calc(100svh-12rem)]">
             <EditorRightPanel
               activeTab={panelTab}
               onTabChange={setPanelTab}

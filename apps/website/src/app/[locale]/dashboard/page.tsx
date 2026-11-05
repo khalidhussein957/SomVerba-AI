@@ -153,7 +153,7 @@ export default function DashboardPage() {
             </ul>
           )}
       </section>
-      <p className={styles.planLink}><Link href="/dashboard/subscription">{ui("Manage your plan and AI usage")} <ArrowUpRight className="size-4"/></Link></p>
+      <div className={`${styles.planLink} flex flex-wrap gap-4`}><Link href="/dashboard/subscription">{ui("Plans & billing")} <ArrowUpRight className="size-4"/></Link><Link href="/dashboard/usage">{ui("Usage")} <ArrowUpRight className="size-4"/></Link></div>
     </div>
   );
 }

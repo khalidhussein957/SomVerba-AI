@@ -20,13 +20,34 @@ test('assistant conversations survive refresh and unavailable AI can be retried 
  await page.getByRole('button',{name:'Send',exact:true}).click();await expect.poll(()=>attempts).toBe(2);await expect(composer).toHaveValue('Keep my unsent question');
  await page.reload();await page.getByRole('button',{name:'Chat history',exact:true}).click();await page.getByRole('button',{name:new RegExp(title)}).click();await expect(composer).toBeVisible();
  await page.getByRole('button',{name:'Chat history',exact:true}).click();
- const row=page.locator('li').filter({has:page.getByRole('button',{name:new RegExp(title)})});page.once('dialog',dialog=>dialog.accept());await row.getByRole('button',{name:'Delete conversation'}).click();await expect(page.getByRole('button',{name:new RegExp(title)})).toHaveCount(0);
+ const row=page.locator('li').filter({has:page.getByRole('button',{name:new RegExp(title)})});
+ // WebKit does not always focus buttons on pointer activation. Establish the
+ // opener explicitly so this assertion tests restoration of a known focus.
+ await row.getByRole('button',{name:'Delete conversation'}).focus();
+ await row.getByRole('button',{name:'Delete conversation'}).click();
+ const confirmation=page.getByRole('dialog',{name:'Confirm action',exact:true});
+ await expect(confirmation).toContainText('Delete this conversation?');
+ await expect(confirmation.getByRole('button',{name:'Cancel',exact:true})).toBeFocused();
+ await confirmation.getByRole('button',{name:'Cancel',exact:true}).click();
+ await expect(confirmation).toHaveCount(0);
+ await expect(row).toBeVisible();
+ await expect(row.getByRole('button',{name:'Delete conversation'})).toBeFocused();
+ await row.getByRole('button',{name:'Delete conversation'}).click();
+ await expect(confirmation.getByRole('button',{name:'Cancel',exact:true})).toBeFocused();
+ await page.keyboard.press('Escape');
+ await expect(confirmation).toHaveCount(0);
+ await expect(row).toBeVisible();
+ await row.getByRole('button',{name:'Delete conversation'}).click();
+ await confirmation.getByRole('button',{name:'Confirm',exact:true}).click();
+ await expect(page.getByRole('button',{name:new RegExp(title)})).toHaveCount(0);
 });
 
 test('subscription and credits load from PostgreSQL while ordinary users cannot access administration',async({page})=>{
  const errors:string[]=[];page.on('pageerror',error=>errors.push(error.message));await login(page);await openSubscription(page);
- await expect(page.getByRole('heading',{name:'Subscription',exact:true})).toBeVisible();await expect(page.getByRole('heading',{name:'AI credits',exact:true})).toBeVisible();
+ await expect(page.getByRole('heading',{name:'Plans & billing',exact:true})).toBeVisible();await expect(page.getByRole('heading',{name:'AI credits',exact:true})).toHaveCount(0);
  await expect(page.getByRole('heading',{name:'Invoices',exact:true})).toBeVisible();await expect(page.getByRole('button',{name:'Checkout not configured'}).first()).toBeVisible();
+ await page.getByRole('link',{name:'Usage',exact:true}).last().click();
+ await expect(page.getByRole('heading',{name:'AI credits',exact:true})).toBeVisible();
  const access=await page.request.get('/api/postgres/admin/access');expect(await access.json()).toEqual({isAdmin:false});
  const stats=await page.request.get('/api/postgres/admin/stats');expect(stats.status()).toBe(403);
  const adminPage=await page.context().newPage();adminPage.on('pageerror',error=>errors.push(error.message));try{await adminPage.goto('/admin');await expect(adminPage.getByRole('heading',{name:'Admin only',exact:true})).toBeVisible();expect(errors).toEqual([]);}finally{await adminPage.close();}

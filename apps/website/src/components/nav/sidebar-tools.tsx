@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
+import {useSearchParams} from 'next/navigation';
 import { useQuery } from "@tanstack/react-query";
 import {
   Plus,
@@ -303,12 +304,16 @@ export function SidebarSetup() {
 
 export function SidebarAllowance() {
   const pathname = usePathname();
+  const params=useSearchParams();
   const ui = useUiText(),
     workspace = useResolvedWorkspace(),
     user = usePostgresSession().data?.user.id;
   const billingWorkspace = pathname.startsWith("/dashboard/ai-assistant")
     ? undefined
-    : workspace?._id;
+    : pathname.startsWith('/dashboard/workspace/') && params.get('workspaceId')
+      ? params.get('workspaceId')!
+      : pathname==='/dashboard/usage'||pathname==='/dashboard/subscription'
+        ? undefined : workspace?._id;
   const usage = useQuery({
     queryKey: ["postgres", user, "usage", billingWorkspace],
     enabled: !!user && !!workspace,
@@ -331,29 +336,16 @@ export function SidebarAllowance() {
   if (usage.error)
     return (
       <Link
-        href="/dashboard/subscription"
+        href={billingWorkspace?`/dashboard/workspace/usage?workspaceId=${encodeURIComponent(billingWorkspace)}`:'/dashboard/usage'}
         className="px-2 text-xs text-muted-foreground group-data-[collapsible=icon]:hidden"
       >
-        {ui("View plan and usage")}
+        {ui("View usage")}
       </Link>
     );
   if (!usage.data) return null;
   const data = usage.data;
-  if (data.planKey === "free")
-    return (
-      <Link
-        href="/dashboard/subscription"
-        className="rounded-lg border border-sidebar-border p-3 text-xs group-data-[collapsible=icon]:hidden"
-      >
-        {ui("Choose a paid plan")}
-      </Link>
-    );
   const href =
-    data.planKey === "team"
-      ? workspace?.role === "admin"
-        ? "/dashboard/workspace/billing"
-        : "/dashboard/help#ai-usage"
-      : "/dashboard/subscription";
+    billingWorkspace ? `/dashboard/workspace/usage?workspaceId=${encodeURIComponent(billingWorkspace)}` : '/dashboard/usage';
   return (
     <Link
       href={href}

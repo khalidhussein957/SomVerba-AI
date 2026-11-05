@@ -1,5 +1,7 @@
 "use client";
 
+import {confirmAction} from "@/lib/app-dialogs";
+
 import {useUiText} from "@/i18n/use-ui-text";
 import { useState } from "react";
 import { z } from "zod";
@@ -62,7 +64,7 @@ export function DefenceBook({ userId, project }: { userId: string; project: Proj
           setAttested(undefined);
         } catch { /* Keep evidence recovery on failed or conflicting writes. */ }
       }}>{ui("Record research evidence")}</button>
-      {evidenceEdit && <button onClick={() => { if (confirm("Discard unsaved evidence edits and load recorded evidence?")) { evidenceRecovery.clear(); setAttested(undefined); } }}>{ui("Load recorded evidence")}</button>}
+      {evidenceEdit && <button onClick={async () => { if (await confirmAction("Discard unsaved evidence edits and load recorded evidence?")) { evidenceRecovery.clear(); setAttested(undefined); } }}>{ui("Load recorded evidence")}</button>}
     </fieldset>
     {data.chapters.map(chapter => <Chapter key={chapter.position} storageKey={`defence-chapter:${userId}:${project.id}:${chapter.position}`} chapter={chapter} revision={data.revision} disabled={disabled}
       save={(body, approve) => mutation.mutateAsync({ path: approve ? "approve-chapter" : "chapter", body })} />)}
@@ -125,7 +127,7 @@ function Chapter({ chapter, revision, disabled, save, storageKey }: {
       try { await save({ expectedRevision: saved.revision, position: chapter.position, content: saved.text }, false); recovery.clear(saved); }
       catch { /* Preserve local text on a failed save. */ }
     }}>{ui("Save chapter ")}{chapter.position + 1}</button>
-    {edit && <button onClick={() => { if (confirm("Discard these unsaved chapter edits and load the latest saved chapter?")) { recovery.clear(); setReviewed(undefined); } }}>{ui("Load latest chapter")}</button>}
+    {edit && <button onClick={async () => { if (await confirmAction("Discard these unsaved chapter edits and load the latest saved chapter?")) { recovery.clear(); setReviewed(undefined); } }}>{ui("Load latest chapter")}</button>}
     <label><input type="checkbox" disabled={!!edit} checked={reviewed === revision} onChange={e => setReviewed(e.target.checked ? revision : undefined)} />{ui(" I reviewed saved chapter ")}{chapter.position + 1}</label>
     <button disabled={!!edit || reviewed !== revision || !chapter.content.trim()} onClick={() => { void save({ expectedRevision: revision, position: chapter.position, reviewed: true }, true).catch(() => {}); }}>{ui("Approve chapter ")}{chapter.position + 1}</button>
   </fieldset>;

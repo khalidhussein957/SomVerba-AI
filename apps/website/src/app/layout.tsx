@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Suspense } from "react";
 import { PostgresQueryProvider } from "@/lib/postgres/client";
 import { HashScroller } from "@/components/hash-scroller";
+import { AppDialogs } from "@/components/app-dialogs";
 import { Toaster } from "@/components/ui/sonner";
 import "./globals.css";
 import { NextIntlClientProvider } from "next-intl";
@@ -49,6 +50,7 @@ export default async function RootLayout({
           <PostgresQueryProvider>
             <Suspense fallback={null}>
               <HashScroller />
+              <AppDialogs />
             </Suspense>
             {children}
             <Toaster />

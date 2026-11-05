@@ -59,6 +59,8 @@ jobs:
           NEON_AUTH_SECRET: local-e2e-only-secret-at-least-thirty-two-characters
       # Exercise both production Worker boundaries, including frontend SSR auth.
       - run: pnpm exec playwright test -c e2e/postgres-workers.config.ts --project=${{ matrix.browser }}
+      - run: pnpm exec playwright test -c e2e/word-addin.config.ts --project=${{ matrix.browser }}
+        if: matrix.browser == 'chromium' || matrix.browser == 'firefox' || matrix.browser == 'webkit'
       - run: pnpm exec playwright test -c e2e/postgres.config.ts --project=chromium --grep "authentication rejects unauthenticated API reads and sign-out clears access"
         if: matrix.browser == 'chromium'
         env:
@@ -70,6 +72,7 @@ jobs:
           path: |
             e2e/postgres-workers-test-results/
             e2e/postgres-test-results/
+            e2e/word-addin-test-results/
           retention-days: 7
 
   unit:
@@ -85,7 +88,10 @@ jobs:
           version: 11.16.0
       - run: pnpm install --frozen-lockfile
       - run: pnpm run test
-      - run: node --test scripts/local-dev.test.mjs scripts/branch-preview.test.mjs
+      - run: node --test scripts/local-dev.test.mjs scripts/branch-preview.test.mjs scripts/word-addin-manifest.test.mjs
+      - name: Validate Word manifest with Microsoft's pinned validator
+        run: pnpm run word:validate
+        timeout-minutes: 3
 
   typecheck:
     runs-on: ubuntu-latest

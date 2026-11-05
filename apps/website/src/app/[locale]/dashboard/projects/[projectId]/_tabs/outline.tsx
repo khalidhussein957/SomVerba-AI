@@ -1,4 +1,5 @@
 "use client";
+import {confirmAction} from "@/lib/app-dialogs";
 
 
 import {useUiText} from "@/i18n/use-ui-text";
@@ -85,9 +86,7 @@ export function OutlineTab({
     if (
       sections &&
       sections.length > 0 &&
-      !window.confirm(
-        "This replaces the existing outline. Existing evidence tied to sections will be dropped. Continue?",
-      )
+      !(await confirmAction("This replaces the existing outline. Existing evidence tied to sections will be dropped. Continue?"))
     ) {
       return;
     }
@@ -168,7 +167,7 @@ export function OutlineTab({
               section={s}
               onMove={onMove}
               onRemove={async () => {
-                if (!window.confirm(`Delete "${s.title}"?`)) return;
+                if (!(await confirmAction(`Delete "${s.title}"?`))) return;
                 try {
                   await remove({ sectionId: s._id });
                 } catch (err) {

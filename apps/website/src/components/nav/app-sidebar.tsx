@@ -1,6 +1,7 @@
 "use client";
 
 import { useUiText } from "@/i18n/use-ui-text";
+import { LanguageSwitcher } from "@/i18n/language-switcher";
 import { request } from "@/lib/postgres/client";
 import {
   useAppAuth,
@@ -11,6 +12,7 @@ import { useMutation } from "@tanstack/react-query";
 import {
   ChevronsUpDown,
   CreditCard,
+  Gauge,
   Loader2,
   LogOut,
   Settings,
@@ -22,7 +24,8 @@ import Image from "next/image";
 import { Link as Link } from "@/i18n/navigation";
 import { usePathname, useRouter } from "@/i18n/navigation";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
+import * as Dialog from "@radix-ui/react-dialog";
 import { WorkspaceSwitcher } from "@/components/nav/workspace-switcher";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
@@ -68,7 +71,7 @@ import {
  *     for admins). SidebarGroupLabel hides when the sidebar is
  *     collapsed to icons so the strip stays compact.
  *   - Footer — user menu (avatar + name/email + chevron) → dropdown
- *     with Settings, Subscription, admin toggle, and Sign out.
+ *     with Settings, Plans & billing, Usage, admin toggle, and Sign out.
  */
 type Props = {
   section: "user" | "admin";
@@ -164,20 +167,16 @@ export function AppSidebar({ section }: Props) {
         {section === "user" && (
           <>
             <SidebarDocuments />
-            <div className="mt-auto px-2 py-3">
+            <div className="mt-auto space-y-2 px-2 py-3">
               <SidebarSetup />
+              <SidebarSupport />
+              <SidebarAllowance />
             </div>
           </>
         )}
       </SidebarContent>
 
       <SidebarFooter>
-        {section === "user" && (
-          <>
-            <SidebarSupport />
-            <SidebarAllowance />
-          </>
-        )}
         <UserMenu section={section} isAdmin={isAdmin ?? false} />
       </SidebarFooter>
       <SidebarRail />
@@ -203,6 +202,8 @@ function UserMenu({
   const { isMobile } = useSidebar();
   const [signingOut, setSigningOut] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const accountTrigger = useRef<HTMLButtonElement>(null);
 
   const onSignOut = async () => {
     setSigningOut(true);
@@ -232,10 +233,12 @@ function UserMenu({
   return (
     <SidebarMenu>
       <SidebarMenuItem>
-        <DropdownMenu>
+        <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
           <DropdownMenuTrigger asChild>
             <SidebarMenuButton
               size="lg"
+              ref={accountTrigger}
+              aria-label={ui("Account menu")}
               className="data-[state=open]:bg-sidebar-accent data-[state=open]:text-sidebar-accent-foreground"
               disabled={signingOut}
             >
@@ -257,10 +260,13 @@ function UserMenu({
             </SidebarMenuButton>
           </DropdownMenuTrigger>
           <DropdownMenuContent
-            className="w-(--radix-dropdown-menu-trigger-width) min-w-60 rounded-lg"
+            onCloseAutoFocus={event => {if (confirmOpen) event.preventDefault();}}
+            className="w-(--radix-dropdown-menu-trigger-width) min-w-60 max-w-[calc(100vw-1rem)] max-h-[min(var(--radix-dropdown-menu-content-available-height),calc(100dvh-1rem))] rounded-lg [&_[role=menuitem]]:min-h-11"
             align="end"
             side={isMobile ? "bottom" : "right"}
             sideOffset={4}
+            collisionPadding={8}
+            sticky="always"
           >
             <DropdownMenuLabel className="p-0 font-normal">
               <div className="flex items-center gap-2 px-2 py-2 text-left text-sm">
@@ -268,7 +274,7 @@ function UserMenu({
                   {user?.image && <AvatarImage src={user.image} alt={name} />}
                   <AvatarFallback>{initial}</AvatarFallback>
                 </Avatar>
-                <div className="grid flex-1 text-left leading-tight">
+                <div className="grid min-w-0 flex-1 text-left leading-tight">
                   <span className="truncate font-medium">{name}</span>
                   {email && (
                     <span className="truncate text-xs text-muted-foreground">
@@ -289,8 +295,11 @@ function UserMenu({
               <DropdownMenuItem asChild>
                 <Link href="/dashboard/subscription">
                   <CreditCard />
-                  <span>{ui("Subscription")}</span>
+                  <span>{ui("Plans & billing")}</span>
                 </Link>
+              </DropdownMenuItem>
+              <DropdownMenuItem asChild>
+                <Link href="/dashboard/usage"><Gauge /><span>{ui("Usage")}</span></Link>
               </DropdownMenuItem>
               <DropdownMenuItem asChild>
                 <Link href="/dashboard/settings">
@@ -308,12 +317,14 @@ function UserMenu({
               )}
             </DropdownMenuGroup>
             <DropdownMenuSeparator />
+            <LanguageSwitcher menu />
+            <DropdownMenuSeparator />
             <DropdownMenuItem
               variant="destructive"
               onSelect={(e: Event) => {
-                // Keep the dropdown from closing before the confirm
-                // dialog paints; open the dialog instead.
+                // Transfer the modal focus trap from the menu to the dialog.
                 e.preventDefault();
+                setMenuOpen(false);
                 setConfirmOpen(true);
               }}
               disabled={signingOut}
@@ -330,6 +341,7 @@ function UserMenu({
           busy={signingOut}
           onCancel={() => setConfirmOpen(false)}
           onConfirm={onSignOut}
+          onRestoreFocus={() => accountTrigger.current?.focus()}
         />
       )}
     </SidebarMenu>
@@ -341,46 +353,46 @@ function SignOutDialog({
   busy,
   onCancel,
   onConfirm,
+  onRestoreFocus,
 }: {
   name: string;
   busy: boolean;
   onCancel: () => void;
   onConfirm: () => void;
+  onRestoreFocus: () => void;
 }) {
   const ui = useUiText();
+  const cancel = useRef<HTMLButtonElement>(null);
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="sign-out-title"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
-      onClick={(e) => {
-        if (e.target === e.currentTarget && !busy) onCancel();
-      }}
-    >
-      <div className="w-full max-w-sm rounded-2xl border border-border bg-card p-6 shadow-xl">
-        <p id="sign-out-title" className="text-lg font-semibold">
-          {ui("Sign out?")}
-        </p>
-        <p className="mt-2 text-sm text-muted-foreground">
-          {ui(
-            "You'll be signed out from this browser and any active browser extension sessions",
-          )}
-          {name && name !== "Signed in" ? ` for ${name}` : ""}
-          {ui(". You can sign back in any time.")}
-        </p>
-        <div className="mt-6 flex justify-end gap-2">
-          <Button variant="outline" onClick={onCancel} disabled={busy}>
-            {ui("Stay signed in")}
-          </Button>
-          <Button variant="destructive" onClick={onConfirm} disabled={busy}>
-            {busy && <Loader2 className="size-4 animate-spin" />}
-            <LogOut className="size-4" />
-            {busy ? ui("Signing out…") : ui("Sign out")}
-          </Button>
-        </div>
-      </div>
-    </div>
+    <Dialog.Root open onOpenChange={open => {if (!open && !busy) onCancel();}}>
+      <Dialog.Portal>
+        <Dialog.Overlay className="fixed inset-0 z-[100] bg-black/50" />
+        <Dialog.Content
+          onOpenAutoFocus={event => {event.preventDefault(); cancel.current?.focus();}}
+          onCloseAutoFocus={event => {event.preventDefault(); onRestoreFocus();}}
+          onEscapeKeyDown={event => {if (busy) event.preventDefault();}}
+          onInteractOutside={event => {if (busy) event.preventDefault();}}
+          className="fixed left-1/2 top-1/2 z-[101] max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] max-w-sm -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-2xl border border-border bg-card p-6 shadow-xl"
+        >
+          <Dialog.Title className="text-lg font-semibold">{ui("Sign out?")}</Dialog.Title>
+          <Dialog.Description className="mt-2 break-words text-sm text-muted-foreground">
+            {ui("You'll be signed out from this browser and any active browser extension sessions")}
+            {name && name !== "Signed in" ? ` for ${name}` : ""}
+            {ui(". You can sign back in any time.")}
+          </Dialog.Description>
+          <div className="mt-6 flex flex-wrap justify-end gap-2">
+            <Button ref={cancel} variant="outline" onClick={onCancel} disabled={busy}>
+              {ui("Stay signed in")}
+            </Button>
+            <Button variant="destructive" onClick={onConfirm} disabled={busy}>
+              {busy && <Loader2 className="size-4 animate-spin" />}
+              <LogOut className="size-4" />
+              {busy ? ui("Signing out\u2026") : ui("Sign out")}
+            </Button>
+          </div>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
   );
 }

@@ -18,7 +18,7 @@ export async function clickAppLink(page:Page,path:string){
 }
 export async function openSubscription(page:Page){
   await expect(page.getByRole('heading',{name:'What are you working on?',exact:true})).toBeVisible();
- const account=page.getByRole('button',{name:/Student 0/}).last();
+ const account=page.getByRole('button',{name:'Account menu',exact:true}).last();
  if(!await account.isVisible())await page.getByRole('button',{name:'Toggle Sidebar',exact:true}).first().click();
- await account.click();await page.getByRole('menuitem',{name:'Subscription',exact:true}).click();await expect(page).toHaveURL(/\/dashboard\/subscription$/);await closeMobileSidebar(page);
+ await account.click();await page.getByRole('menuitem',{name:'Plans & billing',exact:true}).click();await expect(page).toHaveURL(/\/dashboard\/subscription$/);await closeMobileSidebar(page);
 }

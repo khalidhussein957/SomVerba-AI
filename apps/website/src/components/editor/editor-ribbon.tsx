@@ -1,6 +1,7 @@
 "use client";
 
 
+import {promptEditor} from "./editor-dialog";
 import {useUiText} from "@/i18n/use-ui-text";
 import { Popover } from "@base-ui/react/popover";
 import { api } from "@/lib/postgres/editor-api";
@@ -70,6 +71,8 @@ import {
   Undo,
   UserRound,
   Wand2,
+  X,
+  SlidersHorizontal,
 } from "lucide-react";
 import {
   createContext,
@@ -132,6 +135,7 @@ const RibbonAnchorContext = createContext<RefObject<HTMLDivElement | null> | nul
 type RibbonProps = {
   editor: Editor | null;
   canEdit: boolean;
+  exportBusy?: boolean;
   hasSelection: boolean;
   onRunAi: (
     intent:
@@ -175,11 +179,13 @@ type RibbonProps = {
    */
   citationStyle: "apa" | "mla" | "ieee" | "chicago";
   onSetCitationStyle: (style: "apa" | "mla" | "ieee" | "chicago") => void;
+  toolbar: (actions: React.ReactNode) => React.ReactNode;
 };
 
 export function EditorRibbon(props: RibbonProps) {
   const { editor } = props;
-  const [tab, setTab] = useState<RibbonTabKey>("home");
+  const [tab, setTab] = useState<RibbonTabKey | null>(null);
+  const ui = useUiText();
   const ribbonRef = useRef<HTMLDivElement>(null);
 
   // Re-render on selection so `isActive(...)` reflects the cursor.
@@ -209,22 +215,26 @@ export function EditorRibbon(props: RibbonProps) {
       // min-w-0: a grid item defaults to min-width:auto, so the
       // non-wrapping tool row would widen the ribbon past its column
       // and (being sticky z-10) paint over the right panel.
-      className="sticky top-14 z-10 min-w-0 rounded-xl border border-border bg-card/95 backdrop-blur lg:top-0"
+      className="min-w-0 bg-card"
     >
-      <RibbonTabBar
-        active={tab}
-        onChange={setTab}
-        onQuickUndo={() => editor.chain().focus().undo().run()}
-        onQuickRedo={() => editor.chain().focus().redo().run()}
-        canUndo={editor.can().undo()}
-        canRedo={editor.can().redo()}
-        onExport={props.onExport}
-        onImportDocx={props.onImportDocx}
-        onPrint={props.onPrint}
-        onDelete={props.onDelete}
-        canEdit={props.canEdit}
-      />
-      <div className="border-t border-border px-2 py-2">
+      {props.toolbar(<>
+        <FileMenuButton onExport={props.onExport} onImportDocx={props.onImportDocx} onPrint={props.onPrint} onDelete={props.onDelete} canEdit={props.canEdit} exportBusy={props.exportBusy} />
+        <DropdownMenu>
+          <DropdownMenuTrigger className="inline-flex min-h-9 items-center gap-1 rounded-md px-2 text-xs font-medium hover:bg-muted">
+            <SlidersHorizontal className="size-4" />{ui("Tools")}<ChevronDown className="size-3" />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start">
+            {TABS.map(item => <DropdownMenuItem key={item.key} onSelect={() => setTab(item.key)}>{ui(item.key === "home" ? "Formatting" : item.label)}</DropdownMenuItem>)}
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onSelect={props.onFindReplace}><Search />{ui("Find and replace")}</DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </>)}
+      {tab && <section aria-label={ui("Advanced document tools")} className="border-b border-border bg-muted/20 px-3 py-3">
+        <div className="mb-3 flex items-center justify-between gap-3">
+          <h2 className="text-sm font-medium">{ui(tab === "home" ? "Formatting" : TABS.find(item => item.key === tab)!.label)}</h2>
+          <button type="button" aria-label={ui("Close advanced tools")} className="inline-flex size-9 items-center justify-center rounded-md hover:bg-muted" onClick={() => setTab(null)}><X className="size-4" /></button>
+        </div>
         {tab === "home" && <HomeRibbon {...props} editor={editor} />}
         {tab === "insert" && <InsertRibbon {...props} editor={editor} />}
         {tab === "layout" && <LayoutRibbon {...props} editor={editor} />}
@@ -233,102 +243,14 @@ export function EditorRibbon(props: RibbonProps) {
         )}
         {tab === "review" && <ReviewRibbon {...props} editor={editor} />}
         {tab === "view" && <ViewRibbon {...props} editor={editor} />}
-      </div>
+      </section>}
     </div>
     </RibbonAnchorContext.Provider>
   );
 }
 
-// ─── Tab bar ──────────────────────────────────────────────────────
-
-function RibbonTabBar({
-  active,
-  onChange,
-  onQuickUndo,
-  onQuickRedo,
-  canUndo,
-  canRedo,
-  onExport,
-  onImportDocx,
-  onPrint,
-  onDelete,
-  canEdit,
-}: {
-  active: RibbonTabKey;
-  onChange: (t: RibbonTabKey) => void;
-  onQuickUndo: () => void;
-  onQuickRedo: () => void;
-  canUndo: boolean;
-  canRedo: boolean;
-  onExport: (
-    format: "html" | "markdown" | "text" | "docx" | "pdf",
-  ) => void;
-  onImportDocx: () => void;
-  onPrint: () => void;
-  onDelete: () => void;
-  canEdit: boolean;
-}) {
-  const ui = useUiText();
-
-  return (
-    <div className="flex items-center gap-1 px-2 py-1">
-      <FileMenuButton
-        onExport={onExport}
-        onImportDocx={onImportDocx}
-        onPrint={onPrint}
-        onDelete={onDelete}
-        canEdit={canEdit}
-      />
-      <div className="mx-1 h-4 w-px bg-border" />
-      <button
-        type="button"
-        onClick={onQuickUndo}
-        disabled={!canUndo}
-        className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground transition hover:bg-muted hover:text-foreground disabled:opacity-40"
-        aria-label={ui("Undo")}
-        title={ui("Undo (Ctrl+Z)")}
-      >
-        <Undo className="size-3.5" />
-      </button>
-      <button
-        type="button"
-        onClick={onQuickRedo}
-        disabled={!canRedo}
-        className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground transition hover:bg-muted hover:text-foreground disabled:opacity-40"
-        aria-label={ui("Redo")}
-        title={ui("Redo (Ctrl+Shift+Z)")}
-      >
-        <Redo className="size-3.5" />
-      </button>
-      <div className="mx-1 h-4 w-px bg-border" />
-      <nav className="scrollbar-hide flex items-center gap-1 overflow-x-auto">
-        {TABS.map((t) => {
-          const isActive = active === t.key;
-          return (
-            <button
-              key={t.key}
-              type="button"
-              onClick={() => onChange(t.key)}
-              className={cn(
-                "relative rounded-md px-3 py-1.5 text-xs font-semibold transition",
-                isActive
-                  ? "bg-primary/10 text-primary"
-                  : "text-muted-foreground hover:bg-muted hover:text-foreground",
-              )}
-            >
-              {ui(t.label)}
-              {isActive && (
-                <span className="absolute inset-x-2 -bottom-1 h-0.5 rounded-full bg-primary" />
-              )}
-            </button>
-          );
-        })}
-      </nav>
-    </div>
-  );
-}
-
 function FileMenuButton({
+  exportBusy,
   onExport,
   onImportDocx,
   onPrint,
@@ -342,18 +264,26 @@ function FileMenuButton({
   onPrint: () => void;
   onDelete: () => void;
   canEdit: boolean;
+  exportBusy?: boolean;
 }) {
   const ui = useUiText();
 
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
-        className="inline-flex items-center gap-1 rounded-md bg-primary/10 px-3 py-1 text-xs font-semibold text-primary transition hover:bg-primary/15"
+        className="inline-flex min-h-9 items-center gap-1 rounded-md px-2 text-xs font-medium hover:bg-muted"
         title={ui("File")}
+        disabled={exportBusy}
+        aria-busy={exportBusy}
       >
         <FileText className="size-3.5" />
         {ui("File")}</DropdownMenuTrigger>
       <DropdownMenuContent align="start" sideOffset={4} className="min-w-56">
+        <DropdownMenuItem onSelect={() => onExport("docx")}>
+          <FileText />
+          <span>{ui("Export as DOCX")}</span>
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
         {canEdit && (
           <>
             <DropdownMenuItem onSelect={onImportDocx}>
@@ -376,10 +306,6 @@ function FileMenuButton({
           <span>{ui("Export as plain text")}</span>
         </DropdownMenuItem>
         <DropdownMenuSeparator />
-        <DropdownMenuItem onSelect={() => onExport("docx")}>
-          <FileText />
-          <span>{ui("Export as DOCX")}</span>
-        </DropdownMenuItem>
         <DropdownMenuItem onSelect={() => onExport("pdf")}>
           <FileText />
           <span>{ui("Export as PDF")}</span>
@@ -429,7 +355,7 @@ function RibbonGroup({
       <div className="flex flex-wrap items-center gap-1">{children}</div>
       {/* In flow (not absolute) so a group is never narrower than its
           label; an absolute label spilled onto the next group. */}
-      <span className="mt-auto whitespace-nowrap pt-1 text-center text-[10px] font-medium uppercase tracking-[0.1em] text-muted-foreground/80">
+      <span className="mt-auto whitespace-nowrap pt-2 text-center text-xs text-muted-foreground">
         {ui(label)}
       </span>
     </div>
@@ -499,7 +425,7 @@ function RTile({
       aria-label={ui(label)}
       title={ui(label)}
       className={cn(
-        "inline-flex h-14 min-w-14 flex-col items-center justify-center gap-0.5 rounded-md px-2 text-[10px] font-medium transition disabled:opacity-40",
+        "inline-flex min-h-12 min-w-16 flex-col items-center justify-center gap-1 rounded-md px-3 py-2 text-xs font-medium transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-40",
         active
           ? // Slightly stronger tint + border so the active state is
             // visible at a glance in light mode; /15 alpha wasn't
@@ -509,7 +435,7 @@ function RTile({
       )}
     >
       <Icon className="size-5" />
-      <span className="max-w-16 truncate text-center leading-tight">
+      <span className="max-w-24 text-center leading-tight">
         {ui(label)}
       </span>
     </button>
@@ -895,8 +821,8 @@ function InsertRibbon({
           icon={Link2}
         />
         <RTile
-          onClick={() => {
-            const name = window.prompt("Bookmark name (used by cross-references):");
+          onClick={async () => {
+            const name = await promptEditor(editor, "Bookmark name (used by cross-references):");
             if (name && name.trim()) {
               editor.chain().focus().insertBookmark({ name: name.trim() }).run();
             }
@@ -930,8 +856,8 @@ function InsertRibbon({
           icon={Minus}
         />
         <RTile
-          onClick={() => {
-            const expr = window.prompt("LaTeX expression (inline):");
+          onClick={async () => {
+            const expr = await promptEditor(editor, "LaTeX expression (inline):");
             if (expr && expr.trim()) {
               editor.chain().focus().insertMathInline({ expr: expr.trim() }).run();
             }
@@ -940,8 +866,8 @@ function InsertRibbon({
           icon={Radical}
         />
         <RTile
-          onClick={() => {
-            const expr = window.prompt("LaTeX expression (block):");
+          onClick={async () => {
+            const expr = await promptEditor(editor, "LaTeX expression (block):");
             if (expr && expr.trim()) {
               editor.chain().focus().insertMathBlock({ expr: expr.trim() }).run();
             }
@@ -992,8 +918,8 @@ function LayoutRibbon({ editor }: RibbonProps & { editor: Editor }) {
             — the label would otherwise widen 10px when a header is
             set and shift the whole group. */}
         <RTile
-          onClick={() => {
-            const next = window.prompt(
+          onClick={async () => {
+            const next = await promptEditor(editor,
               "Page header (shown in print + PDF):",
               headerText,
             );
@@ -1004,8 +930,8 @@ function LayoutRibbon({ editor }: RibbonProps & { editor: Editor }) {
           active={headerText.length > 0}
         />
         <RTile
-          onClick={() => {
-            const next = window.prompt(
+          onClick={async () => {
+            const next = await promptEditor(editor,
               "Page footer (shown in print + PDF):",
               footerText,
             );
@@ -1016,8 +942,8 @@ function LayoutRibbon({ editor }: RibbonProps & { editor: Editor }) {
           active={footerText.length > 0}
         />
         <RTile
-          onClick={() => {
-            const next = window.prompt(
+          onClick={async () => {
+            const next = await promptEditor(editor,
               "Watermark (e.g. DRAFT, CONFIDENTIAL — leave blank to clear):",
               watermark,
             );
@@ -1102,8 +1028,8 @@ function ReferencesRibbon({
     <div className="flex items-stretch gap-2 overflow-x-auto [scrollbar-width:thin]">
       <RibbonGroup label={ui("Footnotes")}>
         <RTile
-          onClick={() => {
-            const note = window.prompt("Footnote text:");
+          onClick={async () => {
+            const note = await promptEditor(editor, "Footnote text:", "", {multiline: true});
             if (note && note.trim()) {
               editor.chain().focus().insertFootnote({ note: note.trim() }).run();
             }
@@ -1117,8 +1043,8 @@ function ReferencesRibbon({
 
       <RibbonGroup label={ui("Cross-references")}>
         <RTile
-          onClick={() => {
-            const name = window.prompt(
+          onClick={async () => {
+            const name = await promptEditor(editor,
               "Bookmark name to reference (must already exist):",
             );
             if (name && name.trim()) {
@@ -2252,10 +2178,10 @@ function ImageSizeMenu({ editor }: { editor: Editor }) {
         ))}
         <DropdownMenuSeparator />
         <DropdownMenuItem
-          onClick={() => {
+          onClick={async () => {
             const existing =
               (editor.getAttributes("image").caption as string | undefined) ?? "";
-            const next = window.prompt("Image caption:", existing);
+            const next = await promptEditor(editor, "Image caption:", existing);
             if (next === null) return;
             editor.chain().focus().setImageCaption(next).run();
           }}
@@ -2519,15 +2445,19 @@ function AddCommentTile({
     editor.state.selection.from !== editor.state.selection.to;
   return (
     <RTile
-      onClick={() => {
+      onClick={async () => {
         if (!hasSelection) {
           toast.error("Select some text first.");
           return;
         }
-        const body = window.prompt("Comment:");
+        const body = await promptEditor(editor, "Comment:", "", {multiline: true});
         if (!body || !body.trim()) return;
         const threadId = `t_${Math.random().toString(36).slice(2, 10)}`;
         const { from, to } = editor.state.selection;
+        if (from === to) {
+          toast.error("The selected text changed. Select text and try again.");
+          return;
+        }
         const quote = editor.state.doc.textBetween(from, to, " ").slice(0, 200);
         editor.chain().focus().setComment(threadId).run();
         void create({
@@ -2837,9 +2767,9 @@ function bumpFontSize(editor: Editor, current: string, delta: number) {
   editor.chain().focus().setFontSize(`${next}px`).run();
 }
 
-export function insertLinkPrompt(editor: Editor) {
+export async function insertLinkPrompt(editor: Editor) {
   if (typeof window === "undefined") return;
-  const url = window.prompt("Link URL:");
+  const url = await promptEditor(editor, "Link URL:");
   if (!url) return;
   try {
     const parsed = new URL(/^https?:\/\//i.test(url) ? url : `https://${url}`);

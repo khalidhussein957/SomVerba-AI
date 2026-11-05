@@ -30,7 +30,7 @@ export const api={
   researchSources:{listForWorkspace:op<Source[]>('researchSources.listForWorkspace'),listPageForWorkspace:op<Page<Source>>('researchSources.listPageForWorkspace'),saveSearchResult:op<string>('researchSources.saveSearchResult'),remove:op<null>('researchSources.remove')},
   citationImport:{importRefs:op<{inserted:number;skipped:number;duplicates:number;trimmed:number;format:'ris'|'bibtex'|'unknown'}>('citationImport.importRefs')},
   editorImages:{generateUploadUrl:op<string>('editorImages.generateUploadUrl'),saveEditorImage:op<{url:string;fileId:string}>('editorImages.saveEditorImage')},
-  exportDocx:{run:op<{base64:string;fileName:string;imageCount:number}>('exportDocx.run')},
+  exportDocx:{run:op<{base64:string;fileName:string;imageCount:number;warnings:string[]}>('exportDocx.run')},
   importDocxUpload:{generateImportUploadUrl:op<string>('importDocxUpload.generateUploadUrl')},importDocx:{run:op<Import>('importDocx.run'),fromGoogleDocs:op<Import>('importDocx.fromGoogleDocs')},
   notifications:{notifyMentions:op<null>('notifications.notifyMentions')},
   files:{listForWorkspace:op<{_id:string;name:string;size:number;processingStatus:'pending'|'processing'|'done'|'failed';sourceCount?:number;errorMessage?:string}[]>('files.listForWorkspace'),generateUploadUrl:op<string>('files.generateUploadUrl'),saveUpload:op<string>('files.saveUpload'),retryProcessing:op<null>('files.retryProcessing'),remove:op<null>('files.remove')},

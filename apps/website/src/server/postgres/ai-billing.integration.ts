@@ -33,11 +33,47 @@ test('chat retries save one pair, charge once and reject reused identities or fo
 });
 test('provider failures and empty responses refund reserved allowance',async()=>{
  const input={requestId:crypto.randomUUID(),feature:'fix',text:'Fix this'};
- await expect(aiService(db,async()=>{throw new Error('provider offline');}).generate('failed',input)).rejects.toMatchObject({status:502});
+ await expect(aiService(db,async()=>{throw new Error('provider offline');}).generate('failed',input)).rejects.toMatchObject({status:502,code:'AI_REQUEST_FAILED'});
+ await expect(aiService(db,async()=>result).generate('failed',input)).rejects.toMatchObject({status:409,code:'AI_REQUEST_FAILED'});
  await expect(aiService(db,async()=>({...result,text:''})).generate('failed',{...input,requestId:crypto.randomUUID()})).rejects.toMatchObject({status:502});
  await expect(aiService(db,async()=>result).generate('failed',{...input,requestId:crypto.randomUUID()},text=>{JSON.parse(text);})).rejects.toMatchObject({status:502});
  expect((await billingService(db).usage('failed')).smallCount).toBe(0);
  expect((await db.query("SELECT status FROM sv_ai_requests WHERE user_id='failed'")).rows.every(r=>r.status==='failed')).toBe(true);
+});
+test('a new request retries a terminal failure and repeated delivery charges once',async()=>{
+ const user='word-retry';
+ await db.query('INSERT INTO sv_auth_user(id,name,email,"emailVerified","createdAt","updatedAt") VALUES($1,$1,$2,true,now(),now())',[user,`${user}@test.example`]);
+ const input={requestId:crypto.randomUUID(),feature:'fix',text:'Fix this'};
+ await expect(aiService(db,async()=>{throw new Error('offline');}).generate(user,input)).rejects.toMatchObject({code:'AI_REQUEST_FAILED'});
+ const retry={...input,requestId:crypto.randomUUID()};
+ const recovered=aiService(db,async()=>result);
+ await recovered.generate(user,retry);
+ await recovered.generate(user,retry);
+ expect((await billingService(db).usage(user)).smallCount).toBe(1);
+});
+test('a committed completion with a lost acknowledgement is recovered without refund or another charge',async()=>{
+ const user='word-commit-ack';
+ await db.query('INSERT INTO sv_auth_user(id,name,email,"emailVerified","createdAt","updatedAt") VALUES($1,$1,$2,true,now(),now())',[user,`${user}@test.example`]);
+ let loseReply=true;
+ // Execute real PostgreSQL COMMIT, then simulate the connection losing its
+ // acknowledgement. The service must not mark that completed request failed.
+ const uncertainDb={query:db.query.bind(db),connect:async()=>{
+   const client=await db.connect();let completing=false;
+   return {release:()=>client.release(),query:async(sql:string,values?:unknown[])=>{
+     const result=await client.query(sql,values);
+     if(sql.startsWith("UPDATE sv_ai_requests SET status='completed'"))completing=true;
+     if(sql==='COMMIT'&&completing&&loseReply){loseReply=false;throw new Error('Lost completion acknowledgement');}
+     return result;
+   }};
+ }} as unknown as Pool;
+ const generate=vi.fn(async()=>result),service=aiService(uncertainDb,generate);
+ const input={requestId:crypto.randomUUID(),text:'Original passage',intent:'fix' as const};
+ await expect(service.rewrite(user,input)).rejects.toMatchObject({status:502,code:undefined});
+ expect((await db.query('SELECT status FROM sv_ai_requests WHERE id=$1',[input.requestId])).rows[0].status).toBe('completed');
+ expect((await billingService(db).usage(user)).smallCount).toBe(1);
+ await expect(service.rewrite(user,input)).resolves.toMatchObject({text:result.text,requestId:input.requestId});
+ expect(generate).toHaveBeenCalledTimes(1);
+ expect((await billingService(db).usage(user)).smallCount).toBe(1);
 });
 test('billing status remains free before payment and stale events cannot revive canceled subscriptions',async()=>{
  const provider={verifyWebhook:async(raw:string)=>({id:JSON.parse(raw).id,type:'subscription',livemode:false}),normalizeEvent:(raw:string)=>JSON.parse(raw).event} as unknown as PaymentProvider;

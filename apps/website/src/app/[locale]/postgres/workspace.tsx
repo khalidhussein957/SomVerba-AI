@@ -1,5 +1,7 @@
 "use client";
 
+import {confirmAction} from "@/lib/app-dialogs";
+
 import {useUiText} from "@/i18n/use-ui-text";
 import { useEffect, useState } from "react";
 import {useSearchParams} from "next/navigation";
@@ -15,8 +17,8 @@ import type { ProposalDraftValue } from "../../../../../../shared/proposal-draft
 
 type Session = { user: { id: string; name: string; email: string } };
 type AuthOptions = { google: boolean; github: boolean };
-function canLeaveChapter() {
-  return !document.querySelector('[data-chapter-recovery-failed="true"]') || window.confirm("Defence recovery is unavailable. Leave this page and lose any unsaved chapter or evidence edits?");
+export async function canLeaveChapter() {
+  return !document.querySelector('[data-chapter-recovery-failed="true"]') || await confirmAction("Defence recovery is unavailable. Leave this page and lose any unsaved chapter or evidence edits?");
 }
 export function MigrationWorkspace(options: AuthOptions) {
   return <PostgresQueryProvider><Workspace {...options} /></PostgresQueryProvider>;
@@ -38,7 +40,7 @@ function Workspace(options: AuthOptions) {
     <Link href="/dashboard/postgres-documents">{ui("Open standalone documents")}</Link>
     <Link href="/postgres/teams">{ui("Teams and research library")}</Link>
     {session.isPending ? <p role="status">{ui("Loading session…")}</p> : session.error && !session.data ? <p role="alert">{session.error.message}</p> : !session.data ? <AuthPanel {...options} /> : <>
-      <div className="flex items-center justify-between"><p>{ui("Signed in as ")}{session.data.user.name}</p><button onClick={() => { if (canLeaveChapter()) signOut.mutate(); }} disabled={signOut.isPending}>{ui("Sign out")}</button></div>
+      <div className="flex items-center justify-between"><p>{ui("Signed in as ")}{session.data.user.name}</p><button onClick={async () => { if (await canLeaveChapter()) signOut.mutate(); }} disabled={signOut.isPending}>{ui("Sign out")}</button></div>
       {signOut.error && <p role="alert">{signOut.error.message}</p>}
       <Projects userId={session.data.user.id} />
     </>}
@@ -89,7 +91,7 @@ function Projects({ userId }: { userId: string }) {
   const [title, setTitle] = useState(""); const [rules, setRules] = useState(""); const [chapters, setChapters] = useState<5 | 7>(5);
   const list = useQuery({ queryKey: ["postgres", userId, "projects"], queryFn: () => request<Project[]>("projects") });
   const create = useMutation({ mutationFn: () => request<Project>("projects", { title, rules, chapters }), onSuccess: project => { void cache.invalidateQueries({ queryKey: ["postgres", userId, "projects"] }); open(project.id); } });
-  function open(id: string) { if (canLeaveChapter()) window.history.replaceState(null, "", `/postgres?project=${encodeURIComponent(id)}`); }
+  async function open(id: string) { if (await canLeaveChapter()) window.history.replaceState(null, "", `/postgres?project=${encodeURIComponent(id)}`); }
   if (selected) return <><button onClick={() => open("")}>{ui("All projects")}</button><ProjectView key={selected} id={selected} userId={userId} /></>;
   return <section className="space-y-4">
     <form className="grid gap-3" onSubmit={e => { e.preventDefault(); create.mutate(); }}>
@@ -158,7 +160,7 @@ function Proposal({ userId, project }: { userId: string; project: Project }) {
     {confirmPlan.error && <p role="alert">{confirmPlan.error.message}</p>}
     {draft.value.suggestion && <details><summary>{ui("Saved suggestions")}</summary><pre className="whitespace-pre-wrap">{JSON.stringify(draft.value.suggestion.proposal, null, 2)}</pre></details>}
     <button disabled={disabled} onClick={draft.retrySave}>{ui("Retry save")}</button>
-    <button disabled={disabled} onClick={() => { if (confirm("Load the server draft? Browser recovery copies will remain available.")) void draft.loadSaved(); }}>{ui("Load saved draft")}</button>
-    <details><summary>{ui("Other browser recovery copies (")}{draft.recoveries.length})</summary>{draft.recoveries.map(copy => <div key={copy.key}><span>{copy.recovery.value.context || "Untitled recovery"}</span> <button disabled={disabled} onClick={() => { if (confirm("Open this recovery copy? Your current edits will be preserved.")) void draft.restoreRecovery(copy.key); }}>{ui("Open recovery")}</button></div>)}</details>
+    <button disabled={disabled} onClick={async () => { if (await confirmAction("Load the server draft? Browser recovery copies will remain available.")) void draft.loadSaved(); }}>{ui("Load saved draft")}</button>
+    <details><summary>{ui("Other browser recovery copies (")}{draft.recoveries.length})</summary>{draft.recoveries.map(copy => <div key={copy.key}><span>{copy.recovery.value.context || "Untitled recovery"}</span> <button disabled={disabled} onClick={async () => { if (await confirmAction("Open this recovery copy? Your current edits will be preserved.")) void draft.restoreRecovery(copy.key); }}>{ui("Open recovery")}</button></div>)}</details>
   </section>;
 }

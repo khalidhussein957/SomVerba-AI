@@ -81,8 +81,9 @@ export default function HelpPage() {
           className="mt-3 inline-block text-sm text-primary underline underline-offset-4"
           href="/dashboard/subscription"
         >
-          {ui("View plan and usage")}
+          {ui("Plans & billing")}
         </Link>
+        <Link href="/dashboard/usage" className="ml-4 inline-flex min-h-11 items-center text-sm text-primary underline underline-offset-4">{ui("Usage")}</Link>
       </section>
       <section
         id="shortcuts"

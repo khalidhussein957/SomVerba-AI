@@ -1,7 +1,9 @@
 "use client";
+import {confirmAction} from "@/lib/app-dialogs";
 
 import { Link } from "@/i18n/navigation";
 import { useUiText } from "@/i18n/use-ui-text";
+import { LibraryNavigation } from "@/components/research/library-navigation";
 import { SourceMetadata } from "@/components/research/source-metadata";
 
 import { api } from "@/lib/postgres/editor-api";
@@ -54,12 +56,9 @@ export function ResearchView({ mode }: { mode: "library" | "search" | "all" }) {
 
   useEffect(()=>{if(workspaceId&&window.location.hash==="#upload-source")document.querySelector<HTMLButtonElement>("#upload-source button")?.focus();},[workspaceId]);
   return (
-    <div className="mx-auto max-w-5xl space-y-10">
+    <div className="mx-auto max-w-5xl space-y-8">
       <header>
-        <p className="text-xs font-semibold uppercase tracking-[0.24em] text-primary">
-          {ui("Research")}
-        </p>
-        <h1 className="mt-3 text-3xl font-semibold tracking-tight sm:text-4xl">
+        <h1 className="text-3xl font-semibold tracking-tight sm:text-4xl">
           {ui(
             mode === "search"
               ? "Find papers"
@@ -77,46 +76,16 @@ export function ResearchView({ mode }: { mode: "library" | "search" | "all" }) {
         </p>
       </header>
 
-      <nav
-        aria-label={ui("Research navigation")}
-        className="flex flex-wrap gap-5 border-b border-border pb-3 text-sm"
-      >
-        <Link
-          href="/dashboard/library"
-          aria-current={mode === "library" ? "page" : undefined}
-          className={
-            mode === "library"
-              ? "font-semibold text-primary"
-              : "text-muted-foreground"
-          }
-        >
-          {ui("Library")}
-        </Link>
-        <Link
-          href="/dashboard/find-papers"
-          aria-current={mode === "search" ? "page" : undefined}
-          className={
-            mode === "search"
-              ? "font-semibold text-primary"
-              : "text-muted-foreground"
-          }
-        >
-          {ui("Find papers")}
-        </Link>
-        <Link href="/dashboard/citations" className="text-muted-foreground">
-          {ui("Citations")}
-        </Link>
-      </nav>
+      {mode === "search" ? (
+        <Link href="/dashboard/library" className="inline-flex min-h-11 items-center text-sm text-primary underline underline-offset-4">{ui("Back to library")}</Link>
+      ) : <LibraryNavigation active="library" />}
       {workspaceId === null ? (
         <div className="rounded-2xl border border-dashed border-border bg-muted/40 p-8 text-center text-sm text-muted-foreground">
           {ui("Pick a workspace in the sidebar first.")}
         </div>
       ) : (
         <>
-          {mode !== "search" && <FilesSection workspaceId={workspaceId} />}
-          {mode !== "search" && (
-            <LibraryImport key={workspaceId} workspaceId={workspaceId} />
-          )}
+          {mode !== "search" && <FilesSection key={workspaceId} workspaceId={workspaceId} />}
           {mode !== "library" && <SearchSection workspaceId={workspaceId} />}
           {mode !== "search" && (
             <SavedSourcesSection workspaceId={workspaceId} />
@@ -176,7 +145,7 @@ function FilesSection({ workspaceId }: { workspaceId: Id<"workspaces"> }) {
 
   return (
     <section id="upload-source" className="scroll-mt-20">
-      <div className="mb-3 flex items-center justify-between">
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-4">
         <h2 className="text-lg font-semibold">{ui("Files")}</h2>
         <input
           ref={inputRef}
@@ -185,7 +154,8 @@ function FilesSection({ workspaceId }: { workspaceId: Id<"workspaces"> }) {
           className="hidden"
           onChange={(e) => void onFileChosen(e)}
         />
-        <Button onClick={onPickFile} disabled={uploading}>
+        <div className="flex flex-wrap items-start gap-2">
+        <Button className="min-h-11" onClick={onPickFile} disabled={uploading}>
           {uploading ? (
             <Loader2 className="size-4 animate-spin" />
           ) : (
@@ -193,6 +163,8 @@ function FilesSection({ workspaceId }: { workspaceId: Id<"workspaces"> }) {
           )}
           {ui("Upload file")}
         </Button>
+        <LibraryImport workspaceId={workspaceId} />
+        </div>
       </div>
 
       {files === undefined && (
@@ -205,7 +177,7 @@ function FilesSection({ workspaceId }: { workspaceId: Id<"workspaces"> }) {
       {files && files.length === 0 && (
         <div className="rounded-2xl border border-dashed border-border bg-muted/40 p-8 text-center text-sm text-muted-foreground">
           <FileText className="mx-auto mb-2 size-6 text-primary" />
-          {ui("Drop a PDF or DOCX here to get started (10 MB max).")}
+          {ui("Upload a PDF or DOCX to get started (10 MB max).")}
         </div>
       )}
 
@@ -266,7 +238,7 @@ function FilesSection({ workspaceId }: { workspaceId: Id<"workspaces"> }) {
                 size="icon-sm"
                 aria-label={ui("Delete file")}
                 onClick={async () => {
-                  if (!window.confirm(`Delete ${f.name}?`)) return;
+                  if (!(await confirmAction(`Delete ${f.name}?`))) return;
                   try {
                     await removeFile({ fileId: f._id });
                     toast.success("File deleted.");
@@ -653,7 +625,7 @@ function SavedSourcesSection({
                 size="icon-sm"
                 aria-label={ui("Delete source")}
                 onClick={async () => {
-                  if (!window.confirm(`Delete "${s.title}"?`)) return;
+                  if (!(await confirmAction(`Delete "${s.title}"?`))) return;
                   try {
                     await remove({ id: s._id });
                     toast.success("Source deleted.");
@@ -709,14 +681,8 @@ function LibraryImport({ workspaceId }: { workspaceId: Id<"workspaces"> }) {
     trimmed: number;
   } | null>(null);
   return (
-    <section className="flex flex-wrap items-start justify-between gap-4 rounded-xl border border-border p-5">
-      <div>
-        <h2 className="font-semibold">{ui("Import references")}</h2>
-        <p className="mt-1 max-w-xl text-sm text-muted-foreground">
-          {ui(
-            "Bring an RIS or BibTeX file into this workspace. Citation tools use the saved source details.",
-          )}
-        </p>
+    <div className="flex max-w-sm flex-col items-start gap-2">
+      <div className="order-2">
         {error && (
           <p role="alert" className="mt-2 text-sm text-destructive">
             {error}
@@ -765,6 +731,7 @@ function LibraryImport({ workspaceId }: { workspaceId: Id<"workspaces"> }) {
       />
       <Button
         variant="outline"
+        className="min-h-11"
         disabled={busy}
         onClick={() => input.current?.click()}
       >
@@ -775,6 +742,6 @@ function LibraryImport({ workspaceId }: { workspaceId: Id<"workspaces"> }) {
         )}
         {ui("Import RIS/BibTeX")}
       </Button>
-    </section>
+    </div>
   );
 }

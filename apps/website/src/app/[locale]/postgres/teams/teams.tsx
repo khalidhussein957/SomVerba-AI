@@ -1,4 +1,5 @@
 'use client';
+import {confirmAction} from '@/lib/app-dialogs';
 
 import {useUiText} from "@/i18n/use-ui-text";
 import { useState } from 'react';
@@ -63,7 +64,7 @@ function Team({workspace,userId}:{workspace:Workspace;userId:string}) {
     {action.isSuccess && <p role="status">{ui("Workspace updated.")}</p>}
     {[members.error,action.error,createDocument.error].filter(Boolean).map((error,i)=><p role="alert" key={i}>{error!.message}</p>)}
     <ul>{members.data?.map(member=><li key={member.id} className="flex gap-3"><span>{member.name} ({member.email})</span>
-      {workspace.kind==='team' && workspace.role==='admin'?<><select aria-label={`Role for ${member.email}`} disabled={action.isPending} value={member.role} onChange={e=>action.mutate({path:'members',body:{userId:member.id,expectedRole:member.role,role:e.target.value}})}><option>{ui("admin")}</option><option>{ui("editor")}</option><option>{ui("viewer")}</option></select><button disabled={action.isPending} onClick={()=>{if(window.confirm(`Remove ${member.email} from all workspace documents?`))action.mutate({path:'members',body:{userId:member.id,expectedRole:member.role,role:null}});}}>{ui("Remove member")}</button></>:<span>{member.role}</span>}
+      {workspace.kind==='team' && workspace.role==='admin'?<><select aria-label={`Role for ${member.email}`} disabled={action.isPending} value={member.role} onChange={e=>action.mutate({path:'members',body:{userId:member.id,expectedRole:member.role,role:e.target.value}})}><option>{ui("admin")}</option><option>{ui("editor")}</option><option>{ui("viewer")}</option></select><button disabled={action.isPending} onClick={async ()=>{if(await confirmAction(`Remove ${member.email} from all workspace documents?`))action.mutate({path:'members',body:{userId:member.id,expectedRole:member.role,role:null}});}}>{ui("Remove member")}</button></>:<span>{member.role}</span>}
     </li>)}</ul>
     <Research workspace={workspace} userId={userId}/>
   </section>;

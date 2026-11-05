@@ -49,6 +49,7 @@ next-env.d.ts
 e2e/test-results/
 e2e/postgres-test-results/
 e2e/postgres-workers-test-results/
+e2e/word-addin-test-results/
 private-migration/
 .turbo/
 .open-next/
@@ -56,3 +57,4 @@ private-migration/
 .dev.vars*
 !.dev.vars.example
 dist/
+.next-word-e2e/

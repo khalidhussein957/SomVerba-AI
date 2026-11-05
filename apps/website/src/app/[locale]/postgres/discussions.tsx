@@ -1,5 +1,7 @@
 "use client";
 
+import {confirmAction} from "@/lib/app-dialogs";
+
 import {useUiText} from "@/i18n/use-ui-text";
 import { useRef, useState } from "react";
 import type { Editor } from "@tiptap/react";
@@ -99,7 +101,7 @@ export function DocumentDiscussions({id,userId,editor,editable}:{id:string;userI
         <label>{ui("Assigned collaborator ")}<select value={thread.assignee_id??""} disabled={disabled} onChange={event=>change.mutate({kind:"assign",threadId:selected,requestId:crypto.randomUUID(),expectedRevision:thread.revision,assigneeId:event.target.value||null})}>
           <option value="">{ui("Unassigned")}</option>{people.data?.map(person=><option key={person.id} value={person.id}>{person.name}</option>)}
         </select></label>
-        <button disabled={disabled} onClick={()=>{if(window.confirm("Delete this comment and its replies?"))change.mutate({kind:"delete",threadId:selected,requestId:crypto.randomUUID(),expectedRevision:thread.revision});}}>{ui("Delete comment")}</button>
+        <button disabled={disabled} onClick={async ()=>{if(await confirmAction("Delete this comment and its replies?"))change.mutate({kind:"delete",threadId:selected,requestId:crypto.randomUUID(),expectedRevision:thread.revision});}}>{ui("Delete comment")}</button>
       </>}
     </section>}
   </section>;

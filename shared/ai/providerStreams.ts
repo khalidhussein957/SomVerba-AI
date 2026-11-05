@@ -4,7 +4,7 @@ import {serverEnvironment} from '../server-environment';
  * requests and streaming responses choose models consistently.
  */
 
-import { classifyProviderError } from "./providerErrors";
+import { classifyProviderError, MissingProviderKeyError } from "./providerErrors";
 
 export type Provider = "anthropic" | "openai" | "gemini" | "openrouter";
 export type ChatMessage = {
@@ -145,7 +145,7 @@ export function requireKey(provider: Provider): string {
   const envName = PROVIDER_KEY_ENV[provider];
   const value = serverEnvironment()[envName];
   if (!value) {
-    throw new Error(
+    throw new MissingProviderKeyError(
       `${envName} is not set. Configure it in the application server environment.`,
     );
   }

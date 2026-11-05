@@ -1,118 +1,37 @@
-"use client";
+'use client';
+import {useUiText} from '@/i18n/use-ui-text';
+import {useLocale} from 'next-intl';
+import {request} from '@/lib/postgres/client';
+import {usePostgresSession} from '@/lib/postgres/session';
+import {useQuery} from '@tanstack/react-query';
+import {Button} from '@/components/ui/button';
 
-
-import {useUiText} from "@/i18n/use-ui-text";
-import {request} from "@/lib/postgres/client";
-import {usePostgresSession} from "@/lib/postgres/session";
-import {useQuery} from "@tanstack/react-query";
-import { Gauge } from "lucide-react";
-
-
-/**
- * Compact "this month" usage summary for the dashboard. Reads
- * users.myUsage which returns plan + limits + counters in one call.
- */
-export function UsageCard({workspaceId}:{workspaceId?:string}={}) {
-  const ui = useUiText();
-
+export type Usage={planKey:string;planName:string;smallCount:number;largeCount:number;smallQuota:number;largeQuota:number;maxInputChars:number;requestedWorkspaceId:string|null;effectiveWorkspaceId:string|null};
+export function useUsage(workspaceId?:string) {
   const user=usePostgresSession().data?.user.id;
-  const {data:usage,error}=useQuery({queryKey:['postgres',user,'usage',workspaceId],enabled:!!user,queryFn:()=>request<{planName:string;smallCount:number;largeCount:number;smallQuota:number;largeQuota:number;maxInputChars:number}>(`billing/usage${workspaceId?`?workspaceId=${encodeURIComponent(workspaceId)}`:''}`),refetchInterval:5000});
-  if(error)return <p role="alert">{error.message}</p>;
-  if (usage === undefined) {
-    return (
-      <div className="rounded-2xl border border-border bg-card p-6">
-        <p className="text-xs font-semibold uppercase tracking-[0.14em] text-muted-foreground">
-          {ui("Usage")}</p>
-        <div className="mt-4 h-16 animate-pulse rounded-lg bg-muted" />
-      </div>
-    );
-  }
-  if (usage === null) return null;
-
-  return (
-    <div className="rounded-2xl border border-border bg-card p-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <p className="text-xs font-semibold uppercase tracking-[0.14em] text-muted-foreground">
-            {ui("This month")}</p>
-          <p className="mt-2 text-2xl font-semibold tracking-tight">
-            {usage.planName}{ui(" plan")}</p>
-        </div>
-        <span className="grid size-10 place-items-center rounded-xl bg-accent text-accent-foreground">
-          <Gauge className="size-5" />
-        </span>
-      </div>
-
-      <div className="mt-6 space-y-4">
-        <Meter
-          label={ui("Standard AI actions")}
-          used={usage.smallCount}
-          quota={usage.smallQuota}
-        />
-        <Meter
-          label={ui("Premium AI actions")}
-          used={usage.largeCount}
-          quota={usage.largeQuota}
-          disabledLabel="Not on your plan"
-        />
-      </div>
-
-      <p className="mt-6 text-[11px] text-muted-foreground">
-        {ui("Resets on the 1st of next month. Longest allowed request:")}{" "}
-        <span className="font-semibold text-foreground">
-          {usage.maxInputChars.toLocaleString()}
-        </span>{" "}
-        {ui("characters.")}</p>
-    </div>
-  );
+  return useQuery({queryKey:['postgres',user,'usage',workspaceId],enabled:!!user,queryFn:({signal})=>request<Usage>(`billing/usage${workspaceId?`?workspaceId=${encodeURIComponent(workspaceId)}`:''}`,undefined,signal),refetchInterval:15000});
 }
-
-function Meter({
-  label,
-  used,
-  quota,
-  disabledLabel,
-}: {
-  label: string;
-  used: number;
-  quota: number;
-  disabledLabel?: string;
-}) {
-  const ui = useUiText();
-
-  if (quota === 0) {
-    return (
-      <div>
-        <div className="flex items-center justify-between text-sm">
-          <span className="font-medium text-foreground">{ui(label)}</span>
-          <span className="text-xs text-muted-foreground">
-            {disabledLabel ?? "Disabled"}
-          </span>
-        </div>
-        <div className="mt-2 h-2 rounded-full bg-muted" />
-      </div>
-    );
-  }
-  const pct = Math.min(100, Math.round((used / quota) * 100));
-  const nearLimit = pct >= 80;
-  return (
-    <div>
-      <div className="flex items-center justify-between text-sm">
-        <span className="font-medium text-foreground">{ui(label)}</span>
-        <span className="tabular-nums text-xs text-muted-foreground">
-          {used} / {quota}
-        </span>
-      </div>
-      <div className="mt-2 h-2 overflow-hidden rounded-full bg-muted">
-        <div
-          className={
-            nearLimit
-              ? "h-full rounded-full bg-destructive transition-all"
-              : "h-full rounded-full bg-primary transition-all"
-          }
-          style={{ width: `${pct}%` }}
-        />
-      </div>
+export function UsageCard({workspaceId}:{workspaceId?:string}={}) {
+  const ui=useUiText(),locale=useLocale();
+  const query=useUsage(workspaceId),usage=query.data;
+  if(query.error)return <div role="alert"><p>{query.error.message}</p><Button variant="outline" onClick={()=>void query.refetch()}>{ui('Try again')}</Button></div>;
+  if(!usage)return <p role="status">{ui('Loading usage…')}</p>;
+  return <section className="min-w-0 rounded-xl border bg-card p-4 sm:p-6">
+    <h2 className="text-xl font-semibold">{ui('Monthly allowance')}</h2>
+    <p className="mt-2 text-sm text-muted-foreground">{ui(usage.effectiveWorkspaceId?'Workspace account':'Personal account')} · {usage.planName}</p>
+    <div className="mt-6 grid gap-6 sm:grid-cols-2">
+      <Meter label={ui('Standard AI actions')} used={usage.smallCount} quota={usage.smallQuota}/>
+      <Meter label={ui('Premium AI actions')} used={usage.largeCount} quota={usage.largeQuota}/>
     </div>
-  );
+    <p className="mt-6 text-sm text-muted-foreground">{ui('Resets on the 1st of next month. Longest allowed request:')} {usage.maxInputChars.toLocaleString(locale)} {ui('characters.')}</p>
+  </section>;
+}
+function Meter({label,used,quota}:{label:string;used:number;quota:number}) {
+  const ui=useUiText(),locale=useLocale();
+  return <div className="min-w-0 space-y-2">
+    <h3 className="font-medium">{label}</h3>
+    <p className="text-xl font-semibold tabular-nums">{quota>0?<>{Math.max(0,quota-used).toLocaleString(locale)} <span className="text-sm font-normal">{ui('remaining')}</span></>:ui('Not on your plan')}</p>
+    <p className="text-sm tabular-nums text-muted-foreground">{used.toLocaleString(locale)} / {quota.toLocaleString(locale)} {ui('used')}</p>
+    {quota>0&&<progress aria-label={label} max={quota} value={Math.min(quota,Math.max(0,used))} className="block h-2 w-full overflow-hidden rounded-full accent-primary [&::-webkit-progress-bar]:bg-muted [&::-webkit-progress-value]:bg-primary [&::-moz-progress-bar]:bg-primary"/>}
+  </div>;
 }
